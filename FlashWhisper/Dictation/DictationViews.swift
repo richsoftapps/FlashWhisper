@@ -129,6 +129,10 @@ struct DictationRow: View {
                 TimelineView(.periodic(from: .now, by: 30)) { _ in
                     Text(dictation.createdAt, format: .relative(presentation: .numeric, unitsStyle: .narrow))
                 }
+                Spacer(minLength: 8)
+                if !dictation.text.isEmpty {
+                    CopyButton { dictation.text }
+                }
             }
             .font(.callout)
             .foregroundStyle(.secondary)

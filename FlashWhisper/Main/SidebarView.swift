@@ -13,8 +13,6 @@ struct SidebarView: View {
         VStack(alignment: .leading, spacing: 2) {
             ForEach(SidebarItem.primary) { item in
                 row(for: item)
-                    // Home sits apart from the feature destinations.
-                    .padding(.bottom, item == .home ? 8 : 0)
             }
 
             Spacer(minLength: 16)
@@ -22,7 +20,7 @@ struct SidebarView: View {
             CurrentModelRow(model: speechModels.selectedModel, loadState: speechModels.loadState) {
                 navigation.openSettings(.models)
             }
-                .padding(.bottom, 6)
+                .padding(.bottom, 8)
 
             row(for: .help)
             // Settings opens a sheet; it is never the selected destination.
@@ -45,7 +43,7 @@ struct SidebarView: View {
         // Clears the window's traffic-light buttons.
         .padding(.top, 42)
         .padding(.bottom, 12)
-        .frame(width: 186)
+        .frame(width: 200)
         .frame(maxHeight: .infinity)
         .background(Color.sidebarBackground)
     }
@@ -85,32 +83,35 @@ private struct CurrentModelRow: View {
                     }
                 }
                 .frame(width: 20, height: 20)
-                VStack(alignment: .leading, spacing: 0) {
-                    caption
-                        .font(.caption2)
-                        .foregroundStyle(.secondary)
-                    if let model {
-                        Text(verbatim: model.name)
-                            .font(.caption.weight(.medium))
-                            .foregroundStyle(.primary.opacity(0.85))
-                            .lineLimit(1)
-                            .minimumScaleFactor(0.85)
-                    } else {
-                        Text("No model selected")
-                            .font(.caption.weight(.medium))
-                            .foregroundStyle(.primary.opacity(0.85))
-                            .lineLimit(1)
-                            .minimumScaleFactor(0.85)
+                VStack(alignment: .leading, spacing: 1) {
+                    Group {
+                        if let model {
+                            // The whole name, on two lines if it has to be.
+                            Text(verbatim: model.name)
+                        } else {
+                            Text("No model selected")
+                        }
+                    }
+                    .font(.caption.weight(.medium))
+                    .foregroundStyle(.primary.opacity(0.85))
+                    .lineLimit(2)
+                    .multilineTextAlignment(.leading)
+                    .fixedSize(horizontal: false, vertical: true)
+                    // A model that is ready needs no words.
+                    if let status {
+                        status
+                            .font(.caption2)
+                            .foregroundStyle(.secondary)
                     }
                 }
                 Spacer(minLength: 0)
+                Image(systemName: "chevron.up.chevron.down")
+                    .font(.system(size: 9, weight: .semibold))
+                    .foregroundStyle(.tertiary)
             }
             .padding(.horizontal, 8)
-            .padding(.vertical, 5)
-            .background(.primary.opacity(isHovered ? 0.09 : 0.05), in: RoundedRectangle(cornerRadius: 9))
-            .overlay {
-                RoundedRectangle(cornerRadius: 9).strokeBorder(.primary.opacity(0.07))
-            }
+            .padding(.vertical, 7)
+            .background(.primary.opacity(isHovered ? 0.09 : 0.045), in: RoundedRectangle(cornerRadius: 9))
             .contentShape(RoundedRectangle(cornerRadius: 9))
         }
         .buttonStyle(.plain)
@@ -124,13 +125,13 @@ private struct CurrentModelRow: View {
         return false
     }
 
-    private var caption: Text {
-        guard model != nil else { return Text("Model") }
+    /// What is going on with the model, or `nil` when there is nothing to say.
+    private var status: Text? {
+        guard model != nil else { return Text("Choose one to start") }
         return switch loadState {
-        case .loading: Text("Loading model…")
-        case .loaded: Text("Model ready")
-        case .failed: Text("Model failed to load")
-        case .unloaded: Text("Model")
+        case .loading: Text("Loading…")
+        case .failed: Text("Failed to load")
+        case .loaded, .unloaded: nil
         }
     }
 }
@@ -151,12 +152,12 @@ private struct SidebarRow: View {
             HStack(spacing: 8) {
                 icon
                 Text(title)
-                    .font(.system(size: 13, weight: .medium))
-                    .foregroundStyle(.primary.opacity(isSelected ? 1 : 0.8))
+                    .font(.system(size: 13, weight: tint == nil ? .regular : .medium))
+                    .foregroundStyle(.primary.opacity(isSelected ? 1 : tint == nil ? 0.65 : 0.8))
                 Spacer(minLength: 0)
             }
             .padding(.horizontal, 8)
-            .padding(.vertical, 6)
+            .padding(.vertical, tint == nil ? 4 : 6)
             .background(
                 .primary.opacity(isSelected ? 0.12 : isHovered ? 0.06 : 0),
                 in: RoundedRectangle(cornerRadius: 9)
@@ -177,12 +178,11 @@ private struct SidebarRow: View {
                 .frame(width: 20, height: 20)
                 .background(tint.gradient, in: RoundedRectangle(cornerRadius: 5.5))
         } else {
+            // No plate: the utility rows stay quieter than the destinations.
             Image(systemName: symbolName)
-                .font(.system(size: 10, weight: .medium))
-                .foregroundStyle(.primary.opacity(0.6))
+                .font(.system(size: 12, weight: .medium))
+                .foregroundStyle(.primary.opacity(isSelected ? 0.8 : 0.5))
                 .frame(width: 20, height: 20)
-                .background(.primary.opacity(0.06), in: Circle())
-                .overlay { Circle().strokeBorder(.primary.opacity(0.1)) }
         }
     }
 }

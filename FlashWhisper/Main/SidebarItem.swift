@@ -38,14 +38,18 @@ enum SidebarItem: String, CaseIterable, Identifiable {
         case .home: "house.fill"
         case .meetings: "doc.text.fill"
         case .vocabulary: "book.closed.fill"
-        case .help: "questionmark"
-        case .whatsNew: "gift.fill"
+        case .help: "questionmark.circle"
+        case .whatsNew: "gift"
         }
     }
 
     /// Icon plate color for primary items.
     var tint: Color {
-        self == .home ? .orange : .blue
+        switch self {
+        case .home: .orange
+        case .meetings: .purple
+        default: .blue
+        }
     }
 
     /// The digit that, with Command, opens a primary destination: ⌘1 for the

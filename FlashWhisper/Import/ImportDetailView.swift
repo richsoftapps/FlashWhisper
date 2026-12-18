@@ -39,21 +39,41 @@ struct ImportDetailView: View {
     @Environment(\.modelContext) private var modelContext
     @AppStorage(SettingsKey.importTranscriptLayout) private var layout: ImportTranscriptLayout = .segments
     @State private var player = ImportedAudioPlayer()
+    @State private var exportError: String?
+    @State private var isRetranscribing = false
 
     var body: some View {
         VStack(alignment: .leading, spacing: 0) {
             toolbar
             Divider()
-            if let file {
-                finished(file)
-            } else if let job {
+            // A file that is being transcribed again has both: the work shows
+            // until it is done, then the file with its new transcript.
+            if let job {
                 running(job)
+            } else if let file {
+                finished(file)
             } else {
                 // Cancelled or deleted from elsewhere while open.
                 Color.clear.onAppear(perform: onBack)
             }
         }
         .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .topLeading)
+        .sheet(isPresented: $isRetranscribing) {
+            if let file {
+                RetranscribeSheet(file: file) { language in
+                    player.unload()
+                    importer.retranscribe(file, language: language)
+                }
+            }
+        }
+        .alert(
+            "Could Not Export",
+            isPresented: Binding { exportError != nil } set: { if !$0 { exportError = nil } }
+        ) {
+            Button("OK") { exportError = nil }
+        } message: {
+            Text(verbatim: exportError ?? "")
+        }
     }
 
     private var toolbar: some View {
@@ -63,18 +83,21 @@ struct ImportDetailView: View {
             }
             .keyboardShortcut(.cancelAction)
             Spacer()
-            if let file {
-                // A file imported before segments were kept has only its text.
-                if !file.segments.isEmpty {
-                    Picker("Transcript Layout", selection: $layout) {
-                        ForEach(ImportTranscriptLayout.allCases) { layout in
-                            Text(layout.title).tag(layout)
-                        }
+            if let job {
+                if case .failed = job.state {
+                    Button("Try Again") { importer.retry(job.id) }
+                    Button("Dismiss") {
+                        importer.remove(job.id)
+                        // A file transcribed again is still there to go back to.
+                        if file == nil { onBack() }
                     }
-                    .pickerStyle(.segmented)
-                    .labelsHidden()
-                    .fixedSize()
+                } else {
+                    Button("Cancel") {
+                        importer.remove(job.id)
+                        if file == nil { onBack() }
+                    }
                 }
+            } else if let file {
                 Button {
                     NSPasteboard.general.clearContents()
                     NSPasteboard.general.setString(Self.fullText(of: file, segments: file.segments), forType: .string)
@@ -82,6 +105,22 @@ struct ImportDetailView: View {
                     Label("Copy", systemImage: "doc.on.doc")
                 }
                 .disabled(file.transcript.isEmpty)
+                Menu {
+                    let formats = TranscriptExport.allCases.filter { $0.isAvailable(for: file) }
+                    ForEach(formats) { format in
+                        // The audio is a different kind of thing from the texts.
+                        if format == .audio, formats.count > 1 { Divider() }
+                        Button {
+                            Task { exportError = await format.save(file) }
+                        } label: {
+                            Label(format.title, systemImage: format.symbolName)
+                        }
+                    }
+                } label: {
+                    Label("Export", systemImage: "square.and.arrow.up")
+                }
+                .fixedSize()
+                .disabled(!TranscriptExport.allCases.contains { $0.isAvailable(for: file) })
                 // The rarely used actions stay out of the way.
                 Menu {
                     if let audioURL = ImportedAudioStore.url(forFileNamed: file.audioFileName) {
@@ -89,6 +128,11 @@ struct ImportDetailView: View {
                             NSWorkspace.shared.activateFileViewerSelecting([audioURL])
                         } label: {
                             Label("Show Audio", systemImage: "waveform")
+                        }
+                        Button {
+                            isRetranscribing = true
+                        } label: {
+                            Label("Transcribe Again…", systemImage: "arrow.triangle.2.circlepath")
                         }
                         Divider()
                     }
@@ -107,19 +151,6 @@ struct ImportDetailView: View {
                 .menuIndicator(.hidden)
                 .fixedSize()
                 .help("More")
-            } else if let job {
-                if case .failed = job.state {
-                    Button("Try Again") { importer.retry(job.id) }
-                    Button("Dismiss") {
-                        importer.remove(job.id)
-                        onBack()
-                    }
-                } else {
-                    Button("Cancel") {
-                        importer.remove(job.id)
-                        onBack()
-                    }
-                }
             }
         }
         .padding(.horizontal, 20)
@@ -131,6 +162,16 @@ struct ImportDetailView: View {
         let speakerNames = file.speakerNames
         let speakerCount = (segments.compactMap(\.speaker).max() ?? -1) + 1
         let showsHours = file.duration >= 3600
+        let actions = SpeakerActions(
+            rename: { file.renameSpeaker($0, to: $1) },
+            playSample: player.isLoaded
+                ? { speaker in
+                    guard let sample = SpeakerEditing.sample(of: speaker, in: file.segments) else { return }
+                    player.play(from: sample.start, until: sample.end)
+                }
+                : nil,
+            merge: { file.mergeSpeaker($0, into: $1) }
+        )
         return VStack(spacing: 0) {
             ScrollViewReader { proxy in
             ScrollView {
@@ -146,16 +187,24 @@ struct ImportDetailView: View {
                         SpeakerStatusCard(
                             speakerCount: speakerCount,
                             names: speakerNames,
-                            phase: speakers.phases[file.stableID]
+                            phase: speakers.phases[file.stableID],
+                            editing: actions
                         ) {
                             speakers.analyze(file)
                         } onCancel: {
                             speakers.cancel(file.stableID)
-                        } onRename: { speaker, name in
-                            var names = file.speakerNames
-                            names[speaker] = name.isEmpty ? nil : name
-                            file.speakerNames = names
                         }
+                    }
+                    // A file imported before segments were kept has only its text.
+                    if !segments.isEmpty {
+                        Picker("Transcript Layout", selection: $layout) {
+                            ForEach(ImportTranscriptLayout.allCases) { layout in
+                                Text(layout.title).tag(layout)
+                            }
+                        }
+                        .pickerStyle(.segmented)
+                        .labelsHidden()
+                        .fixedSize()
                     }
                     if file.transcript.isEmpty {
                         Text("No voice found in recording")
@@ -167,12 +216,14 @@ struct ImportDetailView: View {
                             speakerNames: speakerNames,
                             speakerCount: speakerCount,
                             showsHours: showsHours,
-                            player: player
+                            player: player,
+                            actions: actions
                         ) { index, speaker in
-                            var changed = file.segments
-                            guard changed.indices.contains(index) else { return }
-                            changed[index].speaker = speaker
-                            file.segments = changed
+                            file.assignSegment(at: index, to: speaker)
+                        } onEdit: { index, text in
+                            file.replaceSegment(at: index, with: text)
+                        } onMergeUp: { index in
+                            file.mergeSegmentWithPrevious(at: index)
                         }
                     } else {
                         Text(verbatim: Self.fullText(of: file, segments: segments))
@@ -200,6 +251,10 @@ struct ImportDetailView: View {
                 ImportPlayerBar(player: player, showsHours: showsHours)
             }
         }
+        // Splitting and joining segments moves where they start.
+        .onChange(of: segments.map(\.start)) { _, starts in
+            player.markers = starts
+        }
         .task(id: file.audioFileName) {
             player.markers = segments.map(\.start)
             if let url = ImportedAudioStore.url(forFileNamed: file.audioFileName),
@@ -215,7 +270,7 @@ struct ImportDetailView: View {
     }
 
     /// The transcript as one text, with speaker names once they are known.
-    private static func fullText(of file: ImportedFile, segments: [Transcript.Segment]) -> String {
+    static func fullText(of file: ImportedFile, segments: [Transcript.Segment]) -> String {
         segments.contains { $0.speaker != nil }
             ? SpeakerStyle.labeledTranscript(of: segments, names: file.speakerNames)
             : file.transcript
@@ -276,8 +331,21 @@ private struct ImportSegmentList: View {
     /// Whether times need an hours part.
     let showsHours: Bool
     let player: ImportedAudioPlayer
+    let actions: SpeakerActions
     /// Moves the segment at an index to another speaker.
     var onAssign: (Int, Int) -> Void
+    /// Replaces the segment at an index with one segment per line of a text.
+    var onEdit: (Int, String) -> Void
+    /// Joins the segment at an index to the one before it.
+    var onMergeUp: (Int) -> Void
+
+    /// Number keys only count while this window has the keyboard, not while
+    /// a popover over it is being typed in.
+    @Environment(\.controlActiveState) private var controlActiveState
+
+    /// The row under the pointer, which the number keys act on. An object,
+    /// not view state, so moving the pointer does not redraw the list.
+    @State private var pointer = PointedSegment()
 
     var body: some View {
         LazyVStack(alignment: .leading, spacing: 0) {
@@ -286,7 +354,9 @@ private struct ImportSegmentList: View {
                     // A name opens each turn: where the speaker changes.
                     if let speaker = segments[index].speaker,
                        index == 0 || segments[index - 1].speaker != speaker {
-                        SpeakerLabel(speaker: speaker, names: speakerNames)
+                        SpeakerLabel(
+                            speaker: speaker, speakerCount: speakerCount, names: speakerNames, actions: actions
+                        )
                             .padding(.horizontal, 8)
                             .padding(.top, index == 0 ? 0 : 16)
                             .padding(.bottom, 4)
@@ -299,14 +369,51 @@ private struct ImportSegmentList: View {
                         speakerCount: speakerCount,
                         // Without audio there is nowhere to jump to.
                         onPlay: player.isLoaded ? { player.play(fromMarker: index) } : nil,
-                        onAssign: { onAssign(index, $0) }
+                        onAssign: { onAssign(index, $0) },
+                        onEdit: { onEdit(index, $0) },
+                        onMergeUp: index > 0 ? { onMergeUp(index) } : nil,
+                        onPoint: { isPointedAt in
+                            // Entering the next row can be reported before
+                            // leaving this one.
+                            if isPointedAt {
+                                pointer.index = index
+                            } else if pointer.index == index {
+                                pointer.index = nil
+                            }
+                        }
                     )
                 }
             }
         }
         // Lines the times up with the title above.
         .padding(.horizontal, -8)
+        .background {
+            // 1, 2, 3… give the line under the pointer to that speaker. One
+            // past the last speaker makes a new one, as in the menu.
+            if speakerCount > 0 {
+                ForEach(0...min(speakerCount, 7), id: \.self) { speaker in
+                    Button {
+                        if let index = pointer.index, segments.indices.contains(index) {
+                            onAssign(index, speaker)
+                        }
+                    } label: {
+                        Text(verbatim: "")
+                    }
+                    .keyboardShortcut(KeyEquivalent(Character(String(speaker + 1))), modifiers: [])
+                    .disabled(controlActiveState != .key)
+                }
+                .frame(width: 0, height: 0)
+                .opacity(0)
+                .accessibilityHidden(true)
+            }
+        }
     }
+}
+
+/// Which segment row the pointer is over, if any.
+@Observable
+private final class PointedSegment {
+    @ObservationIgnored var index: Int?
 }
 
 private struct ImportSegmentRow: View {
@@ -317,8 +424,16 @@ private struct ImportSegmentRow: View {
     let speakerCount: Int
     var onPlay: (() -> Void)?
     var onAssign: (Int) -> Void
+    /// Replaces this segment with one segment per line of the text.
+    var onEdit: (String) -> Void
+    /// Joins this segment to the one before it, or `nil` for the first.
+    var onMergeUp: (() -> Void)?
+    /// Tells the list when the pointer enters and leaves the row.
+    var onPoint: (Bool) -> Void
 
     @State private var isHovered = false
+    @State private var isEditing = false
+    @State private var draft = ""
 
     var body: some View {
         // The whole row is the click target, so its text is not selectable
@@ -347,13 +462,25 @@ private struct ImportSegmentRow: View {
         }
         .buttonStyle(.plain)
         .disabled(onPlay == nil)
-        .onHover { isHovered = $0 }
+        .onHover {
+            isHovered = $0
+            onPoint($0)
+        }
         .help(onPlay == nil ? "" : "Play from here")
         .accessibilityAddTraits(isActive ? .isSelected : [])
+        .popover(isPresented: $isEditing, arrowEdge: .bottom) { editor }
         .contextMenu {
             Button("Copy") {
                 NSPasteboard.general.clearContents()
                 NSPasteboard.general.setString(segment.text, forType: .string)
+            }
+            Divider()
+            Button("Edit or Split…") {
+                draft = segment.text
+                isEditing = true
+            }
+            if let onMergeUp {
+                Button("Merge with Previous", action: onMergeUp)
             }
             if speakerCount > 0 {
                 // One past the last speaker makes a new one.
@@ -362,10 +489,11 @@ private struct ImportSegmentRow: View {
                         Button {
                             onAssign(speaker)
                         } label: {
+                            // The number is the key that does the same.
                             if speaker == speakerCount {
-                                Text("New Speaker")
+                                Text(verbatim: "\(speaker + 1)  ") + Text("New Speaker")
                             } else {
-                                Text(verbatim: SpeakerStyle.name(for: speaker, in: speakerNames))
+                                Text(verbatim: "\(speaker + 1)  " + SpeakerStyle.name(for: speaker, in: speakerNames))
                             }
                         }
                         .disabled(speaker == segment.speaker)
@@ -373,6 +501,37 @@ private struct ImportSegmentRow: View {
                 }
             }
         }
+    }
+
+    /// The segment's text to correct, where each line becomes a segment.
+    private var editor: some View {
+        VStack(alignment: .leading, spacing: 10) {
+            Text("Edit Segment")
+                .font(.headline)
+            TextEditor(text: $draft)
+                .font(.body)
+                .lineSpacing(3)
+                .scrollContentBackground(.hidden)
+                .padding(6)
+                .frame(width: 420, height: 130)
+                .background(.primary.opacity(0.05), in: RoundedRectangle(cornerRadius: 8))
+            Text("Press Return where a new segment should start. Each line becomes its own segment.")
+                .font(.caption)
+                .foregroundStyle(.secondary)
+            HStack {
+                Spacer()
+                Button("Cancel", role: .cancel) { isEditing = false }
+                    .keyboardShortcut(.cancelAction)
+                Button("Save") {
+                    isEditing = false
+                    onEdit(draft)
+                }
+                .keyboardShortcut(.return, modifiers: .command)
+                .disabled(draft.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty)
+                .help("Save (⌘↩)")
+            }
+        }
+        .padding(14)
     }
 
     private var timeStyle: AnyShapeStyle {

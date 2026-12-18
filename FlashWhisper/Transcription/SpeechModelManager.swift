@@ -50,9 +50,22 @@ final class SpeechModelManager {
     @ObservationIgnored private let engines: [String: any TranscriptionEngine]
     @ObservationIgnored private let defaults: UserDefaults
     @ObservationIgnored private var downloads: [SpeechModel.ID: Task<Void, Never>] = [:]
-    /// The model in memory, or on its way there. Kept as a task so that
-    /// overlapping `transcribe` calls share one load.
+    /// The newest request for a model. Kept as a task so that overlapping
+    /// `transcribe` calls share one load.
     @ObservationIgnored private var loaded: (modelID: SpeechModel.ID, task: Task<any Transcriber, any Error>)?
+    /// The model that holds memory right now. While another model is being
+    /// chosen this can differ from `loaded`: a load cannot be stopped once it
+    /// has started, so a model the user has moved on from may still arrive.
+    @ObservationIgnored private var inMemory: (modelID: SpeechModel.ID, transcriber: any Transcriber)?
+    /// The end of the line of loads and unloads, which run one at a time.
+    @ObservationIgnored private var lastOperation: Task<Void, Never>?
+    /// Counts requests, so that one which was overtaken while it waited in
+    /// line can tell and step aside without loading anything.
+    @ObservationIgnored private var requestCount = 0
+    /// Transcriptions running on the model in memory, and whoever waits for
+    /// them to end.
+    @ObservationIgnored private var transcriptionCount = 0
+    @ObservationIgnored private var idleWaiters: [CheckedContinuation<Void, Never>] = []
 
     init(engines: [any TranscriptionEngine], defaults: UserDefaults = .standard) {
         self.engines = Dictionary(engines.map { ($0.id, $0) }, uniquingKeysWith: { first, _ in first })
@@ -145,8 +158,12 @@ final class SpeechModelManager {
         guard let engine = engines[model.engineID] else {
             throw TranscriptionError.unknownEngine(id: model.engineID)
         }
+        // The model may be selected, or one the user has moved on from that
+        // is still loading: either way it must be out of memory first.
         if loaded?.modelID == model.id {
             await unloadModel()
+        } else {
+            await evict(model.id)
         }
         try await engine.delete(model)
         installStates[model.id] = .notInstalled
@@ -165,13 +182,43 @@ final class SpeechModelManager {
         options: TranscriptionOptions = TranscriptionOptions(),
         onProgress: @escaping @Sendable (TranscriptionUpdate) -> Void = { _ in }
     ) async throws -> Transcript {
-        guard let selectedModelID else { throw TranscriptionError.noModelSelected }
-        guard let model = selectedModel else { throw TranscriptionError.unknownModel(id: selectedModelID) }
-        if let language = options.language, !model.supports(language: language) {
-            throw TranscriptionError.unsupportedLanguage(language: language, modelName: model.name)
+        while true {
+            guard let selectedModelID else { throw TranscriptionError.noModelSelected }
+            guard let model = selectedModel else { throw TranscriptionError.unknownModel(id: selectedModelID) }
+            if let language = options.language, !model.supports(language: language) {
+                throw TranscriptionError.unsupportedLanguage(language: language, modelName: model.name)
+            }
+            let transcriber: any Transcriber
+            do {
+                transcriber = try await self.transcriber(for: model)
+            } catch is CancellationError where !Task.isCancelled && self.selectedModelID != model.id {
+                // Its load was dropped for a model chosen meanwhile: use that one.
+                continue
+            }
+            // Another model was chosen while this one loaded: the choice is
+            // for what comes next, and this has not started yet.
+            guard self.selectedModelID == model.id, inMemory?.modelID == model.id else { continue }
+
+            // From here to the end the model must stay in memory.
+            transcriptionCount += 1
+            defer {
+                transcriptionCount -= 1
+                if transcriptionCount == 0 {
+                    idleWaiters.forEach { $0.resume() }
+                    idleWaiters = []
+                }
+            }
+            return try await transcriber.transcribe(audio, options: options, onProgress: onProgress)
         }
-        let transcriber = try await transcriber(for: model)
-        return try await transcriber.transcribe(audio, options: options, onProgress: onProgress)
+    }
+
+    /// Returns once no transcription is running. A model is only taken out of
+    /// memory then, so choosing another one never cuts a transcription short:
+    /// it finishes with the model it started with.
+    private func waitUntilIdle() async {
+        while transcriptionCount > 0 {
+            await withCheckedContinuation { idleWaiters.append($0) }
+        }
     }
 
     /// Loads the selected model in the background, so the first transcription
@@ -189,10 +236,34 @@ final class SpeechModelManager {
 
     /// Frees the memory of the loaded model. The next `transcribe` loads it again.
     func unloadModel() async {
-        guard let task = loaded?.task else { return }
+        requestCount += 1
         loaded = nil
         loadState = .unloaded
-        await (try? task.value)?.unload()
+        let previous = lastOperation
+        let operation = Task {
+            await previous?.value
+            await waitUntilIdle()
+            guard let model = inMemory else { return }
+            inMemory = nil
+            await model.transcriber.unload()
+        }
+        lastOperation = operation
+        await operation.value
+    }
+
+    /// Takes a model out of memory if it is there once everything before
+    /// this in the line is done, without touching the selected model.
+    private func evict(_ id: SpeechModel.ID) async {
+        let previous = lastOperation
+        let operation = Task {
+            await previous?.value
+            await waitUntilIdle()
+            guard let model = inMemory, model.modelID == id else { return }
+            inMemory = nil
+            await model.transcriber.unload()
+        }
+        lastOperation = operation
+        await operation.value
     }
 
     private func transcriber(for model: SpeechModel) async throws -> any Transcriber {
@@ -205,16 +276,34 @@ final class SpeechModelManager {
 
         // Set `loaded` before the first suspension so a second caller joins
         // this load instead of starting its own.
-        let previous = loaded?.task
-        let task = Task {
-            // Only one model stays in memory at a time.
-            await (try? previous?.value)?.unload()
+        requestCount += 1
+        let request = requestCount
+        let previous = lastOperation
+        let task = Task { [weak self] () async throws -> any Transcriber in
+            // A load already under way cannot be stopped, so wait for it.
+            await previous?.value
+            guard let self else { throw CancellationError() }
+            // Another model was chosen while this one waited: leave memory
+            // as it is for the request that follows.
+            guard request == requestCount else { throw CancellationError() }
+            if let inMemory {
+                // Chosen again before its load had finished: it is here already.
+                if inMemory.modelID == model.id { return inMemory.transcriber }
+                // Only one model stays in memory at a time.
+                await waitUntilIdle()
+                guard request == requestCount else { throw CancellationError() }
+                self.inMemory = nil
+                await inMemory.transcriber.unload()
+            }
             guard await engine.isInstalled(model) else {
                 throw TranscriptionError.modelNotInstalled(name: model.name)
             }
-            return try await engine.loadTranscriber(for: model)
+            let transcriber = try await engine.loadTranscriber(for: model)
+            inMemory = (model.id, transcriber)
+            return transcriber
         }
         loaded = (model.id, task)
+        lastOperation = Task { _ = await task.result }
         loadState = .loading
 
         do {

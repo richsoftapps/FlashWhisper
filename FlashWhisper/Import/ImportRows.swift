@@ -68,15 +68,20 @@ struct ImportJobRow: View {
     }
 }
 
-/// A finished import: its title, the start of its transcript and its details.
+/// A finished import: its title, the start of its transcript, how long it is
+/// and when it was imported. Everything else is on the detail screen.
 struct ImportedFileRow: View {
     let file: ImportedFile
     var onOpen: () -> Void
 
+    @State private var isHovered = false
+
     var body: some View {
-        Button(action: onOpen) {
-            HStack(spacing: 12) {
-                VStack(alignment: .leading, spacing: 6) {
+        HStack(spacing: 12) {
+            // The row opens the detail screen; the copy button sits beside
+            // that area, not inside it, so it keeps its own clicks.
+            Button(action: onOpen) {
+                VStack(alignment: .leading, spacing: 5) {
                     Text(verbatim: file.title)
                         .font(.body.weight(.semibold))
                         .lineLimit(1)
@@ -92,19 +97,69 @@ struct ImportedFileRow: View {
                             .lineLimit(2)
                             .multilineTextAlignment(.leading)
                     }
-                    ImportedFileMeta(file: file)
+                    HStack(spacing: 6) {
+                        Image(systemName: "waveform")
+                            .font(.caption)
+                        Text(Duration.seconds(file.duration.rounded()), format: file.duration >= 3600
+                            ? .time(pattern: .hourMinuteSecond) : .time(pattern: .minuteSecond))
+                            .monospacedDigit()
+                        Text(verbatim: "·")
+                        // Re-rendered every half minute so "1m ago" keeps counting.
+                        TimelineView(.periodic(from: .now, by: 30)) { _ in
+                            Text(file.importedAt, format: .relative(presentation: .numeric, unitsStyle: .narrow))
+                        }
+                    }
+                    .font(.callout)
+                    .foregroundStyle(.tertiary)
+                    .padding(.top, 1)
                 }
                 .frame(maxWidth: .infinity, alignment: .leading)
-                Image(systemName: "chevron.right")
-                    .font(.caption.weight(.semibold))
-                    .foregroundStyle(.tertiary)
+                .contentShape(Rectangle())
             }
-            .padding(.horizontal, 16)
-            .padding(.vertical, 12)
-            .contentShape(Rectangle())
+            .buttonStyle(.plain)
+
+            if !file.transcript.isEmpty {
+                // The same text as Copy on the detail screen, speaker names included.
+                CopyButton { ImportDetailView.fullText(of: file, segments: file.segments) }
+            }
+        }
+        .padding(.horizontal, 16)
+        .padding(.vertical, 12)
+        // Stands in for a chevron: the row lights up as something to click.
+        .background(.primary.opacity(isHovered ? 0.04 : 0), in: RoundedRectangle(cornerRadius: 14))
+        .cardBackground()
+        .onHover { isHovered = $0 }
+    }
+}
+
+/// Copies a transcript to the clipboard straight from a list row, and shows a
+/// checkmark for a moment to confirm it.
+struct CopyButton: View {
+    /// The text to copy, read only when the button is clicked.
+    var text: () -> String
+
+    @State private var copied = false
+
+    var body: some View {
+        Button {
+            NSPasteboard.general.clearContents()
+            NSPasteboard.general.setString(text(), forType: .string)
+            copied = true
+        } label: {
+            Image(systemName: copied ? "checkmark" : "doc.on.doc")
+                .font(.callout)
+                .foregroundStyle(copied ? AnyShapeStyle(Color.accentColor) : AnyShapeStyle(.secondary))
+                .frame(width: 22, height: 22)
+                .contentShape(Rectangle())
         }
         .buttonStyle(.plain)
-        .cardBackground()
+        .help("Copy")
+        .accessibilityLabel("Copy")
+        .task(id: copied) {
+            guard copied else { return }
+            try? await Task.sleep(for: .seconds(1.5))
+            copied = false
+        }
     }
 }
 

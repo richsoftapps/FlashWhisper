@@ -6,7 +6,7 @@
 import CohereNanoKit
 import Foundation
 
-/// Where Cohere Transcribe 2.0 Nano comes from and how it is loaded.
+/// Where Cohere Transcribe 2 Nano comes from and how it is loaded.
 ///
 /// This model does not run through FluidAudio like the larger Cohere model:
 /// CohereNanoKit, with Rich Soft's own Core ML conversion, transcribes four

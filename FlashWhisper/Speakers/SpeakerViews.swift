@@ -46,9 +46,10 @@ struct SpeakerStatusCard: View {
     let speakerCount: Int
     let names: [Int: String]
     let phase: SpeakerAnalysisController.Phase?
+    /// Renaming, hearing and merging the speakers found.
+    let editing: SpeakerActions
     var onAnalyze: () -> Void
     var onCancel: () -> Void
-    var onRename: (Int, String) -> Void
 
     @AppStorage(SettingsKey.identifySpeakersOnImport) private var analyzesNewImports = false
     @State private var showsNames = false
@@ -111,9 +112,14 @@ struct SpeakerStatusCard: View {
         case .analyzing(let fraction): Text(verbatim: fraction.formatted(.percent.precision(.fractionLength(0))))
         case .failed(let message): Text(verbatim: message)
         case nil:
-            speakerCount == 0
-                ? Text("Find out who said what. Up to 8 speakers, on this Mac.")
-                : Text("\(speakerCount) speakers")
+            if speakerCount == 0 {
+                Text("Find out who said what. Up to 8 speakers, on this Mac.")
+            } else if speakerCount == 1 {
+                Text("\(speakerCount) speakers")
+            } else {
+                Text("\(speakerCount) speakers") + Text(verbatim: " · ")
+                    + Text("Point at a line and press 1–\(min(speakerCount, 8)) to change who says it.")
+            }
         }
     }
 
@@ -129,7 +135,7 @@ struct SpeakerStatusCard: View {
             if speakerCount == 0 {
                 Button("Identify Speakers", action: onAnalyze)
             } else {
-                Button("Rename…") { showsNames = true }
+                Button("Edit…") { showsNames = true }
                     .popover(isPresented: $showsNames, arrowEdge: .bottom) { nameEditor }
                 Button("Redo", action: onAnalyze)
                     .help("Identify the speakers again. Names and manual changes are lost.")
@@ -139,39 +145,128 @@ struct SpeakerStatusCard: View {
 
     private var nameEditor: some View {
         VStack(alignment: .leading, spacing: 8) {
-            Text("Speaker Names")
+            Text("Speakers")
                 .font(.headline)
             ForEach(0..<speakerCount, id: \.self) { speaker in
-                HStack(spacing: 8) {
-                    Circle()
-                        .fill(SpeakerStyle.color(for: speaker))
-                        .frame(width: 9, height: 9)
-                    TextField(
-                        String(localized: "Speaker \(speaker + 1)"),
-                        text: Binding { names[speaker] ?? "" } set: { onRename(speaker, $0) }
-                    )
-                    .textFieldStyle(.roundedBorder)
-                    .frame(width: 200)
-                }
+                SpeakerEditorRow(speaker: speaker, speakerCount: speakerCount, names: names, actions: editing)
             }
         }
         .padding(14)
     }
 }
 
-/// The colored dot and name that opens a speaker's turn in the transcript.
-/// Only the dot carries the color, so a page of turns stays calm.
-struct SpeakerLabel: View {
+/// What can be done to a speaker from the screen that shows the transcript.
+struct SpeakerActions {
+    /// Names a speaker. An empty name goes back to "Speaker 1".
+    var rename: (Int, String) -> Void
+    /// Plays a few seconds of a speaker, or `nil` without audio to play.
+    var playSample: ((Int) -> Void)?
+    /// Gives everything the first speaker says to the second.
+    var merge: (Int, Int) -> Void
+}
+
+/// One speaker in an editor: their number and color, a field for their name,
+/// a button to hear them and a menu to merge them into someone else.
+struct SpeakerEditorRow: View {
     let speaker: Int
+    let speakerCount: Int
     let names: [Int: String]
+    let actions: SpeakerActions
+    /// Called before a merge, which renumbers the speakers under the editor.
+    var onWillMerge: () -> Void = {}
 
     var body: some View {
-        HStack(spacing: 6) {
+        HStack(spacing: 8) {
+            // The key that gives a line to this speaker.
+            Text(verbatim: "\(speaker + 1)")
+                .font(.caption.weight(.medium))
+                .monospacedDigit()
+                .foregroundStyle(.secondary)
+                .frame(width: 12)
             Circle()
                 .fill(SpeakerStyle.color(for: speaker))
-                .frame(width: 8, height: 8)
-            Text(verbatim: SpeakerStyle.name(for: speaker, in: names))
-                .font(.callout.weight(.semibold))
+                .frame(width: 9, height: 9)
+            TextField(
+                String(localized: "Speaker \(speaker + 1)"),
+                text: Binding { names[speaker] ?? "" } set: { actions.rename(speaker, $0) }
+            )
+            .textFieldStyle(.roundedBorder)
+            .frame(width: 200)
+            if let playSample = actions.playSample {
+                Button {
+                    playSample(speaker)
+                } label: {
+                    Label("Listen", systemImage: "play.circle")
+                }
+                .labelStyle(.iconOnly)
+                .buttonStyle(.borderless)
+                .help("Hear a few seconds of this speaker")
+            }
+            if speakerCount > 1 {
+                Menu {
+                    Section("Merge Into") {
+                        ForEach(0..<speakerCount, id: \.self) { other in
+                            if other != speaker {
+                                Button {
+                                    onWillMerge()
+                                    actions.merge(speaker, other)
+                                } label: {
+                                    Text(verbatim: SpeakerStyle.name(for: other, in: names))
+                                }
+                            }
+                        }
+                    }
+                } label: {
+                    Label("Merge", systemImage: "arrow.triangle.merge")
+                }
+                .labelStyle(.iconOnly)
+                .menuStyle(.borderlessButton)
+                .menuIndicator(.hidden)
+                .fixedSize()
+                .help("Merge into another speaker, when both are the same person")
+            }
+        }
+    }
+}
+
+/// The colored dot and name that opens a speaker's turn in the transcript.
+/// Only the dot carries the color, so a page of turns stays calm.
+///
+/// Clicking it opens that speaker's editor, right where the name is read.
+struct SpeakerLabel: View {
+    let speaker: Int
+    let speakerCount: Int
+    let names: [Int: String]
+    let actions: SpeakerActions
+
+    @State private var isEditing = false
+    @State private var isHovered = false
+
+    var body: some View {
+        Button {
+            isEditing = true
+        } label: {
+            HStack(spacing: 6) {
+                Circle()
+                    .fill(SpeakerStyle.color(for: speaker))
+                    .frame(width: 8, height: 8)
+                Text(verbatim: SpeakerStyle.name(for: speaker, in: names))
+                    .font(.callout.weight(.semibold))
+                Image(systemName: "pencil")
+                    .font(.caption)
+                    .foregroundStyle(.secondary)
+                    .opacity(isHovered ? 1 : 0)
+            }
+            .contentShape(Rectangle())
+        }
+        .buttonStyle(.plain)
+        .onHover { isHovered = $0 }
+        .help("Rename, hear or merge this speaker")
+        .popover(isPresented: $isEditing, arrowEdge: .bottom) {
+            SpeakerEditorRow(speaker: speaker, speakerCount: speakerCount, names: names, actions: actions) {
+                isEditing = false
+            }
+            .padding(12)
         }
     }
 }

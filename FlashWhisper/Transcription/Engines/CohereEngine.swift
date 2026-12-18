@@ -21,7 +21,7 @@ nonisolated struct CohereEngine: TranscriptionEngine {
         SpeechModel(
             id: CohereEngine.nanoID,
             engineID: CohereEngine.engineID,
-            name: "Cohere Transcribe 2.0 Nano",
+            name: "Cohere Transcribe 2 Nano",
             summary: String(localized: "14 languages, smaller and faster"),
             downloadSize: CohereNanoModel.downloadSize,
             languages: CohereEngine.languages
@@ -29,7 +29,7 @@ nonisolated struct CohereEngine: TranscriptionEngine {
         SpeechModel(
             id: "\(CohereEngine.engineID)/transcribe-2",
             engineID: CohereEngine.engineID,
-            name: "Cohere Transcribe 2.0",
+            name: "Cohere Transcribe",
             summary: String(localized: "14 languages, larger model"),
             downloadSize: 4_340_000_000,
             languages: CohereEngine.languages

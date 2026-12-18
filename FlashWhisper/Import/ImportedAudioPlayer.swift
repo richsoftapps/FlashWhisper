@@ -35,6 +35,8 @@ final class ImportedAudioPlayer {
     /// Seeks the player has not finished. While there are any, its reported
     /// time is still the old one and is ignored.
     @ObservationIgnored private var pendingSeeks = 0
+    /// Where playback started by `play(from:until:)` stops by itself.
+    @ObservationIgnored private var pauseTime: TimeInterval?
 
     /// Gets `url` ready to play. Does nothing if it is already loaded.
     /// - Parameter duration: Length of the audio in seconds.
@@ -97,6 +99,7 @@ final class ImportedAudioPlayer {
     }
 
     func pause() {
+        pauseTime = nil
         player?.pause()
         isPlaying = false
     }
@@ -109,8 +112,17 @@ final class ImportedAudioPlayer {
         }
     }
 
+    /// Plays one span of the audio and stops at its end, to give a taste of
+    /// it. Anything else the user does with the player lifts the stop.
+    func play(from start: TimeInterval, until end: TimeInterval) {
+        seek(to: start)
+        play()
+        pauseTime = end
+    }
+
     func seek(to seconds: TimeInterval) {
         guard let player else { return }
+        pauseTime = nil
         let target = min(max(0, seconds), duration)
         setTime(target)
         pendingSeeks += 1
@@ -171,6 +183,9 @@ final class ImportedAudioPlayer {
         }
         if pendingSeeks == 0, seconds.isFinite {
             setTime(min(max(0, seconds), duration))
+            if let pauseTime, seconds >= pauseTime {
+                pause()
+            }
         }
     }
 

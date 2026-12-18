@@ -17,7 +17,7 @@ nonisolated struct WhisperKitEngine: TranscriptionEngine {
         SpeechModel(
             id: "\(WhisperKitEngine.engineID)/large-v3-turbo",
             engineID: WhisperKitEngine.engineID,
-            name: "Whisper large-v3-turbo",
+            name: "Whisper Large V3 Turbo",
             summary: String(localized: "100 languages"),
             downloadSize: 646_000_000,
             languages: []
@@ -148,6 +148,14 @@ private actor WhisperKitTranscriber: Transcriber {
     func unload() async {
         await kit?.unloadModels()
         kit = nil
+    }
+}
+
+nonisolated extension SpeechModel {
+    /// BCP-47 codes of the languages the user can name for this model. For a
+    /// multilingual model, whose `languages` is empty, those are Whisper's.
+    var selectableLanguages: Set<String> {
+        languages.isEmpty ? Constants.languageCodes : languages
     }
 }
 

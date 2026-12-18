@@ -22,8 +22,16 @@ final class FileImportController {
             case failed(String)
         }
 
-        let id = UUID()
+        var id = UUID()
         let url: URL
+        /// The file's name without its extension, as shown to the user.
+        var title: String
+        /// BCP-47 code of the spoken language, or `nil` to let the model detect it.
+        var language: String?
+        /// Whether this transcribes the kept audio of a file imported
+        /// earlier, to replace its transcript. Its `id` is then that file's
+        /// `importID`, and `url` its kept audio.
+        var replacesTranscript = false
         var state: State = .waiting
         /// What the model has produced so far, while `state` is `transcribing`.
         /// `nil` until the model is loaded and has started on the audio.
@@ -32,7 +40,11 @@ final class FileImportController {
         fileprivate var isSecurityScoped = false
 
         var name: String { url.lastPathComponent }
-        var title: String { url.deletingPathExtension().lastPathComponent }
+
+        init(url: URL, title: String? = nil) {
+            self.url = url
+            self.title = title ?? url.deletingPathExtension().lastPathComponent
+        }
     }
 
     struct Live: Equatable {
@@ -89,6 +101,24 @@ final class FileImportController {
         startWorkerIfNeeded()
     }
 
+    /// Transcribes the kept audio of `file` again, with the model selected
+    /// now, and replaces its transcript once that has worked. Until then, and
+    /// if it fails or is cancelled, the file stays as it is.
+    /// - Parameter language: BCP-47 code of the spoken language, or `nil` to
+    ///   let the model detect it.
+    func retranscribe(_ file: ImportedFile, language: String?) {
+        let id = file.stableID
+        guard !isQueued(id), let audioURL = ImportedAudioStore.url(forFileNamed: file.audioFileName) else { return }
+        // Its result would be for segments that are about to go.
+        speakers.cancel(id)
+        var job = Job(url: audioURL, title: file.title)
+        job.id = id
+        job.language = language
+        job.replacesTranscript = true
+        jobs.append(job)
+        startWorkerIfNeeded()
+    }
+
     /// Cancels a waiting or running job, or dismisses a failed one.
     func remove(_ id: Job.ID) {
         guard let index = jobs.firstIndex(where: { $0.id == id }) else { return }
@@ -122,14 +152,22 @@ final class FileImportController {
     private func run(_ job: Job) async {
         var storedName = ""
         do {
-            // Keep the audio first, then transcribe the kept file, so the
-            // transcript always matches what is stored.
-            setState(VideoAudioExtractor.isVideo(job.url) ? .extractingAudio : .readingAudio, of: job.id)
-            storedName = try await ImportedAudioStore.store(job.url)
-            // A job removed while it was running is dropped at the next step.
-            guard isQueued(job.id), let audioURL = ImportedAudioStore.url(forFileNamed: storedName) else {
-                ImportedAudioStore.delete(fileNamed: storedName)
-                return
+            let audioURL: URL
+            if job.replacesTranscript {
+                // The audio is already kept. `storedName` stays empty, so
+                // nothing below deletes it.
+                audioURL = job.url
+            } else {
+                // Keep the audio first, then transcribe the kept file, so the
+                // transcript always matches what is stored.
+                setState(VideoAudioExtractor.isVideo(job.url) ? .extractingAudio : .readingAudio, of: job.id)
+                storedName = try await ImportedAudioStore.store(job.url)
+                // A job removed while it was running is dropped at the next step.
+                guard isQueued(job.id), let stored = ImportedAudioStore.url(forFileNamed: storedName) else {
+                    ImportedAudioStore.delete(fileNamed: storedName)
+                    return
+                }
+                audioURL = stored
             }
 
             setState(.readingAudio, of: job.id)
@@ -150,7 +188,7 @@ final class FileImportController {
             let task = Task { [weak self, speechModels] in
                 try await speechModels.transcribe(
                     .samples(samples, sampleRate: AudioSource.modelSampleRate),
-                    options: TranscriptionOptions(vocabulary: vocabulary.hints)
+                    options: TranscriptionOptions(language: job.language, vocabulary: vocabulary.hints)
                 ) { [weak self] update in
                     let now = clock.now
                     Task { @MainActor [weak self] in
@@ -172,21 +210,40 @@ final class FileImportController {
                 return
             }
 
-            let file = ImportedFile(
-                importID: job.id,
-                title: job.title,
-                duration: audioSeconds,
-                transcript: vocabulary.replacer.apply(to: transcript.text)
-                    .trimmingCharacters(in: .whitespacesAndNewlines),
-                audioFileName: storedName,
-                transcriptionSeconds: transcriptionSeconds,
-                segments: transcript.segments.compactMap { segment in
-                    let text = vocabulary.replacer.apply(to: segment.text)
-                        .trimmingCharacters(in: .whitespacesAndNewlines)
-                    return text.isEmpty ? nil : Transcript.Segment(text: text, start: segment.start, end: segment.end)
+            let text = vocabulary.replacer.apply(to: transcript.text)
+                .trimmingCharacters(in: .whitespacesAndNewlines)
+            let segments = transcript.segments.compactMap { segment -> Transcript.Segment? in
+                let text = vocabulary.replacer.apply(to: segment.text)
+                    .trimmingCharacters(in: .whitespacesAndNewlines)
+                return text.isEmpty ? nil : Transcript.Segment(text: text, start: segment.start, end: segment.end)
+            }
+            let file: ImportedFile
+            if job.replacesTranscript {
+                let id: UUID? = job.id
+                let saved = try context.fetch(FetchDescriptor<ImportedFile>(predicate: #Predicate { $0.importID == id }))
+                // Deleted while its audio was being transcribed.
+                guard let existing = saved.first else {
+                    remove(job.id)
+                    return
                 }
-            )
-            context.insert(file)
+                existing.transcript = text
+                existing.segments = segments
+                existing.transcriptionSeconds = transcriptionSeconds
+                // The speakers belonged to the old segments.
+                existing.speakerNames = [:]
+                file = existing
+            } else {
+                file = ImportedFile(
+                    importID: job.id,
+                    title: job.title,
+                    duration: audioSeconds,
+                    transcript: text,
+                    audioFileName: storedName,
+                    transcriptionSeconds: transcriptionSeconds,
+                    segments: segments
+                )
+                context.insert(file)
+            }
             try context.save()
             // Carries on after the import is done; the detail screen shows it.
             if SpeakerAnalysisController.analyzesNewImports, !file.segments.isEmpty {
