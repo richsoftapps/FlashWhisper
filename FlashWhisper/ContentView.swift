@@ -5,55 +5,44 @@
 //  Created by Inyoung on 12/18/26.
 //
 
-import SwiftUI
 import SwiftData
+import SwiftUI
 
+/// Main window: sidebar menu on the left, the selected destination on the right.
 struct ContentView: View {
-    @Environment(\.modelContext) private var modelContext
-    @Query private var items: [Item]
+    @State private var selection: SidebarItem = .home
 
     var body: some View {
-        NavigationSplitView {
-            List {
-                ForEach(items) { item in
-                    NavigationLink {
-                        Text("Item at \(item.timestamp, format: Date.FormatStyle(date: .numeric, time: .standard))")
-                    } label: {
-                        Text(item.timestamp, format: Date.FormatStyle(date: .numeric, time: .standard))
-                    }
-                }
-                .onDelete(perform: deleteItems)
-            }
-            .navigationSplitViewColumnWidth(min: 180, ideal: 200)
-            .toolbar {
-                ToolbarItem {
-                    Button(action: addItem) {
-                        Label("Add Item", systemImage: "plus")
-                    }
-                }
-            }
-        } detail: {
-            Text("Select an item")
+        HStack(spacing: 0) {
+            SidebarView(selection: $selection)
+
+            Rectangle()
+                .fill(.white.opacity(0.08))
+                .frame(width: 1)
+
+            detail
+                .frame(maxWidth: .infinity, maxHeight: .infinity)
+                .background(Color(red: 0.15, green: 0.15, blue: 0.15))
         }
+        .ignoresSafeArea()
+        .frame(minWidth: 860, minHeight: 580)
+        .preferredColorScheme(.dark)
     }
 
-    private func addItem() {
-        withAnimation {
-            let newItem = Item(timestamp: Date())
-            modelContext.insert(newItem)
-        }
-    }
-
-    private func deleteItems(offsets: IndexSet) {
-        withAnimation {
-            for index in offsets {
-                modelContext.delete(items[index])
-            }
+    /// Placeholder until each destination gets its own screen.
+    private var detail: some View {
+        VStack(spacing: 10) {
+            Image(systemName: selection.symbolName)
+                .font(.system(size: 34))
+                .foregroundStyle(.white.opacity(0.35))
+            Text(selection.title)
+                .font(.title2.weight(.semibold))
+                .foregroundStyle(.white.opacity(0.85))
         }
     }
 }
 
 #Preview {
     ContentView()
-        .modelContainer(for: Item.self, inMemory: true)
+        .modelContainer(try! .inMemory())
 }

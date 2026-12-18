@@ -5,28 +5,36 @@
 //  Created by Inyoung on 12/18/26.
 //
 
-import SwiftUI
 import SwiftData
+import SwiftUI
 
 @main
 struct FlashWhisperApp: App {
-    var sharedModelContainer: ModelContainer = {
-        let schema = Schema([
-            Item.self,
-        ])
-        let modelConfiguration = ModelConfiguration(schema: schema, isStoredInMemoryOnly: false)
+    private let modelContainer: ModelContainer
 
+    init() {
         do {
-            return try ModelContainer(for: schema, configurations: [modelConfiguration])
+            modelContainer = try .app()
         } catch {
-            fatalError("Could not create ModelContainer: \(error)")
+            // Nothing in the app works without its store.
+            fatalError("Could not open the data store: \(error)")
         }
-    }()
+    }
+
+    @AppStorage("hasCompletedOnboarding") private var hasCompletedOnboarding = false
 
     var body: some Scene {
         WindowGroup {
-            ContentView()
+            if hasCompletedOnboarding {
+                ContentView()
+            } else {
+                OnboardingView {
+                    hasCompletedOnboarding = true
+                }
+            }
         }
-        .modelContainer(sharedModelContainer)
+        .windowStyle(.hiddenTitleBar)
+        .windowResizability(.contentSize)
+        .modelContainer(modelContainer)
     }
 }

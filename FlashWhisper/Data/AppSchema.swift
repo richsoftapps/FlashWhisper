@@ -1,0 +1,25 @@
+//
+//  AppSchema.swift
+//  FlashWhisper
+//
+
+import SwiftData
+
+// The rest of the app uses these names, so moving to a new schema version only
+// means repointing the aliases.
+typealias CurrentSchema = SchemaV1
+typealias Dictation = CurrentSchema.Dictation
+typealias Meeting = CurrentSchema.Meeting
+typealias VocabularyWord = CurrentSchema.VocabularyWord
+
+/// Every schema version the app has shipped, oldest first, and how to move
+/// between them.
+nonisolated enum AppMigrationPlan: SchemaMigrationPlan {
+    static var schemas: [any VersionedSchema.Type] {
+        [SchemaV1.self]
+    }
+
+    static var stages: [MigrationStage] {
+        []
+    }
+}
