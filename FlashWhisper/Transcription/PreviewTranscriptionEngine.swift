@@ -48,8 +48,13 @@ actor PreviewTranscriptionEngine: TranscriptionEngine {
 private nonisolated struct PreviewTranscriber: Transcriber {
     let model: SpeechModel
 
-    func transcribe(_ audio: AudioSource, options: TranscriptionOptions) async throws -> Transcript {
+    func transcribe(
+        _ audio: AudioSource,
+        options: TranscriptionOptions,
+        onProgress: @escaping @Sendable (TranscriptionUpdate) -> Void
+    ) async throws -> Transcript {
         let text = "This is a sample transcript from the \(model.name) model."
+        onProgress(TranscriptionUpdate(fraction: 1, text: text))
         return Transcript(text: text, segments: [.init(text: text, start: 0, end: 3)], language: options.language ?? "en")
     }
 

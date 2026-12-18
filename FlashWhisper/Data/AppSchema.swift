@@ -9,6 +9,7 @@ import SwiftData
 // means repointing the aliases.
 typealias CurrentSchema = SchemaV1
 typealias Dictation = CurrentSchema.Dictation
+typealias ImportedFile = CurrentSchema.ImportedFile
 typealias Meeting = CurrentSchema.Meeting
 typealias VocabularyWord = CurrentSchema.VocabularyWord
 

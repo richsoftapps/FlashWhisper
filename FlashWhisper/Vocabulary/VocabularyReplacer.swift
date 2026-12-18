@@ -1,0 +1,125 @@
+//
+//  VocabularyReplacer.swift
+//  FlashWhisper
+//
+
+import Foundation
+
+/// Applies the user's vocabulary replacements to transcribed text.
+///
+/// All rules are compiled into one pattern and applied in a single pass, so
+/// the output of one rule is never rewritten by another (`a → b` and `b → c`
+/// turn "a" into "b", not "c"), and the result does not depend on rule order.
+/// Build it once per set of rules and reuse it.
+nonisolated struct VocabularyReplacer: Sendable {
+    struct Rule: Sendable, Equatable {
+        var term: String
+        var replacement: String
+    }
+
+    /// Rules in matching priority, one capture group each in `regex`.
+    private let rules: [Rule]
+    private let regex: NSRegularExpression?
+
+    var isEmpty: Bool { rules.isEmpty }
+
+    init(rules: [Rule]) {
+        var seen = Set<String>()
+        // Longest term first, so "super whisper pro" wins over "super whisper"
+        // where both match. Of two rules for the same term, the first is kept.
+        let usable = rules
+            .map { Rule(term: Self.collapsingWhitespace($0.term), replacement: $0.replacement) }
+            .filter { !$0.term.isEmpty && seen.insert(Self.key(for: $0.term)).inserted }
+            .sorted { $0.term.count > $1.term.count }
+
+        let pattern = usable.map { "(" + Self.pattern(for: $0.term) + ")" }.joined(separator: "|")
+        let regex = usable.isEmpty ? nil : try? NSRegularExpression(pattern: pattern, options: .caseInsensitive)
+        self.regex = regex
+        self.rules = regex == nil ? [] : usable
+    }
+
+    /// Returns `text` with every rule applied.
+    func apply(to text: String) -> String {
+        guard let regex else { return text }
+        // Hangul and accented letters can arrive decomposed; the terms are composed.
+        let text = text.precomposedStringWithCanonicalMapping
+        var result = ""
+        var position = text.startIndex
+        regex.enumerateMatches(in: text, range: NSRange(text.startIndex..., in: text)) { match, _, _ in
+            guard let match, let range = Range(match.range, in: text),
+                  let index = rules.indices.first(where: { match.range(at: $0 + 1).location != NSNotFound })
+            else { return }
+            result += text[position..<range.lowerBound]
+            result += rules[index].replacement
+            position = range.upperBound
+        }
+        result += text[position...]
+        return result
+    }
+
+    /// Returns `transcript` with every rule applied to its text and segments.
+    func apply(to transcript: Transcript) -> Transcript {
+        guard !isEmpty else { return transcript }
+        var transcript = transcript
+        transcript.text = apply(to: transcript.text)
+        for index in transcript.segments.indices {
+            transcript.segments[index].text = apply(to: transcript.segments[index].text)
+        }
+        return transcript
+    }
+
+    /// Identifies a term for duplicate checks: two terms with the same key
+    /// match the same text.
+    static func key(for term: String) -> String {
+        collapsingWhitespace(term).lowercased()
+    }
+
+    /// Reads one entry per line: `word`, or `from -> to` (also `→`, a comma or a tab).
+    static func parse(_ contents: String) -> [Rule] {
+        contents.split(whereSeparator: \.isNewline).compactMap { line in
+            var parts = [String(line)]
+            for separator in ["->", "→", "\t", ","] where line.contains(separator) {
+                parts = line.components(separatedBy: separator)
+                break
+            }
+            let term = collapsingWhitespace(parts[0])
+            let replacement = parts.dropFirst().joined(separator: " ").trimmingCharacters(in: .whitespaces)
+            return term.isEmpty ? nil : Rule(term: term, replacement: replacement)
+        }
+    }
+
+    // MARK: Pattern
+
+    /// Letters and digits of scripts that separate words with spaces. Chinese,
+    /// Japanese, Thai and similar scripts do not, and Korean attaches particles
+    /// to the word, so those never count as a word edge.
+    private static let wordCharacter =
+        #"[[\p{L}\p{N}]&&[^\p{Han}\p{Hiragana}\p{Katakana}\p{Hangul}\p{Thai}\p{Lao}\p{Khmer}\p{Myanmar}]]"#
+
+    /// A pattern that matches `term` with any amount of whitespace between its
+    /// words, and only at a word edge on each side that starts or ends with a
+    /// word character, so "cat" leaves "category" alone.
+    private static func pattern(for term: String) -> String {
+        var pattern = term.split(separator: " ")
+            .map { NSRegularExpression.escapedPattern(for: String($0)) }
+            .joined(separator: #"\s+"#)
+        if let first = term.first, isWordCharacter(first) {
+            pattern = "(?<!\(wordCharacter))" + pattern
+        }
+        if let last = term.last, isWordCharacter(last) {
+            pattern += "(?!\(wordCharacter))"
+        }
+        return pattern
+    }
+
+    private static func isWordCharacter(_ character: Character) -> Bool {
+        String(character).range(of: wordCharacter, options: .regularExpression) != nil
+    }
+
+    /// Composed form, trimmed, with each run of whitespace as one space.
+    private static func collapsingWhitespace(_ string: String) -> String {
+        string.precomposedStringWithCanonicalMapping
+            .split(whereSeparator: \.isWhitespace)
+            .joined(separator: " ")
+    }
+}

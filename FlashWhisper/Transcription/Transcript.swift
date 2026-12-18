@@ -20,12 +20,23 @@ nonisolated struct TranscriptionOptions: Sendable {
     var vocabulary: [String] = []
 }
 
+/// Where a running transcription has got to.
+nonisolated struct TranscriptionUpdate: Sendable, Equatable {
+    /// Share of the audio transcribed so far, from 0 to 1.
+    var fraction: Double
+    /// The transcript so far. Its last part may still change.
+    var text: String
+}
+
 nonisolated struct Transcript: Sendable, Equatable {
-    struct Segment: Sendable, Equatable {
+    nonisolated struct Segment: Sendable, Equatable, Codable {
         var text: String
         /// Seconds from the start of the audio.
         var start: TimeInterval
         var end: TimeInterval
+        /// Who says this, numbered from 0 in the order the speakers first
+        /// talk, or `nil` if speakers have not been told apart.
+        var speaker: Int?
     }
 
     var text: String

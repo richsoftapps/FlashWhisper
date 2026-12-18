@@ -11,6 +11,9 @@ enum SettingsKey {
     static let theme = "appTheme"
     static let recordingWindowStyle = "recordingWindowStyle"
     static let selectedSpeechModel = "selectedSpeechModel"
+    static let lastDestination = "lastDestination"
+    static let importTranscriptLayout = "importTranscriptLayout"
+    static let identifySpeakersOnImport = "identifySpeakersOnImport"
 }
 
 enum AppTheme: String, CaseIterable, Identifiable {

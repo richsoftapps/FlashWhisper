@@ -100,6 +100,18 @@ private struct ModelRow: View {
                 .buttonStyle(.plain)
                 .foregroundStyle(.secondary)
                 .accessibilityLabel("Cancel download")
+            case .preparing:
+                ProgressView()
+                    .controlSize(.small)
+                Text("Getting ready…")
+                    .font(.caption)
+                    .foregroundStyle(.secondary)
+                Button(action: onCancel) {
+                    Image(systemName: "xmark.circle.fill")
+                }
+                .buttonStyle(.plain)
+                .foregroundStyle(.secondary)
+                .accessibilityLabel("Cancel download")
             case .installed:
                 if isSelected {
                     Label("In use", systemImage: "checkmark.circle.fill")
