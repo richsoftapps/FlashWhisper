@@ -1,0 +1,21 @@
+# macOS
+.DS_Store
+
+# Xcode user settings
+xcuserdata/
+*.xcuserstate
+
+# Build and test output
+/[Bb]uild/
+DerivedData/
+*.xcresult/
+
+# Swift Package Manager
+.build/
+.swiftpm/xcode/
+
+# Archives and debug symbols
+*.xcarchive/
+*.ipa
+*.dSYM/
+*.dSYM.zip
