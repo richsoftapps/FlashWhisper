@@ -76,10 +76,12 @@ private struct CurrentModelRow: View {
                 Group {
                     if model != nil, loadState == .loading {
                         ProgressView().controlSize(.mini)
+                    } else if let model, !hasProblem {
+                        EngineIcon(engineID: model.engineID, size: 16)
                     } else {
-                        Image(systemName: hasProblem ? "exclamationmark.triangle.fill" : "cpu")
+                        Image(systemName: "exclamationmark.triangle.fill")
                             .font(.system(size: 10, weight: .medium))
-                            .foregroundStyle(hasProblem ? AnyShapeStyle(.orange) : AnyShapeStyle(.primary.opacity(0.6)))
+                            .foregroundStyle(.orange)
                     }
                 }
                 .frame(width: 20, height: 20)

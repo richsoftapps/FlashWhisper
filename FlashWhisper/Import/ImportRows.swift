@@ -39,7 +39,7 @@ struct ImportJobRow: View {
                                 .padding(.top, 3)
                             if !live.text.isEmpty {
                                 // The newest words stay in view: the head is cut.
-                                Text(verbatim: live.text)
+                                Text(verbatim: String(live.text.suffix(400)))
                                     .font(.callout)
                                     .foregroundStyle(.secondary)
                                     .lineLimit(2)
@@ -86,7 +86,8 @@ struct ImportedFileRow: View {
                             .italic()
                             .foregroundStyle(.secondary)
                     } else {
-                        Text(verbatim: file.transcript)
+                        // Two lines are shown; an hour of text is not laid out for them.
+                        Text(verbatim: String(file.transcript.prefix(400)))
                             .foregroundStyle(.secondary)
                             .lineLimit(2)
                             .multilineTextAlignment(.leading)

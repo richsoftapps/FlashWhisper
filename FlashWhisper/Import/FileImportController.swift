@@ -60,6 +60,14 @@ final class FileImportController {
     @ObservationIgnored private var worker: Task<Void, Never>?
     /// The model call of the running job, kept so that removing the job stops it.
     @ObservationIgnored private var transcription: (jobID: Job.ID, task: Task<Transcript, Error>)?
+    /// The live text of the running job with vocabulary applied, kept so each
+    /// report only works on what is new.
+    @ObservationIgnored private var liveText = GrowingReplacement()
+    /// When the running job's live text last changed on screen.
+    @ObservationIgnored private var lastReport: ContinuousClock.Instant?
+    /// Reports that only change the words being decoded are shown this often
+    /// at most. Each one redraws the whole live text.
+    private static let reportInterval: Duration = .milliseconds(200)
 
     init(speechModels: SpeechModelManager, speakers: SpeakerAnalysisController, modelContainer: ModelContainer) {
         self.speechModels = speechModels
@@ -201,6 +209,8 @@ final class FileImportController {
         guard let index = jobs.firstIndex(where: { $0.id == id }) else { return }
         jobs[index].state = state
         jobs[index].live = nil
+        liveText = GrowingReplacement()
+        lastReport = nil
     }
 
     private func report(
@@ -214,8 +224,11 @@ final class FileImportController {
         var live = jobs[index].live ?? Live()
         // Reports hop to the main actor one by one and can arrive out of order.
         guard update.fraction >= live.fraction else { return }
+        let now = ContinuousClock.now
+        if update.fraction == live.fraction, let lastReport, now - lastReport < Self.reportInterval { return }
+        lastReport = now
         live.fraction = update.fraction
-        live.text = replacer.apply(to: update.text)
+        live.text = liveText.apply(replacer, to: update.text)
         live.elapsed = max(live.elapsed, elapsed)
         if update.fraction > 0, elapsed > 0 {
             let speed = update.fraction * audioSeconds / elapsed
@@ -223,6 +236,47 @@ final class FileImportController {
             live.remaining = (1 - update.fraction) * audioSeconds / speed
         }
         jobs[index].live = live
+    }
+}
+
+/// Applies vocabulary replacements to a text that keeps growing at its end,
+/// without redoing the part already done: an hour of speech is reported
+/// thousands of times, each time in full.
+///
+/// A term that straddles the point where the done part ends is missed. That
+/// only affects the live text; the finished transcript is replaced in one go.
+private struct GrowingReplacement {
+    /// Start of the text as it came in, and the same with replacements made.
+    private var source = ""
+    private var replaced = ""
+
+    /// The newest text is left out of the done part by this many bytes: the
+    /// model is still changing it.
+    private static let unsettledBytes = 1_500
+    private static let minimumAdvanceBytes = 2_500
+
+    mutating func apply(_ replacer: VocabularyReplacer, to text: String) -> String {
+        guard !replacer.isEmpty else { return text }
+        // Compared as bytes: the offset below is in bytes too.
+        if !text.utf8.starts(with: source.utf8) {
+            // An earlier part was decoded again and came out differently.
+            source = ""
+            replaced = ""
+        }
+        let utf8 = text.utf8
+        let rest = text[utf8.index(utf8.startIndex, offsetBy: source.utf8.count)...]
+        let result = replaced + replacer.apply(to: String(rest))
+
+        if rest.utf8.count > Self.unsettledBytes + Self.minimumAdvanceBytes {
+            let limit = rest.utf8.index(rest.utf8.endIndex, offsetBy: -Self.unsettledBytes)
+            // Cut after whitespace, so no word is split.
+            if let space = rest[..<limit].lastIndex(where: \.isWhitespace) {
+                let cut = rest.index(after: space)
+                source += rest[..<cut]
+                replaced += replacer.apply(to: String(rest[..<cut]))
+            }
+        }
+        return result
     }
 }
 

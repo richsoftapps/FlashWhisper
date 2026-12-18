@@ -66,6 +66,7 @@ private struct ModelRow: View {
 
     var body: some View {
         HStack(spacing: 12) {
+            EngineIcon(engineID: model.engineID)
             VStack(alignment: .leading, spacing: 2) {
                 Text(verbatim: model.name)
                     .font(.callout.weight(.medium))

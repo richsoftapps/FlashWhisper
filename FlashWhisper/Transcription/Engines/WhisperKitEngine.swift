@@ -17,7 +17,7 @@ nonisolated struct WhisperKitEngine: TranscriptionEngine {
         SpeechModel(
             id: "\(WhisperKitEngine.engineID)/large-v3-turbo",
             engineID: WhisperKitEngine.engineID,
-            name: "Whisper Large V3 Turbo",
+            name: "Whisper large-v3-turbo",
             summary: String(localized: "100 languages"),
             downloadSize: 646_000_000,
             languages: []

@@ -12,6 +12,20 @@ import SwiftData
 ///
 /// Every stored property has a default value and there are no unique
 /// constraints, so the schema stays compatible with CloudKit sync.
+/// Remembers the decoded form of a model's JSON property until the JSON
+/// changes. A class, so that filling it from a getter does not count as a
+/// change to the model.
+nonisolated final class DecodedCache<Value>: @unchecked Sendable {
+    private var entry: (data: Data, value: Value)?
+
+    func value(for data: Data, decode: (Data) -> Value) -> Value {
+        if let entry, entry.data == data { return entry.value }
+        let value = decode(data)
+        entry = (data, value)
+        return value
+    }
+}
+
 nonisolated enum SchemaV1: VersionedSchema {
     static let versionIdentifier = Schema.Version(1, 0, 0)
 
@@ -77,12 +91,18 @@ nonisolated enum SchemaV1: VersionedSchema {
         var segments: [Transcript.Segment] {
             get {
                 guard let segmentsData else { return [] }
-                return (try? JSONDecoder().decode([Transcript.Segment].self, from: segmentsData)) ?? []
+                return segmentsCache.value(for: segmentsData) {
+                    (try? JSONDecoder().decode([Transcript.Segment].self, from: $0)) ?? []
+                }
             }
             set {
                 segmentsData = newValue.isEmpty ? nil : try? JSONEncoder().encode(newValue)
             }
         }
+
+        /// Screens read `segments` on every redraw, and a long file has
+        /// thousands of them, so the decoded form is kept. Not stored.
+        @Transient private var segmentsCache = DecodedCache<[Transcript.Segment]>()
 
         /// Names the user gave to speakers, as JSON of `[Int: String]` keyed by
         /// `Transcript.Segment.speaker`. Read and write `speakerNames` instead.

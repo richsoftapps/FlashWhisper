@@ -46,20 +46,20 @@ private enum HomeEntry: Identifiable {
 /// The Home page: the dictation and import tiles, anything that needs
 /// attention, and everything transcribed so far, newest first. An imported
 /// file opens its detail screen in place of the list.
+///
+/// The parts that change on their own, the running imports and the history,
+/// are views of their own, so that progress reports several times a second
+/// redraw only the rows they belong to.
 struct HomeView: View {
     /// Opens Settings on the Models pane.
     var onOpenModels: () -> Void
 
     @Environment(FileImportController.self) private var importer
     @Environment(AppNavigation.self) private var navigation
-    @Environment(\.modelContext) private var modelContext
-    @Query(sort: \Dictation.createdAt, order: .reverse) private var dictations: [Dictation]
-    @Query(sort: \ImportedFile.importedAt, order: .reverse) private var files: [ImportedFile]
 
     /// The open item: the id of an import job, which its saved file keeps as
     /// `importID`, so the detail screen survives the job finishing.
     @State private var openID: UUID?
-    @State private var filter: HomeFilter = .all
     @State private var isDropTargeted = false
     @State private var pickerError: String?
 
@@ -67,10 +67,7 @@ struct HomeView: View {
         @Bindable var navigation = navigation
         Group {
             if let openID {
-                ImportDetailView(
-                    job: importer.jobs.first { $0.id == openID },
-                    file: files.first { $0.importID == openID }
-                ) {
+                HomeDetail(id: openID) {
                     self.openID = nil
                 }
             } else {
@@ -110,19 +107,6 @@ struct HomeView: View {
         }
     }
 
-    /// Dictations and imported files together, newest first, narrowed by the
-    /// filter.
-    private var entries: [HomeEntry] {
-        switch filter {
-        case .all:
-            (dictations.map(HomeEntry.dictation) + files.map(HomeEntry.file)).sorted { $0.date > $1.date }
-        case .dictations:
-            dictations.map(HomeEntry.dictation)
-        case .files:
-            files.map(HomeEntry.file)
-        }
-    }
-
     private var list: some View {
         ScrollView {
             VStack(alignment: .leading, spacing: 20) {
@@ -150,37 +134,87 @@ struct HomeView: View {
                         .foregroundStyle(.red)
                 }
 
-                if !importer.jobs.isEmpty {
-                    VStack(spacing: 10) {
-                        ForEach(importer.jobs) { job in
-                            ImportJobRow(job: job) {
-                                openID = job.id
-                            } onRetry: {
-                                importer.retry(job.id)
-                            } onRemove: {
-                                importer.remove(job.id)
-                            }
-                        }
-                    }
-                }
-
-                history
+                HomeImportJobs { openID = $0 }
+                HomeHistory { openID = $0 }
             }
             .padding(28)
             .frame(maxWidth: 720, alignment: .leading)
             .frame(maxWidth: .infinity)
         }
     }
+}
 
-    @ViewBuilder
-    private var history: some View {
-        if dictations.isEmpty, files.isEmpty {
-            if importer.jobs.isEmpty {
-                Text("Your dictations and imported files will appear here.")
-                    .font(.callout)
-                    .foregroundStyle(.secondary)
-                    .padding(.vertical, 8)
+/// The detail screen of the import with the given id, whether it is still
+/// running or already saved.
+private struct HomeDetail: View {
+    let id: UUID
+    var onBack: () -> Void
+
+    @Environment(FileImportController.self) private var importer
+    @Query private var files: [ImportedFile]
+
+    init(id: UUID, onBack: @escaping () -> Void) {
+        self.id = id
+        self.onBack = onBack
+        _files = Query(filter: #Predicate<ImportedFile> { $0.importID == id })
+    }
+
+    var body: some View {
+        ImportDetailView(job: importer.jobs.first { $0.id == id }, file: files.first, onBack: onBack)
+    }
+}
+
+/// Imports that are waiting, running or failed. Shows nothing without any.
+private struct HomeImportJobs: View {
+    var onOpen: (UUID) -> Void
+
+    @Environment(FileImportController.self) private var importer
+
+    var body: some View {
+        if !importer.jobs.isEmpty {
+            VStack(spacing: 10) {
+                ForEach(importer.jobs) { job in
+                    ImportJobRow(job: job) {
+                        onOpen(job.id)
+                    } onRetry: {
+                        importer.retry(job.id)
+                    } onRemove: {
+                        importer.remove(job.id)
+                    }
+                }
             }
+        }
+    }
+}
+
+/// Dictations and imported files together, newest first.
+private struct HomeHistory: View {
+    /// Opens the imported file with the given id.
+    var onOpen: (UUID) -> Void
+
+    @Environment(\.modelContext) private var modelContext
+    @Query(sort: \Dictation.createdAt, order: .reverse) private var dictations: [Dictation]
+    @Query(sort: \ImportedFile.importedAt, order: .reverse) private var files: [ImportedFile]
+    @State private var filter: HomeFilter = .all
+
+    /// What the filter lets through.
+    private var entries: [HomeEntry] {
+        switch filter {
+        case .all:
+            (dictations.map(HomeEntry.dictation) + files.map(HomeEntry.file)).sorted { $0.date > $1.date }
+        case .dictations:
+            dictations.map(HomeEntry.dictation)
+        case .files:
+            files.map(HomeEntry.file)
+        }
+    }
+
+    var body: some View {
+        if dictations.isEmpty, files.isEmpty {
+            Text("Your dictations and imported files will appear here.")
+                .font(.callout)
+                .foregroundStyle(.secondary)
+                .padding(.vertical, 8)
         } else {
             let entries = entries
             VStack(alignment: .leading, spacing: 10) {
@@ -206,7 +240,7 @@ struct HomeView: View {
                             }
                         case .file(let file):
                             ImportedFileRow(file: file) {
-                                openID = file.stableID
+                                onOpen(file.stableID)
                             }
                         }
                     }

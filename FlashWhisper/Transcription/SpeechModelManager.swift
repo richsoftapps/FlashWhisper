@@ -110,8 +110,19 @@ final class SpeechModelManager {
                 try? await engine.delete(model)
                 result = Task.isCancelled ? .notInstalled : .failed(message: error.localizedDescription)
             }
-            self?.downloads[model.id] = nil
-            self?.installStates[model.id] = result
+            guard let self else { return }
+            downloads[model.id] = nil
+            installStates[model.id] = result
+            // Someone who downloads a model wants to use it: put it in use
+            // without a second click.
+            if result == .installed {
+                if selectedModelID == model.id {
+                    // Downloaded again while selected, so nothing loads it.
+                    preloadSelectedModel()
+                } else {
+                    selectedModelID = model.id
+                }
+            }
         }
     }
 

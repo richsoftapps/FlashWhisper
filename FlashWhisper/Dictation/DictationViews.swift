@@ -148,10 +148,19 @@ struct DictationRow: View {
         }
     }
 
+    /// App icons by bundle identifier, `nil` for an app that is not installed.
+    /// Looking one up asks Launch Services, which is too slow to do each time
+    /// a row is drawn.
+    private static var icons: [String: NSImage?] = [:]
+
     private static func icon(forBundleID bundleID: String) -> NSImage? {
-        guard !bundleID.isEmpty,
-              let url = NSWorkspace.shared.urlForApplication(withBundleIdentifier: bundleID) else { return nil }
-        return NSWorkspace.shared.icon(forFile: url.path(percentEncoded: false))
+        guard !bundleID.isEmpty else { return nil }
+        if let cached = icons[bundleID] { return cached }
+        let icon = NSWorkspace.shared.urlForApplication(withBundleIdentifier: bundleID).map {
+            NSWorkspace.shared.icon(forFile: $0.path(percentEncoded: false))
+        }
+        icons[bundleID] = icon
+        return icon
     }
 }
 
