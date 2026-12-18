@@ -129,9 +129,9 @@ private struct ModelRow: View {
                     // Chosen is not yet usable: say so until it is in memory.
                     switch loadState {
                     case .loading:
-                        ProgressView()
-                            .controlSize(.small)
-                        Text("Loading…")
+                        ModelLoadProgressBar()
+                            .frame(width: 110)
+                        ModelLoadStatusText()
                             .font(.callout)
                             .foregroundStyle(.secondary)
                     case .failed:

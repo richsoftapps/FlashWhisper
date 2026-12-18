@@ -33,6 +33,7 @@ struct ImportDetailView: View {
     var onBack: () -> Void
 
     private static let liveTextID = "live-text"
+    private static let resumeMarkerID = "resume-marker"
 
     @Environment(FileImportController.self) private var importer
     @Environment(SpeakerAnalysisController.self) private var speakers
@@ -92,10 +93,19 @@ struct ImportDetailView: View {
                         if file == nil { onBack() }
                     }
                 } else {
+                    // Pausing keeps what is transcribed so far; cancelling does not.
+                    if job.state == .transcribing, job.live != nil {
+                        Button {
+                            importer.pause(job.id)
+                        } label: {
+                            Label("Pause", systemImage: "pause.fill")
+                        }
+                    }
                     Button("Cancel") {
                         importer.remove(job.id)
                         if file == nil { onBack() }
                     }
+                    .disabled(job.state == .pausing)
                 }
             } else if let file {
                 Button {
@@ -182,8 +192,18 @@ struct ImportDetailView: View {
                             .textSelection(.enabled)
                         ImportedFileMeta(file: file)
                     }
+                    if file.pausedAt != nil {
+                        PausedTranscriptionCard(file: file) {
+                            player.unload()
+                            importer.resume(file)
+                        } onStartOver: {
+                            isRetranscribing = true
+                        }
+                        .disabled(file.audioFileName.isEmpty)
+                    }
                     // Speakers are told apart from the kept audio, per timed segment.
-                    if !segments.isEmpty, !file.audioFileName.isEmpty {
+                    // Not while paused: resuming replaces the segments' speakers.
+                    if !segments.isEmpty, !file.audioFileName.isEmpty, file.pausedAt == nil {
                         SpeakerStatusCard(
                             speakerCount: speakerCount,
                             names: speakerNames,
@@ -292,6 +312,9 @@ struct ImportDetailView: View {
                 }
                 if let live = job.live {
                     ProgressView(value: live.fraction)
+                } else if job.state == .transcribing {
+                    // Waiting for the model: shows how far its load has got.
+                    ModelLoadProgressBar()
                 }
             }
             .padding(.horizontal, 28)
@@ -302,22 +325,76 @@ struct ImportDetailView: View {
 
             ScrollViewReader { proxy in
                 ScrollView {
-                    Text(verbatim: job.live?.text ?? "")
-                        .font(.body)
-                        .lineSpacing(4)
-                        .frame(maxWidth: .infinity, alignment: .leading)
-                        .padding(.horizontal, 28)
-                        .padding(.bottom, 28)
-                        .frame(maxWidth: 720, alignment: .leading)
-                        .frame(maxWidth: .infinity)
-                        .id(Self.liveTextID)
+                    VStack(alignment: .leading, spacing: 14) {
+                        if let live = job.live, let resumedAt = live.resumedAt {
+                            // A resumed transcription shows what was there
+                            // before, dimmed, then a line marking where it
+                            // carries on, then what is new.
+                            if !live.textBefore.isEmpty {
+                                Text(verbatim: live.textBefore)
+                                    .foregroundStyle(.secondary)
+                            }
+                            ResumeMarker(position: resumedAt)
+                                .id(Self.resumeMarkerID)
+                            Text(verbatim: live.textSinceResuming)
+                        } else {
+                            Text(verbatim: job.live?.text ?? "")
+                        }
+                    }
+                    .font(.body)
+                    .lineSpacing(4)
+                    .frame(maxWidth: .infinity, alignment: .leading)
+                    .padding(.horizontal, 28)
+                    .padding(.bottom, 28)
+                    .frame(maxWidth: 720, alignment: .leading)
+                    .frame(maxWidth: .infinity)
+                    .id(Self.liveTextID)
+                }
+                .onAppear {
+                    // Opens at the point it carries on from, not at the top
+                    // of a transcript the user has already seen.
+                    if job.live?.resumedAt != nil {
+                        proxy.scrollTo(Self.resumeMarkerID, anchor: .center)
+                    }
                 }
                 // Follow the text, so the newest words are always on screen.
-                .onChange(of: job.live?.text) {
-                    proxy.scrollTo(Self.liveTextID, anchor: .bottom)
+                .onChange(of: job.live?.text) { old, _ in
+                    // The first text of a resumed job is the old transcript:
+                    // stay at the marker until something new arrives.
+                    if job.live?.resumedAt != nil, job.live?.textSinceResuming.isEmpty != false {
+                        if old == nil { proxy.scrollTo(Self.resumeMarkerID, anchor: .center) }
+                    } else {
+                        proxy.scrollTo(Self.liveTextID, anchor: .bottom)
+                    }
                 }
             }
         }
+    }
+}
+
+/// The line in a resumed transcription between what was transcribed before
+/// the pause and what is being transcribed now.
+private struct ResumeMarker: View {
+    /// Seconds into the audio where it carries on.
+    let position: TimeInterval
+
+    var body: some View {
+        HStack(spacing: 10) {
+            line
+            Label("Resumed from \(ImportedFileMeta.position(position, in: position))", systemImage: "play.circle.fill")
+                .font(.caption.weight(.medium))
+                .monospacedDigit()
+                .foregroundStyle(Color.accentColor)
+                .fixedSize()
+            line
+        }
+        .accessibilityElement(children: .combine)
+    }
+
+    private var line: some View {
+        Rectangle()
+            .fill(Color.accentColor.opacity(0.35))
+            .frame(height: 1)
     }
 }
 

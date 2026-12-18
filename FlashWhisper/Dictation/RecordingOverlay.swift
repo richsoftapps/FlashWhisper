@@ -89,9 +89,13 @@ private struct RecordingOverlayView: View {
                 Text(controller.phase == .recording ? "Dictate" : "Transcribing…")
                 Spacer(minLength: 12)
                 if controller.phase == .recording {
-                    shortcut("Stop", key: "fn")
-                    shortcut("Cancel", key: "esc")
-                        .padding(.leading, 6)
+                    if let stop = ShortcutStore.shared.primary?.shortcut {
+                        shortcut("Stop", key: stop.label)
+                    }
+                    if let cancel = ShortcutStore.shared.shortcut(for: .cancelRecording) {
+                        shortcut("Cancel", key: cancel.label)
+                            .padding(.leading, 6)
+                    }
                 }
             }
             .font(.system(size: 12, weight: .medium))

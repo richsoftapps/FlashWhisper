@@ -86,8 +86,14 @@ struct SettingsView: View {
             ScrollView {
                 Group {
                     switch pane {
+                    case .dictation:
+                        DictationSettingsView { pane = .models }
                     case .appearance:
                         AppearanceSettingsView()
+                    case .sound:
+                        SoundSettingsView()
+                    case .shortcuts:
+                        ShortcutsSettingsView()
                     case .models:
                         ModelsSettingsView()
                     default:

@@ -1,0 +1,80 @@
+//
+//  ShortcutStore.swift
+//  FlashWhisper
+//
+
+import Foundation
+import Observation
+
+/// The shortcut chosen for each action, kept in `UserDefaults`.
+@Observable
+final class ShortcutStore {
+    static let shared = ShortcutStore()
+
+    private(set) var shortcuts: [ShortcutAction: Shortcut] = [:]
+    /// The action whose shortcut is being recorded in Settings. Shortcuts do
+    /// nothing meanwhile, so one already in use can be pressed again.
+    var capturingAction: ShortcutAction?
+
+    @ObservationIgnored private let defaults: UserDefaults
+
+    init(defaults: UserDefaults = .standard) {
+        self.defaults = defaults
+        // `nil` for an action means the user removed its shortcut, which is
+        // not the same as never having changed it.
+        let saved = defaults.data(forKey: SettingsKey.shortcuts)
+            .flatMap { try? JSONDecoder().decode([String: Shortcut?].self, from: $0) } ?? [:]
+        for action in ShortcutAction.allCases {
+            if let stored = saved[action.rawValue] {
+                shortcuts[action] = stored
+            } else {
+                shortcuts[action] = action.defaultShortcut
+            }
+        }
+    }
+
+    func shortcut(for action: ShortcutAction) -> Shortcut? {
+        shortcuts[action]
+    }
+
+    func action(for shortcut: Shortcut) -> ShortcutAction? {
+        ShortcutAction.allCases.first { shortcuts[$0] == shortcut }
+    }
+
+    /// Gives the action a shortcut, or none. A shortcut does one thing: it is
+    /// taken away from whichever action had it.
+    func set(_ shortcut: Shortcut?, for action: ShortcutAction) {
+        if let shortcut, let previous = self.action(for: shortcut), previous != action {
+            shortcuts[previous] = nil
+        }
+        shortcuts[action] = shortcut
+        save()
+    }
+
+    func restoreDefaults() {
+        for action in ShortcutAction.allCases {
+            shortcuts[action] = action.defaultShortcut
+        }
+        defaults.removeObject(forKey: SettingsKey.shortcuts)
+    }
+
+    var isDefault: Bool {
+        ShortcutAction.allCases.allSatisfy { shortcuts[$0] == $0.defaultShortcut }
+    }
+
+    /// The shortcut to show for starting a dictation, and whether it is held
+    /// rather than tapped.
+    var primary: (shortcut: Shortcut, isHeld: Bool)? {
+        if let shortcut = shortcuts[.pushToTalk] { return (shortcut, true) }
+        if let shortcut = shortcuts[.toggleRecording] ?? shortcuts[.mouse] { return (shortcut, false) }
+        return nil
+    }
+
+    private func save() {
+        var saved: [String: Shortcut?] = [:]
+        for action in ShortcutAction.allCases {
+            saved[action.rawValue] = .some(shortcuts[action])
+        }
+        defaults.set(try? JSONEncoder().encode(saved), forKey: SettingsKey.shortcuts)
+    }
+}

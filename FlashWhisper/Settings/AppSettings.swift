@@ -16,6 +16,26 @@ enum SettingsKey {
     static let identifySpeakersOnImport = "identifySpeakersOnImport"
     /// Language last chosen for transcribing a file again; empty for auto-detect.
     static let retranscribeLanguage = "retranscribeLanguage"
+    static let soundEffectStyle = "soundEffectStyle"
+    /// From 0 to 1.
+    static let soundEffectVolume = "soundEffectVolume"
+    /// `AudioDevices.Microphone.uid` of the microphone to record from; empty
+    /// for whichever the system uses.
+    static let microphoneUID = "microphoneUID"
+    static let soundWhileRecording = "soundWhileRecording"
+    static let boostMicrophoneVolume = "boostMicrophoneVolume"
+    /// Language spoken while dictating; empty for auto-detect.
+    static let dictationLanguage = "dictationLanguage"
+    static let autocapitalizeInsert = "autocapitalizeInsert"
+    /// JSON of the shortcut for each `ShortcutAction`. See `ShortcutStore`.
+    static let shortcuts = "shortcuts"
+}
+
+/// Values of settings that have not been changed yet, where the code that
+/// reads them is not the view that shows them.
+enum SettingsDefault {
+    static let soundEffectVolume = 0.7
+    static let autocapitalizeInsert = true
 }
 
 enum AppTheme: String, CaseIterable, Identifiable {

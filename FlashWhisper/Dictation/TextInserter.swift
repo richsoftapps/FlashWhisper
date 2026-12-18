@@ -9,6 +9,7 @@ import ApplicationServices
 /// Types text into whichever app has keyboard focus, by pasting it.
 enum TextInserter {
     private static let vKeyCode: CGKeyCode = 9
+    private static let returnKeyCode: CGKeyCode = 36
 
     /// Pastes `text` at the cursor, then puts the previous clipboard back.
     /// - Returns: `false` when the app lacks Accessibility access. The text is
@@ -22,12 +23,7 @@ enum TextInserter {
 
         guard AXIsProcessTrusted() else { return false }
 
-        let source = CGEventSource(stateID: .combinedSessionState)
-        for keyDown in [true, false] {
-            let event = CGEvent(keyboardEventSource: source, virtualKey: vKeyCode, keyDown: keyDown)
-            event?.flags = .maskCommand
-            event?.post(tap: .cgAnnotatedSessionEventTap)
-        }
+        press(vKeyCode, flags: .maskCommand)
 
         // Give the target app time to read the clipboard before restoring it.
         Task {
@@ -35,6 +31,23 @@ enum TextInserter {
             restore(previous, to: pasteboard)
         }
         return true
+    }
+
+    /// Presses Return in the app with keyboard focus, to send what was typed.
+    static func pressReturn() {
+        guard AXIsProcessTrusted() else { return }
+        press(returnKeyCode, flags: [])
+    }
+
+    private static func press(_ keyCode: CGKeyCode, flags: CGEventFlags) {
+        let source = CGEventSource(stateID: .combinedSessionState)
+        for keyDown in [true, false] {
+            let event = CGEvent(keyboardEventSource: source, virtualKey: keyCode, keyDown: keyDown)
+            // Set even when empty, so a modifier still held from the shortcut
+            // is not applied to the key.
+            event?.flags = flags
+            event?.post(tap: .cgAnnotatedSessionEventTap)
+        }
     }
 
     private static func snapshot(of pasteboard: NSPasteboard) -> [[NSPasteboard.PasteboardType: Data]] {

@@ -120,7 +120,9 @@ private actor CohereNanoTranscriber: Transcriber {
                 }
             }
             let end = group.last?.upperBound ?? samples.count
-            onProgress(TranscriptionUpdate(fraction: Double(end) / Double(max(samples.count, 1)), text: text))
+            onProgress(TranscriptionUpdate(
+                fraction: Double(end) / Double(max(samples.count, 1)), text: text, segments: segments
+            ))
         }
         return Transcript(text: text, segments: segments, language: language)
     }

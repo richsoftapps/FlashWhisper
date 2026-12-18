@@ -44,19 +44,29 @@ nonisolated enum SchemaV1: VersionedSchema {
         var appName: String = ""
         /// Bundle identifier of that app, used to look up its icon.
         var appBundleID: String = ""
+        /// Name of the kept recording inside `DictationAudioStore.directory`.
+        /// Empty for a dictation made before recordings were kept.
+        var audioFileName: String = ""
+        /// The recording's loudness over time, one byte per bar of the
+        /// waveform, as made by `DictationAudioStore.waveform(of:)`.
+        var waveformData: Data?
 
         init(
             text: String,
             createdAt: Date = .now,
             duration: TimeInterval = 0,
             appName: String = "",
-            appBundleID: String = ""
+            appBundleID: String = "",
+            audioFileName: String = "",
+            waveformData: Data? = nil
         ) {
             self.text = text
             self.createdAt = createdAt
             self.duration = duration
             self.appName = appName
             self.appBundleID = appBundleID
+            self.audioFileName = audioFileName
+            self.waveformData = waveformData
         }
     }
 
@@ -82,6 +92,13 @@ nonisolated enum SchemaV1: VersionedSchema {
         /// How long the model took to transcribe the audio, in seconds, or 0
         /// if unknown.
         var transcriptionSeconds: TimeInterval = 0
+        /// How many seconds of the audio are transcribed, if transcription was
+        /// paused before the end: the transcript covers the audio up to here,
+        /// and resuming carries on from here. `nil` for a finished transcript.
+        var pausedAt: TimeInterval?
+        /// The language the paused transcription was told to expect, so that
+        /// resuming uses the same one. `nil` if the model detected it.
+        var pausedLanguage: String?
         /// The transcript's timed segments, as JSON of `[Transcript.Segment]`.
         /// `nil` for a row saved before segments were kept. Read and write
         /// `segments` instead.

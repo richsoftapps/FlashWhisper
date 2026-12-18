@@ -98,10 +98,18 @@ private struct CurrentModelRow: View {
                     .multilineTextAlignment(.leading)
                     .fixedSize(horizontal: false, vertical: true)
                     // A model that is ready needs no words.
-                    if let status {
+                    if model != nil, loadState == .loading {
+                        ModelLoadStatusText()
+                            .font(.caption2)
+                            .foregroundStyle(.secondary)
+                    } else if let status {
                         status
                             .font(.caption2)
                             .foregroundStyle(.secondary)
+                    }
+                    if model != nil, loadState == .loading {
+                        ModelLoadProgressBar()
+                            .padding(.top, 2)
                     }
                 }
                 Spacer(minLength: 0)

@@ -111,43 +111,13 @@ struct RetranscribeSheet: View {
 
     /// The stored choice, or auto-detect if the model in use does not know it.
     private var language: String {
-        selectedModel?.selectableLanguages.contains(storedLanguage) == true ? storedLanguage : ""
-    }
-
-    /// Languages of the model in use, by their name in the Mac's language.
-    private var languages: [(code: String, name: String)] {
-        (selectedModel?.selectableLanguages ?? [])
-            .map { (code: $0, name: Self.name(of: $0)) }
-            .sorted { $0.name.localizedStandardCompare($1.name) == .orderedAscending }
-    }
-
-    /// The languages the Mac is set to, which are the likeliest to be spoken.
-    private var preferredLanguages: [(code: String, name: String)] {
-        var seen = Set<String>()
-        let codes = Locale.preferredLanguages
-            .compactMap { Locale(identifier: $0).language.languageCode?.identifier }
-            .filter { seen.insert($0).inserted }
-        return codes.compactMap { code in languages.first { $0.code == code } }
+        LanguagePicker.resolved(storedLanguage, for: selectedModel)
     }
 
     private var languagePicker: some View {
-        Picker("Language", selection: Binding { language } set: { storedLanguage = $0 }) {
-            Text("Auto-detect").tag("")
-            let preferred = preferredLanguages
-            if !preferred.isEmpty {
-                Divider()
-                ForEach(preferred, id: \.code) { language in
-                    Text(verbatim: language.name).tag(language.code)
-                }
-            }
-            Divider()
-            ForEach(languages.filter { language in !preferred.contains { $0.code == language.code } }, id: \.code) {
-                Text(verbatim: $0.name).tag($0.code)
-            }
-        }
-        .labelsHidden()
-        .fixedSize()
-        .disabled(selectedModel == nil)
+        LanguagePicker(model: selectedModel, selection: $storedLanguage)
+            .labelsHidden()
+            .fixedSize()
     }
 
     private var languageNote: Text {
@@ -158,9 +128,5 @@ struct RetranscribeSheet: View {
         } else {
             Text(verbatim: "")
         }
-    }
-
-    private static func name(of code: String) -> String {
-        Locale.current.localizedString(forLanguageCode: code) ?? code
     }
 }

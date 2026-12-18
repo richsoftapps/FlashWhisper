@@ -19,6 +19,8 @@ final class FileImportController {
             case extractingAudio
             case readingAudio
             case transcribing
+            /// Asked to pause; the model is stopping.
+            case pausing
             case failed(String)
         }
 
@@ -32,6 +34,9 @@ final class FileImportController {
         /// earlier, to replace its transcript. Its `id` is then that file's
         /// `importID`, and `url` its kept audio.
         var replacesTranscript = false
+        /// Seconds of the audio that are already transcribed and kept, when
+        /// this carries on a paused transcription. 0 to start at the beginning.
+        var startOffset: TimeInterval = 0
         var state: State = .waiting
         /// What the model has produced so far, while `state` is `transcribing`.
         /// `nil` until the model is loaded and has started on the audio.
@@ -58,6 +63,16 @@ final class FileImportController {
         var speed: Double?
         /// Estimated seconds left, or `nil` when there is no speed yet.
         var remaining: TimeInterval?
+        /// Where in the audio this carries on from, if it resumes a paused
+        /// transcription, and the text that was there before. `text` starts
+        /// with it.
+        var resumedAt: TimeInterval?
+        var textBefore = ""
+
+        /// What has been transcribed since resuming.
+        var textSinceResuming: String {
+            String(text.dropFirst(textBefore.count)).trimmingCharacters(in: .whitespacesAndNewlines)
+        }
     }
 
     /// What the file picker and drag and drop accept.
@@ -119,6 +134,32 @@ final class FileImportController {
         startWorkerIfNeeded()
     }
 
+    /// Carries on the paused transcription of `file` from where it stopped,
+    /// with the model selected now, and adds to the transcript it has.
+    func resume(_ file: ImportedFile) {
+        let id = file.stableID
+        guard let pausedAt = file.pausedAt, !isQueued(id),
+              let audioURL = ImportedAudioStore.url(forFileNamed: file.audioFileName) else { return }
+        speakers.cancel(id)
+        var job = Job(url: audioURL, title: file.title)
+        job.id = id
+        job.language = file.pausedLanguage
+        job.replacesTranscript = true
+        job.startOffset = pausedAt
+        jobs.append(job)
+        startWorkerIfNeeded()
+    }
+
+    /// Stops the model on a job that is transcribing and saves what it has
+    /// so far as a paused file, which `resume` carries on later.
+    func pause(_ id: Job.ID) {
+        guard let index = jobs.firstIndex(where: { $0.id == id }), jobs[index].state == .transcribing,
+              transcription?.jobID == id else { return }
+        // Set directly: the live text stays on screen until the file is saved.
+        jobs[index].state = .pausing
+        transcription?.task.cancel()
+    }
+
     /// Cancels a waiting or running job, or dismisses a failed one.
     func remove(_ id: Job.ID) {
         guard let index = jobs.firstIndex(where: { $0.id == id }) else { return }
@@ -170,32 +211,56 @@ final class FileImportController {
                 audioURL = stored
             }
 
-            setState(.readingAudio, of: job.id)
+            let context = modelContainer.mainContext
+            // A paused transcription carries on with the audio it has not
+            // heard yet; everything the model reports is relative to that.
+            let kept = job.startOffset > 0 ? try existingFile(of: job.id, in: context) : nil
+            let keptText = kept?.transcript ?? ""
+            if let kept {
+                // Resuming goes straight back to where it was: the text so
+                // far and its progress show at once, not the steps of a new
+                // import, while the rest of the audio is read.
+                beginResuming(job.id, at: job.startOffset, of: kept.duration, textBefore: keptText)
+            } else {
+                setState(.readingAudio, of: job.id)
+            }
+            // Read whole even when resuming: reading from the middle of a
+            // compressed file starts a fraction of a second off, which would
+            // drop or repeat words where the two parts meet.
             let samples = try await AudioFileDecoder.samples(from: audioURL)
             guard isQueued(job.id) else {
                 ImportedAudioStore.delete(fileNamed: storedName)
                 return
             }
 
-            setState(.transcribing, of: job.id)
-            let context = modelContainer.mainContext
+            if kept == nil {
+                setState(.transcribing, of: job.id)
+            }
             let vocabulary = context.vocabulary()
             let audioSeconds = Double(samples.count) / AudioSource.modelSampleRate
+            let offset = kept == nil ? 0 : min(max(job.startOffset, 0), audioSeconds)
+            let remainingSeconds = audioSeconds - offset
+            let remainingSamples = offset > 0
+                ? Array(samples[min(Int(offset * AudioSource.modelSampleRate), samples.count)...])
+                : samples
+            let progress = LatestProgress()
             let clock = ContinuousClock()
             // Set by the first progress report, so loading the model does not
             // count towards the speed.
             var started: ContinuousClock.Instant?
             let task = Task { [weak self, speechModels] in
                 try await speechModels.transcribe(
-                    .samples(samples, sampleRate: AudioSource.modelSampleRate),
+                    .samples(remainingSamples, sampleRate: AudioSource.modelSampleRate),
                     options: TranscriptionOptions(language: job.language, vocabulary: vocabulary.hints)
                 ) { [weak self] update in
+                    progress.record(update)
                     let now = clock.now
                     Task { @MainActor [weak self] in
                         let start = started ?? now
                         started = start
                         self?.report(
-                            update, elapsed: (now - start).seconds, audioSeconds: audioSeconds,
+                            update, elapsed: (now - start).seconds, audioSeconds: remainingSeconds,
+                            doneBefore: audioSeconds > 0 ? offset / audioSeconds : 0, textBefore: keptText,
                             replacer: vocabulary.replacer, for: job.id
                         )
                     }
@@ -203,32 +268,55 @@ final class FileImportController {
             }
             transcription = (job.id, task)
             defer { transcription = nil }
-            let transcript = try await task.value
-            let transcriptionSeconds = started.map { (clock.now - $0).seconds } ?? 0
+            var transcript: Transcript
+            // Seconds of the audio that are transcribed, if it was paused.
+            var pausedAt: TimeInterval?
+            do {
+                transcript = try await task.value
+            } catch {
+                // Pausing stops the model the same way removing the job does;
+                // what tells them apart is that the job is still there.
+                guard jobs.first(where: { $0.id == job.id })?.state == .pausing else { throw error }
+                let latest = progress.latest
+                let reached = offset + latest.fraction * remainingSeconds
+                transcript = Transcript(text: Self.joined(latest.segments.map(\.text)), segments: latest.segments)
+                // Paused within a breath of the end is simply finished.
+                pausedAt = reached < audioSeconds - 0.5 ? reached : nil
+            }
+            var transcriptionSeconds = started.map { (clock.now - $0).seconds } ?? 0
             guard isQueued(job.id) else {
                 ImportedAudioStore.delete(fileNamed: storedName)
                 return
             }
 
-            let text = vocabulary.replacer.apply(to: transcript.text)
+            var text = vocabulary.replacer.apply(to: transcript.text)
                 .trimmingCharacters(in: .whitespacesAndNewlines)
-            let segments = transcript.segments.compactMap { segment -> Transcript.Segment? in
+            var segments = transcript.segments.compactMap { segment -> Transcript.Segment? in
                 let text = vocabulary.replacer.apply(to: segment.text)
                     .trimmingCharacters(in: .whitespacesAndNewlines)
-                return text.isEmpty ? nil : Transcript.Segment(text: text, start: segment.start, end: segment.end)
+                return text.isEmpty
+                    ? nil
+                    : Transcript.Segment(text: text, start: segment.start + offset, end: segment.end + offset)
+            }
+            if let kept {
+                // Added to what was transcribed before the pause.
+                text = Self.joined([kept.transcript, text])
+                segments = kept.segments.map { Transcript.Segment(text: $0.text, start: $0.start, end: $0.end) }
+                    + segments
+                transcriptionSeconds += kept.transcriptionSeconds
             }
             let file: ImportedFile
             if job.replacesTranscript {
-                let id: UUID? = job.id
-                let saved = try context.fetch(FetchDescriptor<ImportedFile>(predicate: #Predicate { $0.importID == id }))
                 // Deleted while its audio was being transcribed.
-                guard let existing = saved.first else {
+                guard let existing = try existingFile(of: job.id, in: context) else {
                     remove(job.id)
                     return
                 }
                 existing.transcript = text
                 existing.segments = segments
                 existing.transcriptionSeconds = transcriptionSeconds
+                existing.pausedAt = pausedAt
+                existing.pausedLanguage = pausedAt == nil ? nil : job.language
                 // The speakers belonged to the old segments.
                 existing.speakerNames = [:]
                 file = existing
@@ -242,11 +330,14 @@ final class FileImportController {
                     transcriptionSeconds: transcriptionSeconds,
                     segments: segments
                 )
+                file.pausedAt = pausedAt
+                file.pausedLanguage = pausedAt == nil ? nil : job.language
                 context.insert(file)
             }
             try context.save()
             // Carries on after the import is done; the detail screen shows it.
-            if SpeakerAnalysisController.analyzesNewImports, !file.segments.isEmpty {
+            // Not for a paused file: its segments are not all there yet.
+            if SpeakerAnalysisController.analyzesNewImports, !file.segments.isEmpty, pausedAt == nil {
                 speakers.analyze(file)
             }
             remove(job.id)
@@ -258,8 +349,35 @@ final class FileImportController {
         }
     }
 
+    /// The saved file a job transcribes again or carries on, if it still exists.
+    private func existingFile(of id: Job.ID, in context: ModelContext) throws -> ImportedFile? {
+        let id: UUID? = id
+        return try context.fetch(FetchDescriptor<ImportedFile>(predicate: #Predicate { $0.importID == id })).first
+    }
+
+    /// Parts of a transcript as one text, with spaces between them unless
+    /// the language is written without.
+    private static func joined(_ parts: [String]) -> String {
+        let parts = parts.filter { !$0.isEmpty }
+        let spaceless = parts.first.map(CohereAudio.looksSpaceless) ?? false
+        return parts.joined(separator: spaceless ? "" : " ")
+    }
+
     private func isQueued(_ id: Job.ID) -> Bool {
         jobs.contains { $0.id == id }
+    }
+
+    /// Puts a job that carries on a paused transcription on screen as it was
+    /// left: transcribing, with the text so far and how far it had got.
+    private func beginResuming(_ id: Job.ID, at offset: TimeInterval, of duration: TimeInterval, textBefore: String) {
+        guard let index = jobs.firstIndex(where: { $0.id == id }) else { return }
+        jobs[index].state = .transcribing
+        jobs[index].live = Live(
+            fraction: duration > 0 ? min(offset / duration, 1) : 0,
+            text: textBefore, resumedAt: offset, textBefore: textBefore
+        )
+        liveText = GrowingReplacement()
+        lastReport = nil
     }
 
     private func setState(_ state: Job.State, of id: Job.ID) {
@@ -274,18 +392,23 @@ final class FileImportController {
         _ update: TranscriptionUpdate,
         elapsed: TimeInterval,
         audioSeconds: TimeInterval,
+        doneBefore: Double,
+        textBefore: String,
         replacer: VocabularyReplacer,
         for id: Job.ID
     ) {
         guard let index = jobs.firstIndex(where: { $0.id == id }), jobs[index].state == .transcribing else { return }
         var live = jobs[index].live ?? Live()
+        // A resumed job shows the whole file: what was done before the pause
+        // counts, and its text comes first.
+        let fraction = doneBefore + update.fraction * (1 - doneBefore)
         // Reports hop to the main actor one by one and can arrive out of order.
-        guard update.fraction >= live.fraction else { return }
+        guard fraction >= live.fraction else { return }
         let now = ContinuousClock.now
-        if update.fraction == live.fraction, let lastReport, now - lastReport < Self.reportInterval { return }
+        if fraction == live.fraction, let lastReport, now - lastReport < Self.reportInterval { return }
         lastReport = now
-        live.fraction = update.fraction
-        live.text = liveText.apply(replacer, to: update.text)
+        live.fraction = fraction
+        live.text = Self.joined([textBefore, liveText.apply(replacer, to: update.text)])
         live.elapsed = max(live.elapsed, elapsed)
         if update.fraction > 0, elapsed > 0 {
             let speed = update.fraction * audioSeconds / elapsed
@@ -293,6 +416,25 @@ final class FileImportController {
             live.remaining = (1 - update.fraction) * audioSeconds / speed
         }
         jobs[index].live = live
+    }
+}
+
+/// The furthest progress report of a running transcription, kept where any
+/// thread can leave it, so that pausing has the finished segments to save.
+private nonisolated final class LatestProgress: @unchecked Sendable {
+    private let lock = NSLock()
+    private var update = TranscriptionUpdate(fraction: 0, text: "")
+
+    var latest: TranscriptionUpdate {
+        lock.withLock { update }
+    }
+
+    func record(_ new: TranscriptionUpdate) {
+        lock.withLock {
+            // A report between two segments has the same fraction and
+            // segments; an earlier one never replaces a later one.
+            if new.fraction >= update.fraction { update = new }
+        }
     }
 }
 

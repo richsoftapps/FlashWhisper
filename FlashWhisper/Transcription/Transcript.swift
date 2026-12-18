@@ -26,6 +26,10 @@ nonisolated struct TranscriptionUpdate: Sendable, Equatable {
     var fraction: Double
     /// The transcript so far. Its last part may still change.
     var text: String
+    /// The timed segments that are finished and will not change. A
+    /// transcription stopped at this point keeps these, and can carry on
+    /// later from where `fraction` has got to.
+    var segments: [Transcript.Segment] = []
 }
 
 nonisolated struct Transcript: Sendable, Equatable {

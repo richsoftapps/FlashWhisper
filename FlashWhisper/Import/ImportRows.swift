@@ -11,6 +11,7 @@ import SwiftUI
 struct ImportJobRow: View {
     let job: FileImportController.Job
     var onOpen: () -> Void
+    var onPause: () -> Void
     var onRetry: () -> Void
     var onRemove: () -> Void
 
@@ -34,6 +35,11 @@ struct ImportJobRow: View {
                             .lineLimit(1)
                             .truncationMode(.middle)
                         ImportJobStatus(job: job)
+                        if job.live == nil, job.state == .transcribing {
+                            // Waiting for the model: shows how far its load has got.
+                            ModelLoadProgressBar()
+                                .padding(.top, 3)
+                        }
                         if let live = job.live {
                             ProgressView(value: live.fraction)
                                 .padding(.top, 3)
@@ -59,7 +65,12 @@ struct ImportJobRow: View {
                 Button("Try Again", action: onRetry)
                 Button("Dismiss", action: onRemove)
             } else {
+                // Pausing keeps what is transcribed so far; cancelling does not.
+                if job.state == .transcribing, job.live != nil {
+                    Button("Pause", action: onPause)
+                }
                 Button("Cancel", action: onRemove)
+                    .disabled(job.state == .pausing)
             }
         }
         .padding(.horizontal, 14)
@@ -178,14 +189,19 @@ struct ImportJobStatus: View {
             case .extractingAudio: Text("Extracting audio…")
             case .readingAudio: Text("Reading audio…")
             case .transcribing:
-                if let live = job.live {
+                if let live = job.live, live.speed == nil, let resumedAt = live.resumedAt {
+                    // Nothing new yet: the audio is being read or the model loaded.
+                    Text("Resuming from \(ImportedFileMeta.position(resumedAt, in: resumedAt))…")
+                        .monospacedDigit()
+                } else if let live = job.live {
                     Text(verbatim: Self.summary(of: live))
                         .monospacedDigit()
                 } else if speechModels.loadState == .loading {
-                    Text("Loading model…")
+                    ModelLoadStatusText(showsDetail: true)
                 } else {
                     Text("Transcribing…")
                 }
+            case .pausing: Text("Pausing…")
             case .failed(let message): Text(verbatim: message)
             }
         }
@@ -222,7 +238,11 @@ struct ImportedFileMeta: View {
                 ? .time(pattern: .hourMinuteSecond) : .time(pattern: .minuteSecond))
             Text(verbatim: "·").foregroundStyle(.tertiary)
             Text(file.importedAt, format: .dateTime.month().day().hour().minute())
-            if file.transcriptionSeconds > 0 {
+            if let pausedAt = file.pausedAt {
+                Text(verbatim: "·").foregroundStyle(.tertiary)
+                Label("Paused at \(Self.position(pausedAt, in: file.duration))", systemImage: "pause.circle.fill")
+                    .foregroundStyle(.orange)
+            } else if file.transcriptionSeconds > 0 {
                 Text(verbatim: "·").foregroundStyle(.tertiary)
                 Text("Transcribed in \(ImportJobStatus.time(file.transcriptionSeconds)) (\((file.duration / file.transcriptionSeconds).formatted(.number.precision(.fractionLength(1))))× speed)")
             }
@@ -230,5 +250,43 @@ struct ImportedFileMeta: View {
         .font(.callout)
         .foregroundStyle(.secondary)
         .lineLimit(1)
+    }
+
+    /// A position in the audio, like "12:30", with hours for a long file.
+    static func position(_ seconds: TimeInterval, in duration: TimeInterval) -> String {
+        Duration.seconds(seconds.rounded(.down))
+            .formatted(.time(pattern: duration >= 3600 ? .hourMinuteSecond : .minuteSecond))
+    }
+}
+
+/// Shown on a file whose transcription was paused: how far it got, and the
+/// two ways on from there.
+struct PausedTranscriptionCard: View {
+    let file: ImportedFile
+    /// Carries on from where it stopped.
+    var onResume: () -> Void
+    /// Transcribes the whole file again.
+    var onStartOver: () -> Void
+
+    var body: some View {
+        HStack(spacing: 10) {
+            Image(systemName: "pause.circle.fill")
+                .foregroundStyle(.orange)
+            VStack(alignment: .leading, spacing: 1) {
+                Text("Transcription paused")
+                    .font(.callout.weight(.medium))
+                Text("Transcribed up to \(ImportedFileMeta.position(file.pausedAt ?? 0, in: file.duration)) of \(ImportedFileMeta.position(file.duration, in: file.duration))")
+                    .font(.caption)
+                    .foregroundStyle(.secondary)
+                    .monospacedDigit()
+            }
+            Spacer(minLength: 8)
+            Button("Start Over…", action: onStartOver)
+            Button("Resume", action: onResume)
+                .buttonStyle(.borderedProminent)
+        }
+        .padding(.horizontal, 14)
+        .padding(.vertical, 10)
+        .cardBackground()
     }
 }

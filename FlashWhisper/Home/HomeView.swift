@@ -60,6 +60,8 @@ struct HomeView: View {
     /// The open item: the id of an import job, which its saved file keeps as
     /// `importID`, so the detail screen survives the job finishing.
     @State private var openID: UUID?
+    /// The dictation whose detail screen is open.
+    @State private var openDictation: Dictation?
     @State private var isDropTargeted = false
     @State private var pickerError: String?
 
@@ -69,6 +71,10 @@ struct HomeView: View {
             if let openID {
                 HomeDetail(id: openID) {
                     self.openID = nil
+                }
+            } else if let openDictation {
+                DictationDetailView(dictation: openDictation) {
+                    self.openDictation = nil
                 }
             } else {
                 list
@@ -135,7 +141,7 @@ struct HomeView: View {
                 }
 
                 HomeImportJobs { openID = $0 }
-                HomeHistory { openID = $0 }
+                HomeHistory { openID = $0 } onOpenDictation: { openDictation = $0 }
             }
             .padding(28)
             .frame(maxWidth: 720, alignment: .leading)
@@ -176,6 +182,8 @@ private struct HomeImportJobs: View {
                 ForEach(importer.jobs) { job in
                     ImportJobRow(job: job) {
                         onOpen(job.id)
+                    } onPause: {
+                        importer.pause(job.id)
                     } onRetry: {
                         importer.retry(job.id)
                     } onRemove: {
@@ -191,6 +199,7 @@ private struct HomeImportJobs: View {
 private struct HomeHistory: View {
     /// Opens the imported file with the given id.
     var onOpen: (UUID) -> Void
+    var onOpenDictation: (Dictation) -> Void
 
     @Environment(\.modelContext) private var modelContext
     @Query(sort: \Dictation.createdAt, order: .reverse) private var dictations: [Dictation]
@@ -236,7 +245,9 @@ private struct HomeHistory: View {
                         switch entry {
                         case .dictation(let dictation):
                             DictationRow(dictation: dictation) {
-                                modelContext.delete(dictation)
+                                onOpenDictation(dictation)
+                            } onDelete: {
+                                dictation.delete()
                             }
                         case .file(let file):
                             ImportedFileRow(file: file) {

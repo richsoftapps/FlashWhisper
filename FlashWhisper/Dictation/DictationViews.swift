@@ -5,11 +5,12 @@
 
 import SwiftUI
 
-/// Home's dictation tile: shows that fn starts a dictation, and what is
+/// Home's dictation tile: shows the shortcut that starts a dictation, and what is
 /// happening while one runs. Clicking it explains how dictation works.
 struct DictateTile: View {
     @Environment(DictationController.self) private var dictation
     @State private var isHelpShown = false
+    @State private var shortcuts = ShortcutStore.shared
 
     var body: some View {
         HomeTile(
@@ -22,7 +23,9 @@ struct DictateTile: View {
         } accessory: {
             switch dictation.phase {
             case .idle:
-                Keycap(label: "fn")
+                if let shortcut = shortcuts.primary?.shortcut {
+                    ShortcutKeycaps(shortcut: shortcut)
+                }
             case .recording:
                 Waveform(levels: dictation.levels, color: .accentColor)
                     .frame(width: 72, height: 22)
@@ -32,9 +35,14 @@ struct DictateTile: View {
         }
         .popover(isPresented: $isHelpShown, arrowEdge: .bottom) {
             VStack(alignment: .leading, spacing: 8) {
-                Text("Hold fn in any app and speak. Release it to insert the text at the cursor.")
+                Text(help)
                     .font(.callout)
-                Text("If fn also opens the emoji picker or changes the input source, set “Press 🌐 key to” to “Do Nothing” in System Settings › Keyboard.")
+                if shortcuts.primary?.shortcut == .modifier(keyCode: Shortcut.fnKeyCode) {
+                    Text("If fn also opens the emoji picker or changes the input source, set “Press 🌐 key to” to “Do Nothing” in System Settings › Keyboard.")
+                        .font(.caption)
+                        .foregroundStyle(.secondary)
+                }
+                Text("Change the shortcuts in Settings › Shortcuts.")
                     .font(.caption)
                     .foregroundStyle(.secondary)
             }
@@ -46,9 +54,25 @@ struct DictateTile: View {
 
     private var subtitle: LocalizedStringKey {
         switch dictation.phase {
-        case .idle: "Hold fn and speak"
+        case .idle:
+            switch shortcuts.primary {
+            case (let shortcut, true)?: "Hold \(shortcut.label) and speak"
+            case (let shortcut, false)?: "Press \(shortcut.label) and speak"
+            case nil: "Set a shortcut in Settings"
+            }
         case .recording: "Listening…"
         case .transcribing: "Transcribing…"
+        }
+    }
+
+    private var help: LocalizedStringKey {
+        switch shortcuts.primary {
+        case (let shortcut, true)?:
+            "Hold \(shortcut.label) in any app and speak. Release it to insert the text at the cursor."
+        case (let shortcut, false)?:
+            "Press \(shortcut.label) in any app and speak. Press it again to insert the text at the cursor."
+        case nil:
+            "No shortcut starts a dictation."
         }
     }
 }
@@ -96,68 +120,102 @@ struct DictationNotices: View {
     }
 }
 
-/// One past dictation: its text, the app it went into and how long ago.
+/// One past dictation: the start of its text, the app it went into and how
+/// long ago. Clicking it opens the whole dictation.
 struct DictationRow: View {
     let dictation: Dictation
+    var onOpen: () -> Void
     var onDelete: () -> Void
 
-    var body: some View {
-        VStack(alignment: .leading, spacing: 8) {
-            if dictation.text.isEmpty {
-                Text("No voice found in recording")
-                    .font(.body)
-                    .italic()
-                    .foregroundStyle(.secondary)
-            } else {
-                Text(verbatim: dictation.text)
-                    .font(.body)
-                    .textSelection(.enabled)
-                    .fixedSize(horizontal: false, vertical: true)
-            }
+    @State private var isHovered = false
 
-            HStack(spacing: 6) {
-                if !dictation.appName.isEmpty {
-                    if let icon = Self.icon(forBundleID: dictation.appBundleID) {
-                        Image(nsImage: icon)
-                            .resizable()
-                            .frame(width: 14, height: 14)
+    var body: some View {
+        HStack(alignment: .bottom, spacing: 12) {
+            // The row opens the detail screen; the copy button sits beside
+            // that area, not inside it, so it keeps its own clicks.
+            Button(action: onOpen) {
+                VStack(alignment: .leading, spacing: 8) {
+                    if dictation.text.isEmpty {
+                        Text("No voice found in recording")
+                            .italic()
+                            .foregroundStyle(.secondary)
+                    } else {
+                        // A long dictation is read on its own screen.
+                        Text(verbatim: String(dictation.text.prefix(600)))
+                            .lineLimit(4)
+                            .multilineTextAlignment(.leading)
                     }
-                    Text(verbatim: dictation.appName)
-                    Text(verbatim: "·").foregroundStyle(.tertiary)
+                    DictationMeta(dictation: dictation, showsRelativeDate: true)
                 }
-                // Re-rendered every half minute so "1m ago" keeps counting.
-                TimelineView(.periodic(from: .now, by: 30)) { _ in
-                    Text(dictation.createdAt, format: .relative(presentation: .numeric, unitsStyle: .narrow))
-                }
-                Spacer(minLength: 8)
-                if !dictation.text.isEmpty {
-                    CopyButton { dictation.text }
-                }
+                .font(.body)
+                .frame(maxWidth: .infinity, alignment: .leading)
+                .contentShape(Rectangle())
             }
-            .font(.callout)
-            .foregroundStyle(.secondary)
+            .buttonStyle(.plain)
+
+            if !dictation.text.isEmpty {
+                CopyButton { dictation.text }
+            }
         }
         .padding(.horizontal, 16)
         .padding(.vertical, 12)
-        .frame(maxWidth: .infinity, alignment: .leading)
+        .background(.primary.opacity(isHovered ? 0.04 : 0), in: RoundedRectangle(cornerRadius: 14))
         .cardBackground()
+        .onHover { isHovered = $0 }
         .contextMenu {
+            Button("Open", action: onOpen)
             if !dictation.text.isEmpty {
                 Button("Copy") {
                     NSPasteboard.general.clearContents()
                     NSPasteboard.general.setString(dictation.text, forType: .string)
                 }
             }
+            Divider()
             Button("Delete", role: .destructive, action: onDelete)
         }
     }
+}
 
-    /// App icons by bundle identifier, `nil` for an app that is not installed.
-    /// Looking one up asks Launch Services, which is too slow to do each time
-    /// a row is drawn.
+/// The app a dictation went into and when it was made.
+struct DictationMeta: View {
+    let dictation: Dictation
+    /// "5m ago" for a list, or the date and time for the detail screen.
+    let showsRelativeDate: Bool
+
+    var body: some View {
+        HStack(spacing: 6) {
+            if !dictation.appName.isEmpty {
+                if let icon = AppIcons.icon(forBundleID: dictation.appBundleID) {
+                    Image(nsImage: icon)
+                        .resizable()
+                        .frame(width: 14, height: 14)
+                }
+                Text(verbatim: dictation.appName)
+                Text(verbatim: "·").foregroundStyle(.tertiary)
+            }
+            if showsRelativeDate {
+                // Re-rendered every half minute so "1m ago" keeps counting.
+                TimelineView(.periodic(from: .now, by: 30)) { _ in
+                    Text(dictation.createdAt, format: .relative(presentation: .numeric, unitsStyle: .narrow))
+                }
+            } else {
+                Text(dictation.createdAt, format: .dateTime.month().day().hour().minute())
+            }
+        }
+        .font(.callout)
+        .foregroundStyle(.secondary)
+        .lineLimit(1)
+    }
+}
+
+/// App icons by bundle identifier.
+enum AppIcons {
+    /// `nil` is kept too, for an app that is not installed. Looking an icon
+    /// up asks Launch Services, which is too slow to do each time a row is
+    /// drawn.
     private static var icons: [String: NSImage?] = [:]
 
-    private static func icon(forBundleID bundleID: String) -> NSImage? {
+    static func icon(forBundleID bundleID: String) -> NSImage? {
         guard !bundleID.isEmpty else { return nil }
         if let cached = icons[bundleID] { return cached }
         let icon = NSWorkspace.shared.urlForApplication(withBundleIdentifier: bundleID).map {

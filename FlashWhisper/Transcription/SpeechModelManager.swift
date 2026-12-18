@@ -47,6 +47,46 @@ final class SpeechModelManager {
     /// State of the selected model in memory.
     private(set) var loadState: LoadState = .unloaded
 
+    /// When a load began and how long it is expected to take, for a progress
+    /// bar: Core ML reports nothing while it loads a model.
+    struct LoadEstimate: Equatable {
+        var startedAt: Date
+        /// Whether this Mac has not loaded the model before. The system then
+        /// compiles it for the Mac's hardware, which takes many times longer
+        /// than a later load, when the compiled model comes from its cache.
+        var isFirstLoad: Bool
+        /// How long a load that compiles is expected to take.
+        var firstLoadSeconds: TimeInterval
+        /// How long a load from the cache is expected to take.
+        var cachedLoadSeconds: TimeInterval
+    }
+
+    /// The estimate for the load under way. Only meaningful while
+    /// `loadState` is `loading`.
+    private(set) var loadEstimate: LoadEstimate?
+
+    /// Left in a model's folder once it has been loaded on this version of
+    /// macOS, after which loads come from the system's cache.
+    private static let loadedMarker = ".loaded"
+    /// A load this long was not from the cache, whatever was expected: the
+    /// system sometimes compiles a model again.
+    nonisolated static let compilingAfterSeconds: TimeInterval = 5
+    /// Expected times of loads nobody has timed yet.
+    private static let defaultFirstLoadSeconds: TimeInterval = 30
+    private static let defaultCachedLoadSeconds: TimeInterval = 1.5
+
+    private static func loadSecondsKey(for id: SpeechModel.ID, firstLoad: Bool) -> String {
+        (firstLoad ? "modelLoadSeconds.first." : "modelLoadSeconds.cached.") + id
+    }
+
+    /// Remembers how long a load took, as the estimate for the next one of
+    /// its kind, and that the model has now been loaded here.
+    private func recordLoad(of model: SpeechModel, seconds: TimeInterval) {
+        let compiled = seconds > Self.compilingAfterSeconds
+        defaults.set(seconds, forKey: Self.loadSecondsKey(for: model.id, firstLoad: compiled))
+        SpeechModelStorage.setMarker(Self.loadedMarker, for: model)
+    }
+
     @ObservationIgnored private let engines: [String: any TranscriptionEngine]
     @ObservationIgnored private let defaults: UserDefaults
     @ObservationIgnored private var downloads: [SpeechModel.ID: Task<Void, Never>] = [:]
@@ -56,7 +96,17 @@ final class SpeechModelManager {
     /// The model that holds memory right now. While another model is being
     /// chosen this can differ from `loaded`: a load cannot be stopped once it
     /// has started, so a model the user has moved on from may still arrive.
-    @ObservationIgnored private var inMemory: (modelID: SpeechModel.ID, transcriber: any Transcriber)?
+    @ObservationIgnored private var inMemory: LoadedModel?
+    /// Models the user has moved on from that keep their memory
+    /// (`SpeechModel.staysLoaded`), ready to be chosen again without loading.
+    @ObservationIgnored private var resident: [SpeechModel.ID: any Transcriber] = [:]
+    /// Models the user has moved on from that are still transcribing. Each
+    /// is let go of when its last transcription ends.
+    @ObservationIgnored private var retiring: [LoadedModel] = []
+    /// How many transcriptions are running on each model.
+    @ObservationIgnored private var running: [SpeechModel.ID: Int] = [:]
+
+    private typealias LoadedModel = (modelID: SpeechModel.ID, transcriber: any Transcriber)
     /// The end of the line of loads and unloads, which run one at a time.
     @ObservationIgnored private var lastOperation: Task<Void, Never>?
     /// Counts requests, so that one which was overtaken while it waited in
@@ -115,7 +165,11 @@ final class SpeechModelManager {
                 // The files are complete from here on. If preparing fails,
                 // the model is still installed and its first load does the work.
                 self?.installStates[model.id] = .preparing
-                try? await engine.prepare(model)
+                let prepareStart = Date.now
+                if (try? await engine.prepare(model)) != nil {
+                    // That was the load that compiles; the next one is quick.
+                    self?.recordLoad(of: model, seconds: Date.now.timeIntervalSince(prepareStart))
+                }
                 try Task.checkCancellation()
                 result = .installed
             } catch {
@@ -201,20 +255,31 @@ final class SpeechModelManager {
 
             // From here to the end the model must stay in memory.
             transcriptionCount += 1
-            defer {
-                transcriptionCount -= 1
-                if transcriptionCount == 0 {
-                    idleWaiters.forEach { $0.resume() }
-                    idleWaiters = []
-                }
-            }
+            running[model.id, default: 0] += 1
+            defer { transcriptionEnded(on: model.id) }
             return try await transcriber.transcribe(audio, options: options, onProgress: onProgress)
         }
     }
 
-    /// Returns once no transcription is running. A model is only taken out of
-    /// memory then, so choosing another one never cuts a transcription short:
-    /// it finishes with the model it started with.
+    private func transcriptionEnded(on id: SpeechModel.ID) {
+        running[id, default: 1] -= 1
+        if running[id] == 0 {
+            running[id] = nil
+            // Its last transcription: a model the user has moved on from can go.
+            if let index = retiring.firstIndex(where: { $0.modelID == id }) {
+                let model = retiring.remove(at: index)
+                Task { await model.transcriber.unload() }
+            }
+        }
+        transcriptionCount -= 1
+        if transcriptionCount == 0 {
+            idleWaiters.forEach { $0.resume() }
+            idleWaiters = []
+        }
+    }
+
+    /// Returns once no transcription is running. Deleting a model waits for
+    /// this, so its files never go from under a transcription.
     private func waitUntilIdle() async {
         while transcriptionCount > 0 {
             await withCheckedContinuation { idleWaiters.append($0) }
@@ -225,7 +290,8 @@ final class SpeechModelManager {
     /// does not wait for it. Call at launch; choosing a model calls it too.
     ///
     /// A loaded model stays in memory until another one is chosen or it is
-    /// deleted, so every transcription after the load starts at once.
+    /// deleted, so every transcription after the load starts at once. One
+    /// marked `staysLoaded` stays even then, until it is deleted.
     func preloadSelectedModel() {
         guard let model = selectedModel else { return }
         Task {
@@ -258,6 +324,9 @@ final class SpeechModelManager {
         let operation = Task {
             await previous?.value
             await waitUntilIdle()
+            if let transcriber = resident.removeValue(forKey: id) {
+                await transcriber.unload()
+            }
             guard let model = inMemory, model.modelID == id else { return }
             inMemory = nil
             await model.transcriber.unload()
@@ -289,22 +358,55 @@ final class SpeechModelManager {
             if let inMemory {
                 // Chosen again before its load had finished: it is here already.
                 if inMemory.modelID == model.id { return inMemory.transcriber }
-                // Only one model stays in memory at a time.
-                await waitUntilIdle()
-                guard request == requestCount else { throw CancellationError() }
                 self.inMemory = nil
-                await inMemory.transcriber.unload()
+                if models.first(where: { $0.id == inMemory.modelID })?.staysLoaded == true {
+                    // Keeps its memory, so that going back to it is instant.
+                    resident[inMemory.modelID] = inMemory.transcriber
+                } else if running[inMemory.modelID, default: 0] > 0 {
+                    // Still transcribing: it finishes what it started, and
+                    // goes then. The new model loads beside it meanwhile, so
+                    // the next transcription does not wait for this one.
+                    retiring.append(inMemory)
+                } else {
+                    // Any other model gives its memory back at once.
+                    await inMemory.transcriber.unload()
+                }
+            }
+            // Still in memory from when it was in use before.
+            if let transcriber = resident.removeValue(forKey: model.id) {
+                inMemory = (model.id, transcriber)
+                return transcriber
+            }
+            // Chosen again while it was finishing a transcription: keep it.
+            if let index = retiring.firstIndex(where: { $0.modelID == model.id }) {
+                let model = retiring.remove(at: index)
+                inMemory = model
+                return model.transcriber
             }
             guard await engine.isInstalled(model) else {
                 throw TranscriptionError.modelNotInstalled(name: model.name)
             }
+            let loadStart = Date.now
+            // The wait in line is over: the bar counts the load itself.
+            if request == requestCount {
+                loadEstimate?.startedAt = loadStart
+            }
             let transcriber = try await engine.loadTranscriber(for: model)
+            recordLoad(of: model, seconds: Date.now.timeIntervalSince(loadStart))
             inMemory = (model.id, transcriber)
             return transcriber
         }
         loaded = (model.id, task)
         lastOperation = Task { _ = await task.result }
         loadState = .loading
+        let first = defaults.double(forKey: Self.loadSecondsKey(for: model.id, firstLoad: true))
+        let cached = defaults.double(forKey: Self.loadSecondsKey(for: model.id, firstLoad: false))
+        loadEstimate = LoadEstimate(
+            startedAt: .now,
+            isFirstLoad: !SpeechModelStorage.hasMarker(Self.loadedMarker, for: model),
+            firstLoadSeconds: first > 0 ? first : Self.defaultFirstLoadSeconds,
+            cachedLoadSeconds: cached > 0 ? cached : Self.defaultCachedLoadSeconds
+        )
 
         do {
             let transcriber = try await task.value

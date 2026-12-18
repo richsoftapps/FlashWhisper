@@ -20,7 +20,8 @@ nonisolated struct WhisperKitEngine: TranscriptionEngine {
             name: "Whisper Large V3 Turbo",
             summary: String(localized: "100 languages"),
             downloadSize: 646_000_000,
-            languages: []
+            languages: [],
+            staysLoaded: true
         ),
     ]
 
@@ -200,7 +201,12 @@ private nonisolated final class LiveTranscript: @unchecked Sendable {
             let text = (ordered.map(\.value.text) + [pending]).filter { !$0.isEmpty }.joined(separator: " ")
             let reached = ordered.last?.value.end ?? 0
             return TranscriptionUpdate(
-                fraction: audioSeconds > 0 ? min(1, reached / audioSeconds) : 0, text: text
+                fraction: audioSeconds > 0 ? min(1, reached / audioSeconds) : 0,
+                text: text,
+                segments: ordered.compactMap { start, segment in
+                    let text = segment.text.trimmingCharacters(in: .whitespacesAndNewlines)
+                    return text.isEmpty ? nil : Transcript.Segment(text: text, start: start, end: segment.end)
+                }
             )
         }
         if let update {
