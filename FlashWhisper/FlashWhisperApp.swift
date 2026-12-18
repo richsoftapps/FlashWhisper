@@ -11,6 +11,7 @@ import SwiftUI
 @main
 struct FlashWhisperApp: App {
     private let modelContainer: ModelContainer
+    @State private var speechModels = SpeechModelManager.live()
 
     init() {
         do {
@@ -33,6 +34,7 @@ struct FlashWhisperApp: App {
                 }
             }
         }
+        .environment(speechModels)
         .windowStyle(.hiddenTitleBar)
         .windowResizability(.contentSize)
         .modelContainer(modelContainer)
