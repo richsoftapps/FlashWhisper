@@ -79,59 +79,74 @@ struct ImportJobRow: View {
     }
 }
 
-/// A finished import: its title, the start of its transcript, how long it is
-/// and when it was imported. Everything else is on the detail screen.
+/// A finished import, laid out like a dictation's row so the two read as one
+/// list, with its title on top: the start of its text, then an icon and a
+/// name for where it came from, how long ago it was imported and how long it is.
 struct ImportedFileRow: View {
     let file: ImportedFile
     var onOpen: () -> Void
+    var onDelete: () -> Void
 
     @State private var isHovered = false
 
     var body: some View {
-        HStack(spacing: 12) {
+        HStack(alignment: .bottom, spacing: 12) {
             // The row opens the detail screen; the copy button sits beside
             // that area, not inside it, so it keeps its own clicks.
             Button(action: onOpen) {
-                VStack(alignment: .leading, spacing: 5) {
+                VStack(alignment: .leading, spacing: 8) {
                     Text(verbatim: file.title)
-                        .font(.body.weight(.semibold))
+                        .fontWeight(.semibold)
                         .lineLimit(1)
                         .truncationMode(.middle)
+                        .padding(.bottom, -3)
                     if file.transcript.isEmpty {
-                        Text("No voice found in recording")
+                        Text(file.pausedAt == nil ? "No voice found in recording" : "Transcription paused")
                             .italic()
                             .foregroundStyle(.secondary)
                     } else {
-                        // Two lines are shown; an hour of text is not laid out for them.
-                        Text(verbatim: String(file.transcript.prefix(400)))
-                            .foregroundStyle(.secondary)
+                        // A few lines are shown; an hour of text is not laid out for them.
+                        Text(verbatim: String(file.transcript.prefix(300)))
                             .lineLimit(2)
                             .multilineTextAlignment(.leading)
                     }
                     HStack(spacing: 6) {
-                        Image(systemName: "waveform")
-                            .font(.caption)
-                        Text(Duration.seconds(file.duration.rounded()), format: file.duration >= 3600
-                            ? .time(pattern: .hourMinuteSecond) : .time(pattern: .minuteSecond))
-                            .monospacedDigit()
-                        Text(verbatim: "·")
-                        // Re-rendered every half minute so "1m ago" keeps counting.
-                        TimelineView(.periodic(from: .now, by: 30)) { _ in
-                            Text(file.importedAt, format: .relative(presentation: .numeric, unitsStyle: .narrow))
+                        // The same four as a dictation's row: an icon and a
+                        // name for where it came from, when, and how long.
+                        Image(nsImage: NSApp.applicationIconImage)
+                            .resizable()
+                            .frame(width: 14, height: 14)
+                        Text(verbatim: Self.appName)
+                        Group {
+                            Text(verbatim: "·").foregroundStyle(.tertiary)
+                            // Re-rendered every half minute so "1m ago" keeps counting.
+                            TimelineView(.periodic(from: .now, by: 30)) { _ in
+                                Text(file.importedAt, format: .relative(presentation: .numeric, unitsStyle: .narrow))
+                            }
+                            Text(verbatim: "·").foregroundStyle(.tertiary)
+                            Text(
+                                Duration.seconds(file.duration.rounded()),
+                                format: .units(allowed: [.hours, .minutes, .seconds], width: .narrow, maximumUnitCount: 2)
+                            )
+                            if file.pausedAt != nil {
+                                Text(verbatim: "·").foregroundStyle(.tertiary)
+                                Label("Paused", systemImage: "pause.circle.fill")
+                                    .foregroundStyle(.orange)
+                            }
                         }
                     }
                     .font(.callout)
-                    .foregroundStyle(.tertiary)
-                    .padding(.top, 1)
+                    .foregroundStyle(.secondary)
+                    .lineLimit(1)
                 }
+                .font(.body)
                 .frame(maxWidth: .infinity, alignment: .leading)
                 .contentShape(Rectangle())
             }
             .buttonStyle(.plain)
 
             if !file.transcript.isEmpty {
-                // The same text as Copy on the detail screen, speaker names included.
-                CopyButton { ImportDetailView.fullText(of: file, segments: file.segments) }
+                CopyButton(text: copyText)
             }
         }
         .padding(.horizontal, 16)
@@ -140,6 +155,27 @@ struct ImportedFileRow: View {
         .background(.primary.opacity(isHovered ? 0.04 : 0), in: RoundedRectangle(cornerRadius: 14))
         .cardBackground()
         .onHover { isHovered = $0 }
+        .contextMenu {
+            Button("Open", action: onOpen)
+            if !file.transcript.isEmpty {
+                Button("Copy") {
+                    NSPasteboard.general.clearContents()
+                    NSPasteboard.general.setString(copyText(), forType: .string)
+                }
+            }
+            Divider()
+            Button("Delete", role: .destructive, action: onDelete)
+        }
+    }
+
+    /// This app, in place of the app a dictation went into.
+    private static let appName = Bundle.main.object(forInfoDictionaryKey: "CFBundleDisplayName") as? String
+        ?? Bundle.main.object(forInfoDictionaryKey: "CFBundleName") as? String
+        ?? "FlashWhisper"
+
+    /// The same text as Copy on the detail screen, speaker names included.
+    private func copyText() -> String {
+        ImportDetailView.fullText(of: file, segments: file.segments)
     }
 }
 
@@ -234,23 +270,61 @@ struct ImportedFileMeta: View {
 
     var body: some View {
         HStack(spacing: 6) {
-            Text(Duration.seconds(file.duration.rounded()), format: file.duration >= 3600
-                ? .time(pattern: .hourMinuteSecond) : .time(pattern: .minuteSecond))
-            Text(verbatim: "·").foregroundStyle(.tertiary)
-            Text(file.importedAt, format: .dateTime.month().day().hour().minute())
+            Text(verbatim: Self.dateFormatter.string(from: file.importedAt))
+            separator
+            Text(
+                Duration.seconds(file.duration.rounded()),
+                format: .units(allowed: [.hours, .minutes, .seconds], width: .narrow, maximumUnitCount: 2)
+            )
+            if let size {
+                separator
+                Text(verbatim: size)
+            }
             if let pausedAt = file.pausedAt {
-                Text(verbatim: "·").foregroundStyle(.tertiary)
+                separator
                 Label("Paused at \(Self.position(pausedAt, in: file.duration))", systemImage: "pause.circle.fill")
                     .foregroundStyle(.orange)
             } else if file.transcriptionSeconds > 0 {
-                Text(verbatim: "·").foregroundStyle(.tertiary)
-                Text("Transcribed in \(ImportJobStatus.time(file.transcriptionSeconds)) (\((file.duration / file.transcriptionSeconds).formatted(.number.precision(.fractionLength(1))))× speed)")
+                separator
+                // How fast it went is the short version; the tooltip has the rest.
+                let speed = file.duration / file.transcriptionSeconds
+                Label {
+                    Text(verbatim: speed.formatted(.number.precision(.fractionLength(speed < 10 ? 1 : 0))) + "×")
+                } icon: {
+                    Image(systemName: "bolt.fill").imageScale(.small)
+                }
+                .labelStyle(.titleAndIcon)
+                .help("Transcribed in \(ImportJobStatus.time(file.transcriptionSeconds)), \(speed.formatted(.number.precision(.fractionLength(1))))× faster than real time")
             }
         }
         .font(.callout)
         .foregroundStyle(.secondary)
         .lineLimit(1)
     }
+
+    private var separator: some View {
+        Text(verbatim: "·").foregroundStyle(.tertiary)
+    }
+
+    /// How much text there is, like "9,412 words".
+    private var size: String? {
+        let text = file.transcript
+        guard !text.isEmpty else { return nil }
+        // Words mean little in languages written without spaces.
+        if CohereAudio.looksSpaceless(text) {
+            return String(localized: "\(text.count) characters")
+        }
+        return String(localized: "\(text.split(whereSeparator: \.isWhitespace).count) words")
+    }
+
+    /// "Today at 2:27 AM", "Yesterday at…", then a full date.
+    private static let dateFormatter: DateFormatter = {
+        let formatter = DateFormatter()
+        formatter.dateStyle = .medium
+        formatter.timeStyle = .short
+        formatter.doesRelativeDateFormatting = true
+        return formatter
+    }()
 
     /// A position in the audio, like "12:30", with hours for a long file.
     static func position(_ seconds: TimeInterval, in duration: TimeInterval) -> String {
@@ -288,5 +362,52 @@ struct PausedTranscriptionCard: View {
         .padding(.horizontal, 14)
         .padding(.vertical, 10)
         .cardBackground()
+    }
+}
+
+/// The title of an imported file, which can be clicked and typed over to
+/// rename it.
+struct EditableImportTitle: View {
+    @Bindable var file: ImportedFile
+
+    @State private var draft = ""
+    @State private var isHovered = false
+    @FocusState private var isFocused: Bool
+
+    var body: some View {
+        TextField("Title", text: $draft, axis: .vertical)
+            .textFieldStyle(.plain)
+            .font(.title2.weight(.semibold))
+            .focused($isFocused)
+            .padding(.horizontal, 6)
+            .padding(.vertical, 3)
+            .background(
+                .primary.opacity(isFocused ? 0.08 : isHovered ? 0.05 : 0),
+                in: RoundedRectangle(cornerRadius: 6)
+            )
+            // The text stays where a plain title would be.
+            .padding(.horizontal, -6)
+            .padding(.vertical, -3)
+            .onHover { isHovered = $0 }
+            .help("Rename")
+            .onSubmit { isFocused = false }
+            .onExitCommand {
+                draft = file.title
+                isFocused = false
+            }
+            .onChange(of: isFocused) { _, focused in
+                if !focused { commit() }
+            }
+            .onChange(of: file.title, initial: true) { _, title in
+                if !isFocused { draft = title }
+            }
+    }
+
+    private func commit() {
+        let title = draft.split(whereSeparator: \.isNewline).joined(separator: " ")
+            .trimmingCharacters(in: .whitespaces)
+        // An empty title would leave nothing to find the file by.
+        if !title.isEmpty { file.title = title }
+        draft = file.title
     }
 }

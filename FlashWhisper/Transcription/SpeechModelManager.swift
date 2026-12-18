@@ -229,11 +229,14 @@ final class SpeechModelManager {
     // MARK: Transcribing
 
     /// Transcribes with the selected model, loading it first if needed.
+    /// - Parameter onModel: Receives the model that actually starts transcribing,
+    ///   even if the selection changed during loading.
     /// - Parameter onProgress: Called on any thread as the transcript grows;
     ///   see `Transcriber.transcribe`.
     func transcribe(
         _ audio: AudioSource,
         options: TranscriptionOptions = TranscriptionOptions(),
+        onModel: (SpeechModel) -> Void = { _ in },
         onProgress: @escaping @Sendable (TranscriptionUpdate) -> Void = { _ in }
     ) async throws -> Transcript {
         while true {
@@ -257,6 +260,7 @@ final class SpeechModelManager {
             transcriptionCount += 1
             running[model.id, default: 0] += 1
             defer { transcriptionEnded(on: model.id) }
+            onModel(transcriber.model)
             return try await transcriber.transcribe(audio, options: options, onProgress: onProgress)
         }
     }

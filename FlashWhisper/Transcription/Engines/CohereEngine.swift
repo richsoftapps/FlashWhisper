@@ -8,9 +8,10 @@ import Foundation
 
 /// Cohere Transcribe running on Core ML.
 ///
-/// The larger model runs through FluidAudio's `CoherePipeline`, with
-/// FluidInference's conversion from Hugging Face. The Nano model runs through
-/// CohereNanoKit instead, which is several times faster: see `CohereNanoModel`.
+/// The larger model is FluidInference's conversion from Hugging Face, with a
+/// faster decoder of Rich Soft's own beside it: see `CohereLargeModel`. Where
+/// that decoder is missing it runs through FluidAudio's `CoherePipeline`. The
+/// Nano model runs through CohereNanoKit: see `CohereNanoModel`.
 nonisolated struct CohereEngine: TranscriptionEngine {
     static let engineID = "cohere"
 
@@ -24,14 +25,15 @@ nonisolated struct CohereEngine: TranscriptionEngine {
             name: "Cohere Transcribe 2 Nano",
             summary: String(localized: "14 languages, smaller and faster"),
             downloadSize: CohereNanoModel.downloadSize,
-            languages: CohereEngine.languages
+            languages: CohereEngine.languages,
+            staysLoaded: true
         ),
         SpeechModel(
             id: "\(CohereEngine.engineID)/transcribe-2",
             engineID: CohereEngine.engineID,
-            name: "Cohere Transcribe",
+            name: "Cohere Transcribe 2",
             summary: String(localized: "14 languages, larger model"),
-            downloadSize: 4_340_000_000,
+            downloadSize: 4_340_000_000 + CohereLargeModel.downloadSize,
             languages: CohereEngine.languages
         ),
     ]
@@ -68,8 +70,23 @@ nonisolated struct CohereEngine: TranscriptionEngine {
         }
         let directory = SpeechModelStorage.directory(for: model)
         try FileManager.default.createDirectory(at: directory, withIntermediateDirectories: true)
+        // FluidInference's files first, then the faster decoder.
+        let decoderShare = Double(CohereLargeModel.downloadSize) / Double(model.downloadSize)
         try await ModelHub.download(checkpoint.repo, to: directory) { progress in
-            onProgress(progress.fractionCompleted)
+            onProgress(progress.fractionCompleted * (1 - decoderShare))
+        }
+        try Task.checkCancellation()
+        do {
+            try await ModelFileDownloader.download(
+                CohereLargeModel.files, from: CohereLargeModel.baseURL,
+                to: CohereLargeModel.decoderFolder(for: model)
+            ) { onProgress(1 - decoderShare + $0 * decoderShare) }
+        } catch is CancellationError {
+            throw CancellationError()
+        } catch {
+            // The model works without it, only slower: not worth failing a
+            // download of several gigabytes over.
+            try? FileManager.default.removeItem(at: CohereLargeModel.decoderFolder(for: model))
         }
         try Task.checkCancellation()
         try SpeechModelStorage.markInstalled(
@@ -95,6 +112,10 @@ nonisolated struct CohereEngine: TranscriptionEngine {
         guard let folder = SpeechModelStorage.installedFolder(of: model) else {
             throw TranscriptionError.modelNotInstalled(name: model.name)
         }
+        let decoder = CohereLargeModel.decoderFolder(for: model)
+        if CohereLargeModel.isComplete(folder, decoder: decoder) {
+            return try await CohereLargeModel.loadTranscriber(for: model, in: folder, decoder: decoder)
+        }
         let loaded = try await CoherePipeline.loadModels(
             encoderDir: folder, decoderDir: folder, vocabDir: folder, model: checkpoint
         )
@@ -107,6 +128,12 @@ private actor CohereTranscriber: Transcriber {
     private let checkpoint: CohereAsrConfig.Model
     private let pipeline = CoherePipeline()
     private var loaded: CoherePipeline.LoadedModels?
+
+    /// Chunks of long audio in the model at once. The Neural Engine runs one
+    /// prediction at a time, but with two chunks one is in the encoder while
+    /// the other decodes on the CPU side between its steps: a third faster
+    /// on an M4 Pro (27x to 36x real time), and no faster with more.
+    private static let concurrentChunks = 2
 
     init(model: SpeechModel, checkpoint: CohereAsrConfig.Model, loaded: CoherePipeline.LoadedModels) {
         self.model = model
@@ -127,13 +154,16 @@ private actor CohereTranscriber: Transcriber {
 
         // The model takes one window at a time and reports nothing while it
         // works on it, so long audio is cut at pauses and reported per chunk.
+        let ranges = CohereAudio.chunks(of: samples, maximumSeconds: 30, searchSeconds: 10)
         var text = ""
         var segments: [Transcript.Segment] = []
-        for range in CohereAudio.chunks(of: samples, maximumSeconds: 30, searchSeconds: 10) {
-            try Task.checkCancellation()
-            let chunk = samples[range]
-            if !CohereAudio.isSilent(chunk) {
-                let result = try await pipeline.transcribe(audio: Array(chunk), models: loaded, language: language)
+        // Chunks finish out of order; they are added to the transcript in
+        // order, each as soon as every one before it is there.
+        var finished: [Int: CoherePipeline.TranscriptionResult?] = [:]
+        var reported = 0
+
+        func add(_ result: CoherePipeline.TranscriptionResult?, for range: Range<Int>) {
+            if let result {
                 let chunkText = result.text.trimmingCharacters(in: .whitespacesAndNewlines)
                 let spaceless = language?.writesWithoutSpaces ?? CohereAudio.looksSpaceless(chunkText)
                 let offset = Double(range.lowerBound) / AudioSource.modelSampleRate
@@ -153,7 +183,34 @@ private actor CohereTranscriber: Transcriber {
                         : sentences
                 }
             }
-            onProgress(TranscriptionUpdate(fraction: Double(range.upperBound) / Double(max(samples.count, 1)), text: text))
+            onProgress(TranscriptionUpdate(
+                fraction: Double(range.upperBound) / Double(max(samples.count, 1)), text: text, segments: segments
+            ))
+        }
+
+        let pipeline = pipeline
+        try await withThrowingTaskGroup(of: (Int, CoherePipeline.TranscriptionResult?).self) { group in
+            var next = 0
+            func start() {
+                guard next < ranges.count else { return }
+                let index = next
+                next += 1
+                let chunk = Array(samples[ranges[index]])
+                group.addTask {
+                    try Task.checkCancellation()
+                    guard !CohereAudio.isSilent(chunk[...]) else { return (index, nil) }
+                    return (index, try await pipeline.transcribe(audio: chunk, models: loaded, language: language))
+                }
+            }
+            for _ in 0..<Self.concurrentChunks { start() }
+            while let (index, result) = try await group.next() {
+                finished[index] = .some(result)
+                while let ready = finished.removeValue(forKey: reported) {
+                    add(ready, for: ranges[reported])
+                    reported += 1
+                }
+                start()
+            }
         }
         return Transcript(text: text, segments: segments, language: language?.rawValue)
     }

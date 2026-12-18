@@ -16,6 +16,12 @@ final class ShortcutMonitor {
     /// Whether a recording is running, which decides what a shortcut does.
     var isRecording: () -> Bool = { false }
     var onStart: () -> Void = {}
+    /// Starts recording without showing or sounding it yet: a modifier key
+    /// has gone down, which may turn out to be a tap. Followed by `onReveal`
+    /// if the key is still held after the hold delay, or by `onDiscard`.
+    var onStartQuietly: () -> Void = {}
+    var onReveal: () -> Void = {}
+    var onDiscard: () -> Void = {}
     /// `send` is true when the text should be followed by Return.
     var onFinish: (_ send: Bool) -> Void = { _ in }
     var onCancel: () -> Void = {}
@@ -31,11 +37,14 @@ final class ShortcutMonitor {
 
     /// Holding the mouse button at least this long makes it push-to-talk.
     private static let holdThreshold: TimeInterval = 0.4
-    /// A modifier key on its own (fn, Left ⌥) starts push-to-talk only once
-    /// it has been held this long. Those keys are pressed briefly all the
-    /// time, to switch input source or open the emoji picker, or a moment
-    /// ahead of the key they modify, and none of that should record.
-    private static let modifierHoldDelay: Duration = .milliseconds(500)
+    /// A modifier key on its own (fn, Left ⌥) counts as push-to-talk only
+    /// once it has been held this long. Those keys are pressed briefly all
+    /// the time, to switch input source or open the emoji picker, or a
+    /// moment ahead of the key they modify, and none of that is dictation.
+    /// The microphone records from the moment the key goes down, so no
+    /// speech is lost; until the delay is over nothing shows or sounds, and
+    /// letting go before it throws the recording away.
+    private static let modifierHoldDelay: Duration = .milliseconds(300)
 
     private let store: ShortcutStore
     private var tap: CFMachPort?
@@ -45,9 +54,10 @@ final class ShortcutMonitor {
     private var heldKey: Int?
     /// A modifier key that went down on its own and is still the only one.
     private var pendingModifier: Int?
-    /// Waits out `modifierHoldDelay`, then starts the recording.
+    /// Waits out `modifierHoldDelay`, then reveals the recording.
     private var modifierHold: Task<Void, Never>?
-    /// Whether the modifier held for push-to-talk has started its recording.
+    /// Whether the modifier held for push-to-talk has been held long enough
+    /// for its recording to count.
     private var modifierStartedRecording = false
     /// When the mouse shortcut went down, and whether that started a recording.
     private var mousePress: (time: TimeInterval, startedRecording: Bool)?
@@ -113,9 +123,9 @@ final class ShortcutMonitor {
     private func reset() {
         heldKey = nil
         pendingModifier = nil
-        modifierHold?.cancel()
-        modifierHold = nil
-        modifierStartedRecording = false
+        // A recording still waiting out the hold delay is hidden: the
+        // cancel or finish that follows a reset does not reach it.
+        if modifierHold != nil, !endModifierHold() { onDiscard() }
         mousePress = nil
     }
 
@@ -215,7 +225,7 @@ final class ShortcutMonitor {
             let startedRecording = endModifierHold()
             switch store.action(for: .modifier(keyCode: key)) {
             // Let go before the hold delay: a tap, which is not for dictation.
-            case .pushToTalk: if startedRecording { onFinish(false) }
+            case .pushToTalk: if startedRecording { onFinish(false) } else { onDiscard() }
             case .toggleRecording: if isRecording() { onFinish(false) } else { onStart() }
             case .cancelRecording: if isRecording() { onCancel() }
             case .send: if isRecording() { onFinish(true) }
@@ -227,21 +237,21 @@ final class ShortcutMonitor {
     private func interruptPendingModifier() {
         guard let key = pendingModifier else { return }
         pendingModifier = nil
-        let startedRecording = endModifierHold()
-        if startedRecording, store.action(for: .modifier(keyCode: key)) == .pushToTalk {
-            onCancel()
-        }
+        guard store.action(for: .modifier(keyCode: key)) == .pushToTalk else { return }
+        if endModifierHold() { onCancel() } else { onDiscard() }
     }
 
-    /// Starts the recording once `key` has stayed down, alone, for the hold delay.
+    /// Starts recording at once, hidden, and reveals it once `key` has
+    /// stayed down, alone, for the hold delay.
     private func beginModifierHold(_ key: Int) {
         modifierHold?.cancel()
         modifierStartedRecording = false
+        onStartQuietly()
         modifierHold = Task { [weak self] in
             try? await Task.sleep(for: Self.modifierHoldDelay)
             guard !Task.isCancelled, let self, pendingModifier == key else { return }
             modifierStartedRecording = true
-            onStart()
+            onReveal()
         }
     }
 

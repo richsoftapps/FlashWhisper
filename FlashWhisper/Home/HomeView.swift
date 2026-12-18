@@ -6,23 +6,6 @@
 import SwiftData
 import SwiftUI
 
-/// Which kind of transcript Home lists.
-private enum HomeFilter: String, CaseIterable, Identifiable {
-    case all
-    case dictations
-    case files
-
-    var id: Self { self }
-
-    var title: LocalizedStringKey {
-        switch self {
-        case .all: "All"
-        case .dictations: "Dictations"
-        case .files: "Files"
-        }
-    }
-}
-
 /// One row of Home's list: a dictation or an imported file.
 private enum HomeEntry: Identifiable {
     case dictation(Dictation)
@@ -204,18 +187,9 @@ private struct HomeHistory: View {
     @Environment(\.modelContext) private var modelContext
     @Query(sort: \Dictation.createdAt, order: .reverse) private var dictations: [Dictation]
     @Query(sort: \ImportedFile.importedAt, order: .reverse) private var files: [ImportedFile]
-    @State private var filter: HomeFilter = .all
-
-    /// What the filter lets through.
+    /// Both kinds in one list.
     private var entries: [HomeEntry] {
-        switch filter {
-        case .all:
-            (dictations.map(HomeEntry.dictation) + files.map(HomeEntry.file)).sorted { $0.date > $1.date }
-        case .dictations:
-            dictations.map(HomeEntry.dictation)
-        case .files:
-            files.map(HomeEntry.file)
-        }
+        (dictations.map(HomeEntry.dictation) + files.map(HomeEntry.file)).sorted { $0.date > $1.date }
     }
 
     var body: some View {
@@ -227,19 +201,6 @@ private struct HomeHistory: View {
         } else {
             let entries = entries
             VStack(alignment: .leading, spacing: 10) {
-                // Nothing to narrow down while there is only one kind.
-                if !dictations.isEmpty, !files.isEmpty {
-                    Picker("Show", selection: $filter) {
-                        ForEach(HomeFilter.allCases) { filter in
-                            Text(filter.title).tag(filter)
-                        }
-                    }
-                    .pickerStyle(.segmented)
-                    .labelsHidden()
-                    .fixedSize()
-                    .padding(.bottom, 2)
-                }
-
                 LazyVStack(spacing: 10) {
                     ForEach(entries) { entry in
                         switch entry {
@@ -252,6 +213,9 @@ private struct HomeHistory: View {
                         case .file(let file):
                             ImportedFileRow(file: file) {
                                 onOpen(file.stableID)
+                            } onDelete: {
+                                ImportedAudioStore.delete(fileNamed: file.audioFileName)
+                                modelContext.delete(file)
                             }
                         }
                     }
@@ -262,11 +226,6 @@ private struct HomeHistory: View {
                     .foregroundStyle(.tertiary)
                     .frame(maxWidth: .infinity)
                     .padding(.top, 10)
-            }
-            .onChange(of: dictations.isEmpty || files.isEmpty) { _, hasOneKind in
-                // The picker is gone, so a filter left on the empty kind would
-                // hide everything with no way back.
-                if hasOneKind { filter = .all }
             }
         }
     }

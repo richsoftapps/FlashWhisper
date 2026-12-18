@@ -38,6 +38,8 @@ final class FileImportController {
         /// this carries on a paused transcription. 0 to start at the beginning.
         var startOffset: TimeInterval = 0
         var state: State = .waiting
+        /// The selection can change while this job is running.
+        var modelName: String?
         /// What the model has produced so far, while `state` is `transcribing`.
         /// `nil` until the model is loaded and has started on the audio.
         var live: Live?
@@ -48,7 +50,18 @@ final class FileImportController {
 
         init(url: URL, title: String? = nil) {
             self.url = url
-            self.title = title ?? url.deletingPathExtension().lastPathComponent
+            self.title = title ?? Self.title(fromFileName: url.deletingPathExtension().lastPathComponent)
+        }
+
+        /// A file name as a title: downloaders write "Huang's Vision" as
+        /// "Huang_s_Vision", since not every file system takes the original.
+        static func title(fromFileName name: String) -> String {
+            let title = name
+                .replacing(/(\p{L})_s(?!\p{L})/) { "\($0.1)’s" }
+                .replacing("_", with: " ")
+                .split(separator: " ", omittingEmptySubsequences: true)
+                .joined(separator: " ")
+            return title.isEmpty ? name : title
         }
     }
 
@@ -251,7 +264,11 @@ final class FileImportController {
             let task = Task { [weak self, speechModels] in
                 try await speechModels.transcribe(
                     .samples(remainingSamples, sampleRate: AudioSource.modelSampleRate),
-                    options: TranscriptionOptions(language: job.language, vocabulary: vocabulary.hints)
+                    options: TranscriptionOptions(language: job.language, vocabulary: vocabulary.hints),
+                    onModel: { model in
+                        guard let self, let index = self.jobs.firstIndex(where: { $0.id == job.id }) else { return }
+                        self.jobs[index].modelName = model.name
+                    }
                 ) { [weak self] update in
                     progress.record(update)
                     let now = clock.now
@@ -284,7 +301,7 @@ final class FileImportController {
                 pausedAt = reached < audioSeconds - 0.5 ? reached : nil
             }
             var transcriptionSeconds = started.map { (clock.now - $0).seconds } ?? 0
-            guard isQueued(job.id) else {
+            guard let current = jobs.first(where: { $0.id == job.id }) else {
                 ImportedAudioStore.delete(fileNamed: storedName)
                 return
             }
@@ -334,6 +351,12 @@ final class FileImportController {
                 file.pausedLanguage = pausedAt == nil ? nil : job.language
                 context.insert(file)
             }
+            // Only a resume keeps the earlier models. Starting over replaces them with the transcript.
+            var names = kept?.transcriptionModelNames ?? []
+            if let name = current.modelName, !names.contains(name), pausedAt != offset {
+                names.append(name)
+            }
+            file.transcriptionModelNames = names.isEmpty ? nil : names
             try context.save()
             // Carries on after the import is done; the detail screen shows it.
             // Not for a paused file: its segments are not all there yet.
@@ -383,6 +406,7 @@ final class FileImportController {
     private func setState(_ state: Job.State, of id: Job.ID) {
         guard let index = jobs.firstIndex(where: { $0.id == id }) else { return }
         jobs[index].state = state
+        jobs[index].modelName = nil
         jobs[index].live = nil
         liveText = GrowingReplacement()
         lastReport = nil

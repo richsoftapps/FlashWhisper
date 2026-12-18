@@ -33,6 +33,7 @@ struct DictationDetailView: View {
                         .font(.callout)
                         .foregroundStyle(.secondary)
                         .lineLimit(1)
+                        TranscriptionModelLabel(name: dictation.transcriptionModelName)
                     }
                     if dictation.text.isEmpty {
                         Text("No voice found in recording")
@@ -103,15 +104,9 @@ struct DictationDetailView: View {
         .padding(.vertical, 12)
     }
 
-    /// How long the recording was and how much text came out of it.
+    /// How much text came out of the recording.
     private var details: [String] {
         var details: [String] = []
-        if dictation.duration > 0 {
-            details.append(
-                Duration.seconds(dictation.duration.rounded(.up))
-                    .formatted(.units(allowed: [.minutes, .seconds], width: .narrow))
-            )
-        }
         if !dictation.text.isEmpty {
             // Words mean little in languages written without spaces.
             if CohereAudio.looksSpaceless(dictation.text) {

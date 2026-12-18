@@ -141,8 +141,8 @@ struct DictationRow: View {
                             .foregroundStyle(.secondary)
                     } else {
                         // A long dictation is read on its own screen.
-                        Text(verbatim: String(dictation.text.prefix(600)))
-                            .lineLimit(4)
+                        Text(verbatim: String(dictation.text.prefix(300)))
+                            .lineLimit(2)
                             .multilineTextAlignment(.leading)
                     }
                     DictationMeta(dictation: dictation, showsRelativeDate: true)
@@ -176,7 +176,7 @@ struct DictationRow: View {
     }
 }
 
-/// The app a dictation went into and when it was made.
+/// The app a dictation went into, when it was made and how long it is.
 struct DictationMeta: View {
     let dictation: Dictation
     /// "5m ago" for a list, or the date and time for the detail screen.
@@ -200,6 +200,13 @@ struct DictationMeta: View {
                 }
             } else {
                 Text(dictation.createdAt, format: .dateTime.month().day().hour().minute())
+            }
+            if dictation.duration > 0 {
+                Text(verbatim: "·").foregroundStyle(.tertiary)
+                Text(
+                    Duration.seconds(dictation.duration.rounded(.up)),
+                    format: .units(allowed: [.hours, .minutes, .seconds], width: .narrow, maximumUnitCount: 2)
+                )
             }
         }
         .font(.callout)

@@ -40,12 +40,25 @@ final class DictationController {
     @ObservationIgnored private let soundControl = RecordingSoundControl()
     /// The app that was in front when the current recording started.
     @ObservationIgnored private var targetApp: NSRunningApplication?
+    /// A recording that has started but is not shown or heard yet: the
+    /// shortcut key may still turn out to be a tap. `phase` stays `idle`.
+    @ObservationIgnored private var hiddenRecording: HiddenRecording?
+
+    private struct HiddenRecording {
+        /// The device being recorded from, or `nil` if recording could not start.
+        var microphone: AudioDeviceID?
+        /// Why recording could not start, to say once it is revealed.
+        var failure: String?
+    }
 
     init(speechModels: SpeechModelManager, modelContainer: ModelContainer) {
         self.speechModels = speechModels
         self.modelContainer = modelContainer
         keyMonitor.isRecording = { [weak self] in self?.phase == .recording }
         keyMonitor.onStart = { [weak self] in self?.startRecording() }
+        keyMonitor.onStartQuietly = { [weak self] in self?.startRecording(hidden: true) }
+        keyMonitor.onReveal = { [weak self] in self?.revealRecording() }
+        keyMonitor.onDiscard = { [weak self] in self?.discardHiddenRecording() }
         keyMonitor.onFinish = { [weak self] send in self?.finishRecording(send: send) }
         keyMonitor.onCancel = { [weak self] in self?.cancelRecording() }
     }
@@ -57,17 +70,27 @@ final class DictationController {
 
     // MARK: Recording
 
-    private func startRecording() {
-        guard phase == .idle else { return }
-        lastError = nil
-        lastTextIsOnClipboard = false
+    /// - Parameter hidden: Record without showing or sounding it, until
+    ///   `revealRecording`. Nothing the user can notice happens before then,
+    ///   so that a tap of the shortcut key leaves no trace.
+    private func startRecording(hidden: Bool = false) {
+        guard phase == .idle, hiddenRecording == nil else { return }
+        if hidden {
+            hiddenRecording = HiddenRecording()
+        } else {
+            lastError = nil
+            lastTextIsOnClipboard = false
+        }
+        func fail(_ message: String) {
+            if hidden { hiddenRecording?.failure = message } else { lastError = message }
+        }
 
         guard speechModels.selectedModel != nil else {
-            lastError = TranscriptionError.noModelSelected.localizedDescription
+            fail(TranscriptionError.noModelSelected.localizedDescription)
             return
         }
         guard AVCaptureDevice.authorizationStatus(for: .audio) == .authorized else {
-            lastError = String(localized: "FlashWhisper does not have access to the microphone.")
+            fail(String(localized: "FlashWhisper does not have access to the microphone."))
             return
         }
 
@@ -77,20 +100,44 @@ final class DictationController {
         let chosen = UserDefaults.standard.string(forKey: SettingsKey.microphoneUID) ?? ""
         let microphone = AudioDevices.device(withUID: chosen) ?? AudioDevices.defaultDevice(.input)
         // Before the start sound, which would count as something playing.
-        soundControl.begin(microphone: microphone)
+        if !hidden { soundControl.begin(microphone: microphone) }
         do {
             try recorder.start(device: microphone) { [weak self] level in
                 Task { @MainActor [weak self] in self?.append(level: level) }
             }
         } catch {
-            soundControl.end()
-            lastError = error.localizedDescription
+            if !hidden { soundControl.end() }
+            fail(error.localizedDescription)
             return
         }
-        SoundEffects.shared.play(.start)
         targetApp = NSWorkspace.shared.frontmostApplication
         levels = Array(repeating: 0, count: Self.levelCount)
+        if hidden {
+            hiddenRecording?.microphone = microphone
+        } else {
+            SoundEffects.shared.play(.start)
+            setPhase(.recording)
+        }
+    }
+
+    /// The shortcut key was held long enough: the hidden recording becomes
+    /// an ordinary one, with everything it has heard so far.
+    private func revealRecording() {
+        guard let hidden = hiddenRecording else { return }
+        hiddenRecording = nil
+        lastError = hidden.failure
+        lastTextIsOnClipboard = false
+        guard hidden.failure == nil else { return }
+        soundControl.begin(microphone: hidden.microphone)
+        SoundEffects.shared.play(.start)
         setPhase(.recording)
+    }
+
+    /// The shortcut key was only tapped: drops the hidden recording.
+    private func discardHiddenRecording() {
+        guard let hidden = hiddenRecording else { return }
+        hiddenRecording = nil
+        if hidden.failure == nil { _ = recorder.stop() }
     }
 
     private func cancelRecording() {
@@ -122,8 +169,10 @@ final class DictationController {
             do {
                 let vocabulary = modelContainer.mainContext.vocabulary()
                 let options = TranscriptionOptions(language: Self.language(for: speechModels.selectedModel), vocabulary: vocabulary.hints)
+                var modelName: String?
                 let transcript = try await speechModels.transcribe(
-                    .samples(recording.samples, sampleRate: recording.sampleRate), options: options
+                    .samples(recording.samples, sampleRate: recording.sampleRate), options: options,
+                    onModel: { modelName = $0.name }
                 )
                 var text = vocabulary.replacer.apply(to: transcript.text)
                     .trimmingCharacters(in: .whitespacesAndNewlines)
@@ -147,7 +196,7 @@ final class DictationController {
                     recording.samples, sampleRate: recording.sampleRate
                 )
                 save(
-                    text, duration: recording.duration, audioFileName: audioFileName ?? "",
+                    text, modelName: modelName, duration: recording.duration, audioFileName: audioFileName ?? "",
                     waveform: audioFileName == nil ? nil : DictationAudioStore.waveform(of: recording.samples)
                 )
             } catch {
@@ -183,10 +232,11 @@ final class DictationController {
 
     // MARK: Storage
 
-    private func save(_ text: String, duration: TimeInterval, audioFileName: String, waveform: Data?) {
+    private func save(_ text: String, modelName: String?, duration: TimeInterval, audioFileName: String, waveform: Data?) {
         let context = modelContainer.mainContext
         context.insert(Dictation(
             text: text,
+            transcriptionModelName: modelName,
             duration: duration,
             appName: targetApp?.localizedName ?? "",
             appBundleID: targetApp?.bundleIdentifier ?? "",

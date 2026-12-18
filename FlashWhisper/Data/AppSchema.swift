@@ -7,7 +7,7 @@ import SwiftData
 
 // The rest of the app uses these names, so moving to a new schema version only
 // means repointing the aliases.
-typealias CurrentSchema = SchemaV1
+typealias CurrentSchema = SchemaV2
 typealias Dictation = CurrentSchema.Dictation
 typealias ImportedFile = CurrentSchema.ImportedFile
 typealias Meeting = CurrentSchema.Meeting
@@ -17,10 +17,10 @@ typealias VocabularyWord = CurrentSchema.VocabularyWord
 /// between them.
 nonisolated enum AppMigrationPlan: SchemaMigrationPlan {
     static var schemas: [any VersionedSchema.Type] {
-        [SchemaV1.self]
+        [SchemaV1.self, SchemaV2.self]
     }
 
     static var stages: [MigrationStage] {
-        []
+        [.lightweight(fromVersion: SchemaV1.self, toVersion: SchemaV2.self)]
     }
 }

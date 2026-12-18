@@ -108,6 +108,14 @@ struct ImportDetailView: View {
                     .disabled(job.state == .pausing)
                 }
             } else if let file {
+                let audioURL = ImportedAudioStore.url(forFileNamed: file.audioFileName)
+                if audioURL != nil {
+                    Button {
+                        isRetranscribing = true
+                    } label: {
+                        Label("Transcribe Again…", systemImage: "arrow.triangle.2.circlepath")
+                    }
+                }
                 Button {
                     NSPasteboard.general.clearContents()
                     NSPasteboard.general.setString(Self.fullText(of: file, segments: file.segments), forType: .string)
@@ -133,16 +141,11 @@ struct ImportDetailView: View {
                 .disabled(!TranscriptExport.allCases.contains { $0.isAvailable(for: file) })
                 // The rarely used actions stay out of the way.
                 Menu {
-                    if let audioURL = ImportedAudioStore.url(forFileNamed: file.audioFileName) {
+                    if let audioURL {
                         Button {
                             NSWorkspace.shared.activateFileViewerSelecting([audioURL])
                         } label: {
                             Label("Show Audio", systemImage: "waveform")
-                        }
-                        Button {
-                            isRetranscribing = true
-                        } label: {
-                            Label("Transcribe Again…", systemImage: "arrow.triangle.2.circlepath")
                         }
                         Divider()
                     }
@@ -187,10 +190,9 @@ struct ImportDetailView: View {
             ScrollView {
                 VStack(alignment: .leading, spacing: 14) {
                     VStack(alignment: .leading, spacing: 6) {
-                        Text(verbatim: file.title)
-                            .font(.title2.weight(.semibold))
-                            .textSelection(.enabled)
+                        EditableImportTitle(file: file)
                         ImportedFileMeta(file: file)
+                        TranscriptionModelLabel(name: file.transcriptionModelNames?.formatted(.list(type: .and)))
                     }
                     if file.pausedAt != nil {
                         PausedTranscriptionCard(file: file) {
@@ -301,6 +303,11 @@ struct ImportDetailView: View {
             VStack(alignment: .leading, spacing: 8) {
                 Text(verbatim: job.title)
                     .font(.title2.weight(.semibold))
+                if let name = job.modelName {
+                    Text("Transcribing with \(name)")
+                        .font(.callout)
+                        .foregroundStyle(.secondary)
+                }
                 HStack(spacing: 8) {
                     if case .failed = job.state {
                         Image(systemName: "xmark.octagon.fill").foregroundStyle(.red)
