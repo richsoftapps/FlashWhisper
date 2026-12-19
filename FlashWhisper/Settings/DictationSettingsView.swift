@@ -15,19 +15,17 @@ struct DictationSettingsView: View {
     @AppStorage(SettingsKey.dictationLanguage) private var language = ""
     @AppStorage(SettingsKey.autocapitalizeInsert) private var autocapitalizes = SettingsDefault.autocapitalizeInsert
 
-    private static let controlWidth: CGFloat = 250
-
     var body: some View {
         VStack(spacing: 10) {
             DictationSettingsCard {
                 DictationSettingsRow(
-                    title: "Voice Model",
-                    help: "The model that turns your voice into text. Download more in Models."
+                    title: "Transcription Model",
+                    help: "The model that turns speech into text, for dictation and imported files. Download more in Models."
                 ) {
                     modelPicker
                 }
-                .background(.primary.opacity(0.05), in: RoundedRectangle(cornerRadius: 10))
-                .padding(8)
+
+                Divider().padding(.leading, 16)
 
                 DictationSettingsRow(
                     title: "Language",
@@ -35,7 +33,7 @@ struct DictationSettingsView: View {
                 ) {
                     LanguagePicker(model: selectedModel, selection: $language)
                         .labelsHidden()
-                        .frame(width: Self.controlWidth)
+                        .fixedSize()
                 }
             }
 
@@ -46,9 +44,12 @@ struct DictationSettingsView: View {
                 ) {
                     Toggle("Autocapitalize Insert", isOn: $autocapitalizes)
                         .toggleStyle(.switch)
+                        .controlSize(.small)
                         .labelsHidden()
                 }
             }
+
+            SpeakerIdentificationSetting()
         }
         .task { await models.refresh() }
     }
@@ -71,10 +72,10 @@ struct DictationSettingsView: View {
         } else {
             HStack(spacing: 8) {
                 if let selectedModel {
-                    EngineIcon(engineID: selectedModel.engineID, size: 20)
+                    EngineIcon(engineID: selectedModel.engineID, size: 16)
                 }
                 // Choosing one here puts it in use everywhere, as in Models.
-                Picker("Voice Model", selection: Binding { models.selectedModelID } set: { models.selectedModelID = $0 }) {
+                Picker("Transcription Model", selection: Binding { models.selectedModelID } set: { models.selectedModelID = $0 }) {
                     if selectedModel == nil {
                         Text("None").tag(models.selectedModelID)
                         Divider()
@@ -84,8 +85,8 @@ struct DictationSettingsView: View {
                     }
                 }
                 .labelsHidden()
+                .fixedSize()
             }
-            .frame(width: Self.controlWidth)
         }
     }
 }
@@ -120,7 +121,7 @@ private struct DictationSettingsRow<Control: View>: View {
         }
         .frame(minHeight: 24)
         .padding(.horizontal, 16)
-        .padding(.vertical, 12)
+        .padding(.vertical, 10)
     }
 }
 

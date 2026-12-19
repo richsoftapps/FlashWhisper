@@ -30,7 +30,9 @@ struct FlashWhisperApp: App {
             _fileImporter = State(initialValue: FileImportController(
                 speechModels: models, speakers: speakers, modelContainer: container
             ))
-            _dictation = State(initialValue: DictationController(speechModels: models, modelContainer: container))
+            _dictation = State(initialValue: DictationController(
+                speechModels: models, speakers: speakers, modelContainer: container
+            ))
         } catch {
             // Nothing in the app works without its store.
             fatalError("Could not open the data store: \(error)")

@@ -68,6 +68,15 @@ nonisolated struct VocabularyReplacer: Sendable {
         return transcript
     }
 
+    /// Timed text for speaker identification, relative to the start of the recording.
+    func timedSegments(of transcript: Transcript, offset: TimeInterval = 0) -> [Transcript.Segment] {
+        transcript.segments.compactMap { segment in
+            let text = apply(to: segment.text).trimmingCharacters(in: .whitespacesAndNewlines)
+            guard !text.isEmpty else { return nil }
+            return Transcript.Segment(text: text, start: segment.start + offset, end: segment.end + offset)
+        }
+    }
+
     /// Identifies a term for duplicate checks: two terms with the same key
     /// match the same text.
     static func key(for term: String) -> String {

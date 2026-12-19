@@ -296,6 +296,10 @@ struct ImportedFileMeta: View {
                 .labelStyle(.titleAndIcon)
                 .help("Transcribed in \(ImportJobStatus.time(file.transcriptionSeconds)), \(speed.formatted(.number.precision(.fractionLength(1))))× faster than real time")
             }
+            if let models = file.transcriptionModelNames, !models.isEmpty {
+                separator
+                TranscriptionModelLabel(names: models)
+            }
         }
         .font(.callout)
         .foregroundStyle(.secondary)

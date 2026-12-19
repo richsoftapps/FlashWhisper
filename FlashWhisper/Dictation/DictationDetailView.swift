@@ -6,15 +6,26 @@
 import SwiftData
 import SwiftUI
 
+extension Dictation {
+    /// History and Copy include speaker labels. The original insert stays intact.
+    @MainActor var textWithSpeakers: String {
+        let segments = segments
+        guard segments.contains(where: { $0.speaker != nil }) else { return text }
+        return SpeakerStyle.labeledTranscript(of: segments, names: speakerNames)
+    }
+}
+
 /// The detail screen of one dictation: all of its text, to read, select and
 /// copy, with where and when it was dictated.
 struct DictationDetailView: View {
     let dictation: Dictation
     var onBack: () -> Void
 
+    @Environment(SpeakerAnalysisController.self) private var speakers
     @State private var player = ImportedAudioPlayer()
 
     var body: some View {
+        let segments = dictation.segments
         VStack(alignment: .leading, spacing: 0) {
             toolbar
             Divider()
@@ -29,18 +40,28 @@ struct DictationDetailView: View {
                                 Text(verbatim: "·").foregroundStyle(.tertiary)
                                 Text(verbatim: detail)
                             }
+                            if let model = dictation.transcriptionModelName {
+                                Text(verbatim: "·").foregroundStyle(.tertiary)
+                                TranscriptionModelLabel(names: [model])
+                            }
                         }
                         .font(.callout)
                         .foregroundStyle(.secondary)
                         .lineLimit(1)
-                        TranscriptionModelLabel(name: dictation.transcriptionModelName)
+                    }
+                    if !segments.isEmpty, !dictation.audioFileName.isEmpty {
+                        SpeakerStatusCard(
+                            recording: dictation,
+                            speakerCount: (segments.compactMap(\.speaker).max() ?? -1) + 1,
+                            editing: SpeakerActions(recording: dictation, player: player)
+                        )
                     }
                     if dictation.text.isEmpty {
                         Text("No voice found in recording")
                             .italic()
                             .foregroundStyle(.secondary)
                     } else {
-                        Text(verbatim: dictation.text)
+                        Text(verbatim: dictation.textWithSpeakers)
                             .font(.title3)
                             .lineSpacing(6)
                             .textSelection(.enabled)
@@ -79,7 +100,7 @@ struct DictationDetailView: View {
             Spacer()
             Button {
                 NSPasteboard.general.clearContents()
-                NSPasteboard.general.setString(dictation.text, forType: .string)
+                NSPasteboard.general.setString(dictation.textWithSpeakers, forType: .string)
             } label: {
                 Label("Copy", systemImage: "doc.on.doc")
             }
@@ -87,6 +108,7 @@ struct DictationDetailView: View {
             Menu {
                 Button(role: .destructive) {
                     player.unload()
+                    speakers.cancel(dictation)
                     dictation.delete()
                     onBack()
                 } label: {

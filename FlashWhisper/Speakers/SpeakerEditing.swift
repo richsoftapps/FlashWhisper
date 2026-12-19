@@ -64,7 +64,7 @@ nonisolated enum SpeakerEditing {
     }
 }
 
-extension ImportedFile {
+extension SpeakerRecording {
     func renameSpeaker(_ speaker: Int, to name: String) {
         var names = speakerNames
         names[speaker] = name.isEmpty ? nil : name

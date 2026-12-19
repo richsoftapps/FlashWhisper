@@ -29,7 +29,7 @@ enum SidebarItem: String, CaseIterable, Identifiable {
         case .meetings: "Meetings"
         case .vocabulary: "Vocabulary"
         case .help: "Help"
-        case .whatsNew: "What's new"
+        case .whatsNew: "What's New"
         }
     }
 

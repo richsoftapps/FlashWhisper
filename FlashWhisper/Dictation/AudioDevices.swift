@@ -13,6 +13,8 @@ nonisolated enum AudioDevices {
         /// Stays the same across restarts and replugging, unlike the device's id.
         let uid: String
         let name: String
+        /// How it is connected, like "Built-in" or "USB". Empty if unknown.
+        var type = ""
 
         var id: String { uid }
     }
@@ -32,7 +34,27 @@ nonisolated enum AudioDevices {
     static func microphones() -> [Microphone] {
         allDevices().compactMap { device in
             guard hasStreams(device, .input), let uid = string(device, kAudioDevicePropertyDeviceUID) else { return nil }
-            return Microphone(uid: uid, name: string(device, kAudioObjectPropertyName) ?? uid)
+            return Microphone(uid: uid, name: string(device, kAudioObjectPropertyName) ?? uid, type: type(of: device))
+        }
+    }
+
+    /// How the device is connected, in the words of the system's Sound settings.
+    static func type(of device: AudioDeviceID) -> String {
+        let transport: UInt32? = value(device, kAudioDevicePropertyTransportType, initial: 0)
+        return switch transport {
+        case kAudioDeviceTransportTypeBuiltIn: String(localized: "Built-in")
+        case kAudioDeviceTransportTypeUSB: "USB"
+        case kAudioDeviceTransportTypeBluetooth, kAudioDeviceTransportTypeBluetoothLE: "Bluetooth"
+        case kAudioDeviceTransportTypeHDMI: "HDMI"
+        case kAudioDeviceTransportTypeDisplayPort: "DisplayPort"
+        case kAudioDeviceTransportTypeThunderbolt: "Thunderbolt"
+        case kAudioDeviceTransportTypeAirPlay: "AirPlay"
+        case kAudioDeviceTransportTypeFireWire: "FireWire"
+        case kAudioDeviceTransportTypeVirtual: String(localized: "Virtual")
+        case kAudioDeviceTransportTypeAggregate: String(localized: "Aggregate")
+        case kAudioDeviceTransportTypeContinuityCaptureWired, kAudioDeviceTransportTypeContinuityCaptureWireless:
+            String(localized: "iPhone")
+        default: ""
         }
     }
 
@@ -40,6 +62,11 @@ nonisolated enum AudioDevices {
     static func device(withUID uid: String) -> AudioDeviceID? {
         guard !uid.isEmpty else { return nil }
         return allDevices().first { string($0, kAudioDevicePropertyDeviceUID) == uid }
+    }
+
+    /// The device's name, as the system shows it.
+    static func name(of device: AudioDeviceID) -> String? {
+        string(device, kAudioObjectPropertyName)
     }
 
     /// The device the system records from or plays to by default.

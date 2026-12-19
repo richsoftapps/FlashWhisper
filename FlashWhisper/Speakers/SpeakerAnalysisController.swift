@@ -7,8 +7,22 @@ import Foundation
 import Observation
 import SwiftData
 
-/// Works out who said what in imported files, and tracks that work so the
-/// screens can show it.
+/// A saved recording with timed text that speakers can be assigned to.
+protocol SpeakerRecording: PersistentModel {
+    var speakerAudioURL: URL? { get }
+    var segments: [Transcript.Segment] { get set }
+    var speakerNames: [Int: String] { get set }
+}
+
+extension ImportedFile: SpeakerRecording {
+    var speakerAudioURL: URL? { ImportedAudioStore.url(forFileNamed: audioFileName) }
+}
+
+extension Dictation: SpeakerRecording {
+    var speakerAudioURL: URL? { DictationAudioStore.url(forFileNamed: audioFileName) }
+}
+
+/// Works out who said what in dictations and imported files.
 @Observable
 final class SpeakerAnalysisController {
     enum Phase: Equatable {
@@ -24,23 +38,26 @@ final class SpeakerAnalysisController {
         }
     }
 
-    /// Files being analyzed, or whose analysis failed, by `ImportedFile.stableID`.
-    private(set) var phases: [UUID: Phase] = [:]
+    private var phases: [PersistentIdentifier: Phase] = [:]
+    @ObservationIgnored private var tasks: [PersistentIdentifier: Task<Void, Never>] = [:]
 
-    @ObservationIgnored private var tasks: [UUID: Task<Void, Never>] = [:]
-
-    /// Whether every new import is analyzed without being asked.
-    static var analyzesNewImports: Bool {
-        UserDefaults.standard.bool(forKey: SettingsKey.identifySpeakersOnImport)
+    func phase(for recording: some SpeakerRecording) -> Phase? {
+        phases[recording.persistentModelID]
     }
 
-    /// Labels each segment of `file` with its speaker, using the file's kept
-    /// audio. Does nothing if the file is already being analyzed.
-    func analyze(_ file: ImportedFile) {
-        let id = file.stableID
+    /// Called once the complete transcript has been saved.
+    func analyzeIfEnabled(_ recording: some SpeakerRecording) {
+        guard UserDefaults.standard.bool(forKey: SettingsKey.identifySpeakersOnImport),
+              !recording.segments.isEmpty, recording.speakerAudioURL != nil else { return }
+        analyze(recording)
+    }
+
+    /// Manual analysis and retries work even when automatic analysis is off.
+    func analyze(_ recording: some SpeakerRecording) {
+        let id = recording.persistentModelID
         guard tasks[id] == nil else { return }
-        let segments = file.segments
-        guard !segments.isEmpty, let audioURL = ImportedAudioStore.url(forFileNamed: file.audioFileName) else {
+        let segments = recording.segments
+        guard !segments.isEmpty, let audioURL = recording.speakerAudioURL else {
             phases[id] = .failed(String(localized: "This file has no audio or no timed transcript to work with."))
             return
         }
@@ -60,10 +77,11 @@ final class SpeakerAnalysisController {
                     Task { @MainActor [weak self] in self?.advance(id, to: .analyzing(fraction)) }
                 }
                 try Task.checkCancellation()
+                guard let context = recording.modelContext, !recording.isDeleted else { throw CancellationError() }
                 // Names belong to the old numbering.
-                file.speakerNames = [:]
-                file.segments = timeline.assigningSpeakers(to: segments)
-                try? file.modelContext?.save()
+                recording.speakerNames = [:]
+                recording.segments = timeline.assigningSpeakers(to: segments)
+                try context.save()
                 self?.phases[id] = nil
             } catch is CancellationError {
                 self?.phases[id] = nil
@@ -75,7 +93,8 @@ final class SpeakerAnalysisController {
     }
 
     /// Stops an analysis, or clears a failed one.
-    func cancel(_ id: UUID) {
+    func cancel(_ recording: some SpeakerRecording) {
+        let id = recording.persistentModelID
         tasks[id]?.cancel()
         if tasks[id] == nil {
             phases[id] = nil
@@ -83,7 +102,7 @@ final class SpeakerAnalysisController {
     }
 
     /// Applies a progress report, which can arrive late or out of order.
-    private func advance(_ id: UUID, to phase: Phase) {
+    private func advance(_ id: PersistentIdentifier, to phase: Phase) {
         guard tasks[id] != nil, let current = phases[id] else { return }
         switch (current, phase) {
         case (.loadingModel, .downloadingModel):

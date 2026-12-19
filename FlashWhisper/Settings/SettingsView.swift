@@ -88,6 +88,8 @@ struct SettingsView: View {
                     switch pane {
                     case .dictation:
                         DictationSettingsView { pane = .models }
+                    case .meetings:
+                        SpeakerIdentificationSetting()
                     case .appearance:
                         AppearanceSettingsView()
                     case .sound:

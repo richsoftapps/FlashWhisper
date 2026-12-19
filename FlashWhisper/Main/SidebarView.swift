@@ -17,18 +17,28 @@ struct SidebarView: View {
 
             Spacer(minLength: 16)
 
-            CurrentModelRow(model: speechModels.selectedModel, loadState: speechModels.loadState) {
-                navigation.openSettings(.models)
+            // What a recording will use, as one group: where the sound comes
+            // from, and what turns it into text.
+            VStack(spacing: 0) {
+                MicrophoneRow()
+                Divider().padding(.leading, 36)
+                CurrentModelRow(model: speechModels.selectedModel, loadState: speechModels.loadState) {
+                    navigation.openSettings(.models)
+                }
+                .task { await speechModels.refresh() }
             }
-                .padding(.bottom, 8)
+            .background(.primary.opacity(0.045), in: RoundedRectangle(cornerRadius: 9))
+            .clipShape(RoundedRectangle(cornerRadius: 9))
+            .padding(.bottom, 10)
 
+            row(for: .whatsNew)
             row(for: .help)
-            // Settings opens a sheet; it is never the selected destination.
+            // Last, where it is in most apps. It opens a sheet, so it is
+            // never the selected destination.
             SidebarRow(title: "Settings", symbolName: "gearshape", tint: nil, isSelected: false) {
                 navigation.openSettings()
             }
             .help("Settings (⌘,)")
-            row(for: .whatsNew)
 
             HStack(spacing: 5) {
                 Image(systemName: "bolt.fill")
@@ -60,16 +70,116 @@ struct SidebarView: View {
     }
 }
 
-/// Shows which speech model transcribes, and opens the model list.
-private struct CurrentModelRow: View {
-    let model: SpeechModel?
-    let loadState: SpeechModelManager.LoadState
-    var action: () -> Void
+/// Shows which microphone records, and changes it from a menu.
+private struct MicrophoneRow: View {
+    @AppStorage(SettingsKey.microphoneUID) private var microphoneUID = ""
 
+    @State private var microphones: [AudioDevices.Microphone] = []
+    /// Name of the microphone the system records from by default.
+    @State private var defaultName: String?
     @State private var isHovered = false
 
     var body: some View {
-        Button(action: action) {
+        Menu {
+            Picker("Microphone", selection: $microphoneUID) {
+                if let defaultName {
+                    Text("System Default (\(defaultName))").tag("")
+                } else {
+                    Text("System Default").tag("")
+                }
+                Divider()
+                ForEach(microphones) { microphone in
+                    Text(verbatim: microphone.name).tag(microphone.uid)
+                }
+                // Chosen earlier and unplugged since.
+                if isDisconnected {
+                    Text("Not Connected").tag(microphoneUID)
+                }
+            }
+            .pickerStyle(.inline)
+            .labelsHidden()
+        } label: {
+            HStack(spacing: 8) {
+                Image(systemName: isDisconnected ? "microphone.slash" : "microphone")
+                    .font(.system(size: 11, weight: .medium))
+                    .foregroundStyle(isDisconnected ? AnyShapeStyle(.orange) : AnyShapeStyle(.secondary))
+                    .frame(width: 20, height: 20)
+                Text(verbatim: currentName)
+                    .font(.caption.weight(.medium))
+                    .foregroundStyle(.primary.opacity(0.85))
+                    .lineLimit(1)
+                    .truncationMode(.tail)
+                Spacer(minLength: 0)
+                Image(systemName: "chevron.up.chevron.down")
+                    .font(.system(size: 9, weight: .semibold))
+                    .foregroundStyle(.tertiary)
+            }
+            .padding(.horizontal, 8)
+            .padding(.vertical, 7)
+            .background(.primary.opacity(isHovered ? 0.06 : 0))
+            .contentShape(Rectangle())
+        }
+        .menuStyle(.button)
+        .buttonStyle(.plain)
+        .menuIndicator(.hidden)
+        .onHover { hovering in
+            isHovered = hovering
+            // Microphones come and go: look again before the menu opens.
+            if hovering { refresh() }
+        }
+        .onAppear(perform: refresh)
+        .onReceive(NotificationCenter.default.publisher(for: NSApplication.didBecomeActiveNotification)) { _ in
+            refresh()
+        }
+        .help("Choose the microphone")
+    }
+
+    private var isDisconnected: Bool {
+        !microphoneUID.isEmpty && !microphones.contains { $0.uid == microphoneUID }
+    }
+
+    /// The microphone a recording would use right now.
+    private var currentName: String {
+        if let chosen = microphones.first(where: { $0.uid == microphoneUID }) { return chosen.name }
+        return defaultName ?? String(localized: "No Microphone")
+    }
+
+    private func refresh() {
+        microphones = AudioDevices.microphones()
+        defaultName = AudioDevices.defaultDevice(.input).flatMap(AudioDevices.name(of:))
+    }
+}
+
+/// Shows which speech model transcribes, and changes it from a menu of the
+/// models on disk. Downloading more is a step away, in Settings.
+private struct CurrentModelRow: View {
+    let model: SpeechModel?
+    let loadState: SpeechModelManager.LoadState
+    /// Opens the full model list.
+    var onManage: () -> Void
+
+    @Environment(SpeechModelManager.self) private var models
+    @State private var isHovered = false
+
+    private var installedModels: [SpeechModel] {
+        models.models.filter { models.installState(of: $0) == .installed }
+    }
+
+    var body: some View {
+        Menu {
+            if !installedModels.isEmpty {
+                // Choosing one here puts it in use everywhere, as in Settings.
+                Picker("Transcription Model", selection: Binding { models.selectedModelID } set: { models.selectedModelID = $0 }) {
+                    ForEach(installedModels) { model in
+                        Text(verbatim: model.name).tag(Optional(model.id))
+                    }
+                }
+                .pickerStyle(.inline)
+                .labelsHidden()
+                Divider()
+            }
+            Button(installedModels.isEmpty ? "Download a Model…" : "Manage Models…", action: onManage)
+        } label: {
             HStack(spacing: 8) {
                 Group {
                     if model != nil, loadState == .loading {
@@ -119,10 +229,12 @@ private struct CurrentModelRow: View {
             }
             .padding(.horizontal, 8)
             .padding(.vertical, 7)
-            .background(.primary.opacity(isHovered ? 0.09 : 0.045), in: RoundedRectangle(cornerRadius: 9))
-            .contentShape(RoundedRectangle(cornerRadius: 9))
+            .background(.primary.opacity(isHovered ? 0.06 : 0))
+            .contentShape(Rectangle())
         }
+        .menuStyle(.button)
         .buttonStyle(.plain)
+        .menuIndicator(.hidden)
         .onHover { isHovered = $0 }
         .help("Choose the transcription model")
     }

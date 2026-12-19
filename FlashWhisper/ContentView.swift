@@ -59,6 +59,8 @@ struct ContentView: View {
             HomeView { navigation.openSettings(.models) }
         case .vocabulary:
             VocabularyView()
+        case .whatsNew:
+            WhatsNewView()
         default:
             placeholder
         }

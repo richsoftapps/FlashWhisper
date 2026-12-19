@@ -33,6 +33,7 @@ final class DictationController {
     private static let minimumDuration: TimeInterval = 0.3
 
     @ObservationIgnored private let speechModels: SpeechModelManager
+    @ObservationIgnored private let speakers: SpeakerAnalysisController
     @ObservationIgnored private let modelContainer: ModelContainer
     @ObservationIgnored private let keyMonitor = ShortcutMonitor()
     @ObservationIgnored private let recorder = MicrophoneRecorder()
@@ -51,8 +52,9 @@ final class DictationController {
         var failure: String?
     }
 
-    init(speechModels: SpeechModelManager, modelContainer: ModelContainer) {
+    init(speechModels: SpeechModelManager, speakers: SpeakerAnalysisController, modelContainer: ModelContainer) {
         self.speechModels = speechModels
+        self.speakers = speakers
         self.modelContainer = modelContainer
         keyMonitor.isRecording = { [weak self] in self?.phase == .recording }
         keyMonitor.onStart = { [weak self] in self?.startRecording() }
@@ -174,11 +176,10 @@ final class DictationController {
                     .samples(recording.samples, sampleRate: recording.sampleRate), options: options,
                     onModel: { modelName = $0.name }
                 )
-                var text = vocabulary.replacer.apply(to: transcript.text)
+                let preceding = Self.autocapitalizes ? Autocapitalization.textBeforeCursor() : nil
+                let replaced = vocabulary.replacer.apply(to: transcript.text)
                     .trimmingCharacters(in: .whitespacesAndNewlines)
-                if Self.autocapitalizes {
-                    text = Autocapitalization.apply(to: text, after: Autocapitalization.textBeforeCursor())
-                }
+                let text = Autocapitalization.apply(to: replaced, after: preceding)
                 if !text.isEmpty {
                     let isInserted = TextInserter.insert(text)
                     lastTextIsOnClipboard = !isInserted
@@ -195,8 +196,13 @@ final class DictationController {
                 let audioFileName = try? await DictationAudioStore.store(
                     recording.samples, sampleRate: recording.sampleRate
                 )
-                save(
-                    text, modelName: modelName, duration: recording.duration, audioFileName: audioFileName ?? "",
+                var segments = vocabulary.replacer.timedSegments(of: transcript)
+                if !segments.isEmpty {
+                    segments[0].text = Autocapitalization.apply(to: segments[0].text, after: preceding)
+                }
+                try save(
+                    text, segments: segments, modelName: modelName, duration: recording.duration,
+                    audioFileName: audioFileName ?? "",
                     waveform: audioFileName == nil ? nil : DictationAudioStore.waveform(of: recording.samples)
                 )
             } catch {
@@ -232,17 +238,23 @@ final class DictationController {
 
     // MARK: Storage
 
-    private func save(_ text: String, modelName: String?, duration: TimeInterval, audioFileName: String, waveform: Data?) {
+    private func save(
+        _ text: String, segments: [Transcript.Segment], modelName: String?,
+        duration: TimeInterval, audioFileName: String, waveform: Data?
+    ) throws {
         let context = modelContainer.mainContext
-        context.insert(Dictation(
+        let dictation = Dictation(
             text: text,
             transcriptionModelName: modelName,
             duration: duration,
             appName: targetApp?.localizedName ?? "",
             appBundleID: targetApp?.bundleIdentifier ?? "",
             audioFileName: audioFileName,
-            waveformData: waveform
-        ))
-        try? context.save()
+            waveformData: waveform,
+            segments: text.isEmpty ? [] : segments
+        )
+        context.insert(dictation)
+        try context.save()
+        speakers.analyzeIfEnabled(dictation)
     }
 }

@@ -154,7 +154,7 @@ struct DictationRow: View {
             .buttonStyle(.plain)
 
             if !dictation.text.isEmpty {
-                CopyButton { dictation.text }
+                CopyButton { dictation.textWithSpeakers }
             }
         }
         .padding(.horizontal, 16)
@@ -167,7 +167,7 @@ struct DictationRow: View {
             if !dictation.text.isEmpty {
                 Button("Copy") {
                     NSPasteboard.general.clearContents()
-                    NSPasteboard.general.setString(dictation.text, forType: .string)
+                    NSPasteboard.general.setString(dictation.textWithSpeakers, forType: .string)
                 }
             }
             Divider()

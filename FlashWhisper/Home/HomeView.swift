@@ -185,6 +185,7 @@ private struct HomeHistory: View {
     var onOpenDictation: (Dictation) -> Void
 
     @Environment(\.modelContext) private var modelContext
+    @Environment(SpeakerAnalysisController.self) private var speakers
     @Query(sort: \Dictation.createdAt, order: .reverse) private var dictations: [Dictation]
     @Query(sort: \ImportedFile.importedAt, order: .reverse) private var files: [ImportedFile]
     /// Both kinds in one list.
@@ -208,12 +209,14 @@ private struct HomeHistory: View {
                             DictationRow(dictation: dictation) {
                                 onOpenDictation(dictation)
                             } onDelete: {
+                                speakers.cancel(dictation)
                                 dictation.delete()
                             }
                         case .file(let file):
                             ImportedFileRow(file: file) {
                                 onOpen(file.stableID)
                             } onDelete: {
+                                speakers.cancel(file)
                                 ImportedAudioStore.delete(fileNamed: file.audioFileName)
                                 modelContext.delete(file)
                             }

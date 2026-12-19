@@ -39,20 +39,19 @@ enum SpeakerStyle {
     }
 }
 
-/// The card on an imported file's detail screen for telling speakers apart:
-/// offers the analysis, shows it running, then the result.
+/// Offers speaker analysis, shows it running, then the result.
 struct SpeakerStatusCard: View {
+    let recording: any SpeakerRecording
     /// Number of speakers found, or 0 before the file has been analyzed.
     let speakerCount: Int
-    let names: [Int: String]
-    let phase: SpeakerAnalysisController.Phase?
     /// Renaming, hearing and merging the speakers found.
     let editing: SpeakerActions
-    var onAnalyze: () -> Void
-    var onCancel: () -> Void
 
-    @AppStorage(SettingsKey.identifySpeakersOnImport) private var analyzesNewImports = false
+    @Environment(SpeakerAnalysisController.self) private var speakers
+    @AppStorage(SettingsKey.identifySpeakersOnImport) private var automaticallyIdentifiesSpeakers = false
     @State private var showsNames = false
+
+    private var phase: SpeakerAnalysisController.Phase? { speakers.phase(for: recording) }
 
     var body: some View {
         VStack(alignment: .leading, spacing: 8) {
@@ -82,7 +81,7 @@ struct SpeakerStatusCard: View {
                 ProgressView(value: fraction)
             }
             if phase == nil {
-                Toggle("Identify speakers whenever a file is imported", isOn: $analyzesNewImports)
+                Toggle("Automatically identify speakers in dictations and imported files", isOn: $automaticallyIdentifiesSpeakers)
                     .toggleStyle(.checkbox)
                     .font(.caption)
                     .foregroundStyle(.secondary)
@@ -115,6 +114,8 @@ struct SpeakerStatusCard: View {
             if speakerCount == 0 {
                 Text("Find out who said what. Up to 8 speakers, on this Mac.")
             } else if speakerCount == 1 {
+                Text("1 speaker")
+            } else if recording is Dictation {
                 Text("\(speakerCount) speakers")
             } else {
                 Text("\(speakerCount) speakers") + Text(verbatim: " · ")
@@ -127,17 +128,17 @@ struct SpeakerStatusCard: View {
     private var actions: some View {
         switch phase {
         case .downloadingModel, .loadingModel, .analyzing:
-            Button("Cancel", action: onCancel)
+            Button("Cancel") { speakers.cancel(recording) }
         case .failed:
-            Button("Try Again", action: onAnalyze)
-            Button("Dismiss", action: onCancel)
+            Button("Try Again") { speakers.analyze(recording) }
+            Button("Dismiss") { speakers.cancel(recording) }
         case nil:
             if speakerCount == 0 {
-                Button("Identify Speakers", action: onAnalyze)
+                Button("Identify Speakers") { speakers.analyze(recording) }
             } else {
                 Button("Edit…") { showsNames = true }
                     .popover(isPresented: $showsNames, arrowEdge: .bottom) { nameEditor }
-                Button("Redo", action: onAnalyze)
+                Button("Redo") { speakers.analyze(recording) }
                     .help("Identify the speakers again. Names and manual changes are lost.")
             }
         }
@@ -148,7 +149,7 @@ struct SpeakerStatusCard: View {
             Text("Speakers")
                 .font(.headline)
             ForEach(0..<speakerCount, id: \.self) { speaker in
-                SpeakerEditorRow(speaker: speaker, speakerCount: speakerCount, names: names, actions: editing)
+                SpeakerEditorRow(speaker: speaker, speakerCount: speakerCount, names: recording.speakerNames, actions: editing)
             }
         }
         .padding(14)
@@ -163,6 +164,17 @@ struct SpeakerActions {
     var playSample: ((Int) -> Void)?
     /// Gives everything the first speaker says to the second.
     var merge: (Int, Int) -> Void
+
+    init(recording: some SpeakerRecording, player: ImportedAudioPlayer) {
+        rename = { recording.renameSpeaker($0, to: $1) }
+        playSample = player.isLoaded
+            ? { speaker in
+                guard let sample = SpeakerEditing.sample(of: speaker, in: recording.segments) else { return }
+                player.play(from: sample.start, until: sample.end)
+            }
+            : nil
+        merge = { recording.mergeSpeaker($0, into: $1) }
+    }
 }
 
 /// One speaker in an editor: their number and color, a field for their name,

@@ -138,7 +138,7 @@ final class FileImportController {
         let id = file.stableID
         guard !isQueued(id), let audioURL = ImportedAudioStore.url(forFileNamed: file.audioFileName) else { return }
         // Its result would be for segments that are about to go.
-        speakers.cancel(id)
+        speakers.cancel(file)
         var job = Job(url: audioURL, title: file.title)
         job.id = id
         job.language = language
@@ -153,7 +153,7 @@ final class FileImportController {
         let id = file.stableID
         guard let pausedAt = file.pausedAt, !isQueued(id),
               let audioURL = ImportedAudioStore.url(forFileNamed: file.audioFileName) else { return }
-        speakers.cancel(id)
+        speakers.cancel(file)
         var job = Job(url: audioURL, title: file.title)
         job.id = id
         job.language = file.pausedLanguage
@@ -308,13 +308,7 @@ final class FileImportController {
 
             var text = vocabulary.replacer.apply(to: transcript.text)
                 .trimmingCharacters(in: .whitespacesAndNewlines)
-            var segments = transcript.segments.compactMap { segment -> Transcript.Segment? in
-                let text = vocabulary.replacer.apply(to: segment.text)
-                    .trimmingCharacters(in: .whitespacesAndNewlines)
-                return text.isEmpty
-                    ? nil
-                    : Transcript.Segment(text: text, start: segment.start + offset, end: segment.end + offset)
-            }
+            var segments = vocabulary.replacer.timedSegments(of: transcript, offset: offset)
             if let kept {
                 // Added to what was transcribed before the pause.
                 text = Self.joined([kept.transcript, text])
@@ -360,8 +354,8 @@ final class FileImportController {
             try context.save()
             // Carries on after the import is done; the detail screen shows it.
             // Not for a paused file: its segments are not all there yet.
-            if SpeakerAnalysisController.analyzesNewImports, !file.segments.isEmpty, pausedAt == nil {
-                speakers.analyze(file)
+            if pausedAt == nil {
+                speakers.analyzeIfEnabled(file)
             }
             remove(job.id)
         } catch {

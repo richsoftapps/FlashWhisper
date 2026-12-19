@@ -151,6 +151,7 @@ struct ImportDetailView: View {
                     }
                     Button(role: .destructive) {
                         player.unload()
+                        speakers.cancel(file)
                         ImportedAudioStore.delete(fileNamed: file.audioFileName)
                         modelContext.delete(file)
                         onBack()
@@ -175,16 +176,7 @@ struct ImportDetailView: View {
         let speakerNames = file.speakerNames
         let speakerCount = (segments.compactMap(\.speaker).max() ?? -1) + 1
         let showsHours = file.duration >= 3600
-        let actions = SpeakerActions(
-            rename: { file.renameSpeaker($0, to: $1) },
-            playSample: player.isLoaded
-                ? { speaker in
-                    guard let sample = SpeakerEditing.sample(of: speaker, in: file.segments) else { return }
-                    player.play(from: sample.start, until: sample.end)
-                }
-                : nil,
-            merge: { file.mergeSpeaker($0, into: $1) }
-        )
+        let actions = SpeakerActions(recording: file, player: player)
         return VStack(spacing: 0) {
             ScrollViewReader { proxy in
             ScrollView {
@@ -192,7 +184,6 @@ struct ImportDetailView: View {
                     VStack(alignment: .leading, spacing: 6) {
                         EditableImportTitle(file: file)
                         ImportedFileMeta(file: file)
-                        TranscriptionModelLabel(name: file.transcriptionModelNames?.formatted(.list(type: .and)))
                     }
                     if file.pausedAt != nil {
                         PausedTranscriptionCard(file: file) {
@@ -206,16 +197,7 @@ struct ImportDetailView: View {
                     // Speakers are told apart from the kept audio, per timed segment.
                     // Not while paused: resuming replaces the segments' speakers.
                     if !segments.isEmpty, !file.audioFileName.isEmpty, file.pausedAt == nil {
-                        SpeakerStatusCard(
-                            speakerCount: speakerCount,
-                            names: speakerNames,
-                            phase: speakers.phases[file.stableID],
-                            editing: actions
-                        ) {
-                            speakers.analyze(file)
-                        } onCancel: {
-                            speakers.cancel(file.stableID)
-                        }
+                        SpeakerStatusCard(recording: file, speakerCount: speakerCount, editing: actions)
                     }
                     // A file imported before segments were kept has only its text.
                     if !segments.isEmpty {
