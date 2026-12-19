@@ -12,12 +12,16 @@ import SwiftUI
 /// - File › Import Files… (⌘O), in place of New Window: there is one window
 /// - View › each main destination (⌘1 to ⌘3)
 /// - Help › Help and What's New
+/// - Debug › Show Onboarding Again (development builds only)
 struct AppCommands: Commands {
     let navigation: AppNavigation
     /// `false` during onboarding, when the main window is not showing yet.
     let isEnabled: Bool
 
     @Environment(\.openWindow) private var openWindow
+    #if DEBUG
+    @AppStorage("hasCompletedOnboarding") private var hasCompletedOnboarding = false
+    #endif
 
     var body: some Commands {
         CommandGroup(replacing: .appSettings) {
@@ -53,6 +57,18 @@ struct AppCommands: Commands {
             Button("What's New") { go(to: .whatsNew) }
                 .disabled(!isEnabled)
         }
+
+        #if DEBUG
+        CommandMenu(Text(verbatim: "Debug")) {
+            Button {
+                showMainWindow()
+                hasCompletedOnboarding = false
+            } label: {
+                Text(verbatim: "Show Onboarding Again")
+            }
+            .disabled(!isEnabled)
+        }
+        #endif
     }
 
     private func go(to item: SidebarItem) {
