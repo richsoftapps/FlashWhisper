@@ -14,7 +14,7 @@ enum SpeakerStyle {
     }
 
     /// The name the user gave the speaker, or "Speaker 1", "Speaker 2"…
-    static func name(for speaker: Int, in names: [Int: String]) -> String {
+    nonisolated static func name(for speaker: Int, in names: [Int: String]) -> String {
         if let name = names[speaker]?.trimmingCharacters(in: .whitespaces), !name.isEmpty {
             return name
         }
