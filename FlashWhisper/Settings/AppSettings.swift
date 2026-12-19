@@ -13,6 +13,8 @@ enum SettingsKey {
     static let selectedSpeechModel = "selectedSpeechModel"
     static let lastDestination = "lastDestination"
     static let importTranscriptLayout = "importTranscriptLayout"
+    static let playbackRate = "playbackRate"
+    static let playerShowsRemainingTime = "playerShowsRemainingTime"
     /// Shared by dictation and file imports. Keep the original key for existing users.
     nonisolated static let identifySpeakersOnImport = "identifySpeakersOnImport"
     /// Language last chosen for transcribing a file again; empty for auto-detect.

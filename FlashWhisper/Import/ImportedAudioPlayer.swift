@@ -9,13 +9,17 @@ import Observation
 /// Plays the kept audio of one imported file.
 @Observable
 final class ImportedAudioPlayer {
-    static let rates: [Float] = [0.5, 0.75, 1, 1.25, 1.5, 2]
+    static let rates: [Float] = [0.5, 0.75, 1, 1.25, 1.5, 1.75, 2]
 
     private(set) var isPlaying = false
     /// Seconds from the start of the audio.
     private(set) var currentTime: TimeInterval = 0
     private(set) var duration: TimeInterval = 0
-    private(set) var rate: Float = 1
+    /// Kept from one file, and one launch, to the next.
+    private(set) var rate: Float = {
+        let saved = UserDefaults.standard.float(forKey: SettingsKey.playbackRate)
+        return ImportedAudioPlayer.rates.contains(saved) ? saved : 1
+    }()
     /// Index of the last of `markers` that playback has reached, or `nil`
     /// before the first one. Changes only when playback crosses a marker, so
     /// views that read it are not redrawn on every tick.
@@ -35,6 +39,10 @@ final class ImportedAudioPlayer {
     /// Seeks the player has not finished. While there are any, its reported
     /// time is still the old one and is ignored.
     @ObservationIgnored private var pendingSeeks = 0
+    /// Where the last seek went, until playback has got past it. The player
+    /// can land a moment short of where it was sent, and reporting that would
+    /// show the segment before the one that was asked for.
+    @ObservationIgnored private var seekTarget: TimeInterval?
     /// Where playback started by `play(from:until:)` stops by itself.
     @ObservationIgnored private var pauseTime: TimeInterval?
 
@@ -82,6 +90,7 @@ final class ImportedAudioPlayer {
         player = nil
         url = nil
         pendingSeeks = 0
+        seekTarget = nil
         isPlaying = false
         isLoaded = false
         duration = 0
@@ -125,6 +134,7 @@ final class ImportedAudioPlayer {
         pauseTime = nil
         let target = min(max(0, seconds), duration)
         setTime(target)
+        seekTarget = target
         pendingSeeks += 1
         player.seek(
             to: CMTime(seconds: target, preferredTimescale: 600), toleranceBefore: .zero, toleranceAfter: .zero
@@ -169,6 +179,7 @@ final class ImportedAudioPlayer {
 
     func setRate(_ rate: Float) {
         self.rate = rate
+        UserDefaults.standard.set(rate, forKey: SettingsKey.playbackRate)
         if isPlaying {
             player?.rate = rate
         }
@@ -182,6 +193,15 @@ final class ImportedAudioPlayer {
             isPlaying = playing
         }
         if pendingSeeks == 0, seconds.isFinite {
+            var seconds = seconds
+            if let seekTarget {
+                if seconds < seekTarget, seekTarget - seconds < 0.5 {
+                    // Just short of where it was sent: it is there.
+                    seconds = seekTarget
+                } else {
+                    self.seekTarget = nil
+                }
+            }
             setTime(min(max(0, seconds), duration))
             if let pauseTime, seconds >= pauseTime {
                 pause()

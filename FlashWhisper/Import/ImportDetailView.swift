@@ -40,6 +40,8 @@ struct ImportDetailView: View {
     @Environment(\.modelContext) private var modelContext
     @AppStorage(SettingsKey.importTranscriptLayout) private var layout: ImportTranscriptLayout = .segments
     @State private var player = ImportedAudioPlayer()
+    /// The audio's loudness, one byte per bar, once it has been read.
+    @State private var waveform: [UInt8] = []
     @State private var exportError: String?
     @State private var isRetranscribing = false
 
@@ -246,13 +248,13 @@ struct ImportDetailView: View {
             .onChange(of: player.activeMarker) { _, active in
                 guard layout == .segments, let active else { return }
                 withAnimation(.easeInOut(duration: 0.25)) {
-                    proxy.scrollTo(active)
+                    proxy.scrollTo(ImportSegmentID(index: active))
                 }
             }
             }
             if player.isLoaded {
                 Divider()
-                ImportPlayerBar(player: player, showsHours: showsHours)
+                ImportPlayerBar(player: player, showsHours: showsHours, segments: segments, waveform: waveform)
             }
         }
         // Splitting and joining segments moves where they start.
@@ -264,8 +266,11 @@ struct ImportDetailView: View {
             if let url = ImportedAudioStore.url(forFileNamed: file.audioFileName),
                FileManager.default.fileExists(atPath: url.path(percentEncoded: false)) {
                 player.load(url, duration: file.duration)
+                waveform = []
+                waveform = Array(await ImportedAudioStore.waveform(forFileNamed: file.audioFileName))
             } else {
                 player.unload()
+                waveform = []
             }
         }
         .onDisappear {
@@ -415,7 +420,8 @@ private struct ImportSegmentList: View {
 
     var body: some View {
         LazyVStack(alignment: .leading, spacing: 0) {
-            ForEach(segments.indices, id: \.self) { index in
+            ForEach(segments.indices.map(ImportSegmentID.init), id: \.self) { id in
+                let index = id.index
                 VStack(alignment: .leading, spacing: 0) {
                     // A name opens each turn: where the speaker changes.
                     if let speaker = segments[index].speaker,
@@ -474,6 +480,13 @@ private struct ImportSegmentList: View {
             }
         }
     }
+}
+
+/// Names a segment row to scroll to. A type of its own, because a bare
+/// number is also the name of other views in the same scroll view, such as
+/// the number-key buttons behind the list, and scrolling would go to those.
+private struct ImportSegmentID: Hashable {
+    let index: Int
 }
 
 /// Which segment row the pointer is over, if any.
@@ -611,83 +624,261 @@ private struct ImportSegmentRow: View {
     }
 }
 
-/// Playback controls for the audio of an imported file.
+/// Playback controls for the audio of an imported file: the timeline on top,
+/// the transport centered under it, the speed at its side.
 private struct ImportPlayerBar: View {
     let player: ImportedAudioPlayer
     let showsHours: Bool
+    /// Drawn on the timeline in each speaker's color.
+    var segments: [Transcript.Segment] = []
+    /// The audio's loudness, one byte per bar; empty draws a flat line.
+    var waveform: [UInt8] = []
+
+    /// Whether the time on the right counts down instead of showing the length.
+    @AppStorage(SettingsKey.playerShowsRemainingTime) private var showsRemaining = false
 
     var body: some View {
-        HStack(spacing: 12) {
-            HStack(spacing: 6) {
-                if !player.markers.isEmpty {
-                    Button {
-                        player.skipToPreviousMarker()
-                    } label: {
-                        Label("Previous Segment", systemImage: "backward.end.fill")
-                    }
-                    .keyboardShortcut(.upArrow, modifiers: .command)
-                    .help("Previous Segment (⌘↑)")
-                }
+        VStack(spacing: 4) {
+            HStack(spacing: 10) {
+                Text(verbatim: Self.time(player.currentTime, showsHours: showsHours))
+                    .frame(width: timeWidth, alignment: .trailing)
+                PlayerTimeline(player: player, segments: segments, waveform: waveform, showsHours: showsHours)
                 Button {
-                    player.skip(by: -10)
+                    showsRemaining.toggle()
                 } label: {
-                    Label("Back 10 Seconds", systemImage: "gobackward.10")
+                    Text(verbatim: showsRemaining
+                        ? "−" + Self.time(player.duration - player.currentTime, showsHours: showsHours)
+                        : Self.time(player.duration, showsHours: showsHours))
+                        .frame(width: timeWidth + 8, alignment: .leading)
+                        .contentShape(Rectangle())
                 }
-                Button {
-                    player.togglePlayback()
-                } label: {
-                    Label(player.isPlaying ? "Pause" : "Play", systemImage: player.isPlaying ? "pause.fill" : "play.fill")
-                        .font(.title3)
-                        .frame(width: 22)
-                }
-                .keyboardShortcut(.space, modifiers: [])
-                Button {
-                    player.skip(by: 10)
-                } label: {
-                    Label("Forward 10 Seconds", systemImage: "goforward.10")
-                }
-                if !player.markers.isEmpty {
-                    Button {
-                        player.skipToNextMarker()
-                    } label: {
-                        Label("Next Segment", systemImage: "forward.end.fill")
-                    }
-                    .keyboardShortcut(.downArrow, modifiers: .command)
-                    .help("Next Segment (⌘↓)")
+                .buttonStyle(.plain)
+                .help(showsRemaining ? "Show Total Time" : "Show Time Remaining")
+            }
+
+            ZStack {
+                transport
+                HStack {
+                    speedMenu
+                    Spacer()
                 }
             }
-            .labelStyle(.iconOnly)
-            .buttonStyle(.borderless)
-
-            Text(verbatim: Self.time(player.currentTime, showsHours: showsHours))
-                .frame(width: showsHours ? 62 : 44, alignment: .trailing)
-            Slider(
-                value: Binding { player.currentTime } set: { player.seek(to: $0) },
-                in: 0...max(player.duration, 0.1)
-            )
-            .controlSize(.small)
-            Text(verbatim: Self.time(player.duration, showsHours: showsHours))
-                .frame(width: showsHours ? 62 : 44, alignment: .leading)
-
-            Picker("Playback Speed", selection: Binding { player.rate } set: { player.setRate($0) }) {
-                ForEach(ImportedAudioPlayer.rates, id: \.self) { rate in
-                    Text(verbatim: rate.formatted(.number.precision(.fractionLength(0...2))) + "×").tag(rate)
-                }
-            }
-            .labelsHidden()
-            .fixedSize()
-            .help("Playback Speed")
         }
         .font(.callout)
         .monospacedDigit()
         .foregroundStyle(.secondary)
         .padding(.horizontal, 20)
-        .padding(.vertical, 10)
+        .padding(.top, 10)
+        .padding(.bottom, 8)
+    }
+
+    private var timeWidth: CGFloat { showsHours ? 62 : 44 }
+
+    private var transport: some View {
+        HStack(spacing: 14) {
+            if !player.markers.isEmpty {
+                Button {
+                    player.skipToPreviousMarker()
+                } label: {
+                    Label("Previous Segment", systemImage: "backward.end.fill")
+                }
+                .keyboardShortcut(.upArrow, modifiers: .command)
+                .help("Previous Segment (⌘↑)")
+            }
+            Button {
+                player.skip(by: -10)
+            } label: {
+                Label("Back 10 Seconds", systemImage: "gobackward.10")
+                    .font(.title3)
+            }
+            .keyboardShortcut(.leftArrow, modifiers: [])
+            .help("Back 10 Seconds (←)")
+            Button {
+                player.togglePlayback()
+            } label: {
+                Label(player.isPlaying ? "Pause" : "Play", systemImage: player.isPlaying ? "pause.fill" : "play.fill")
+                    .font(.system(size: 15, weight: .semibold))
+                    .foregroundStyle(.primary.opacity(0.85))
+                    .frame(width: 34, height: 34)
+                    .background(.primary.opacity(0.08), in: Circle())
+                    .contentShape(Circle())
+            }
+            .keyboardShortcut(.space, modifiers: [])
+            .help(player.isPlaying ? "Pause (Space)" : "Play (Space)")
+            Button {
+                player.skip(by: 10)
+            } label: {
+                Label("Forward 10 Seconds", systemImage: "goforward.10")
+                    .font(.title3)
+            }
+            .keyboardShortcut(.rightArrow, modifiers: [])
+            .help("Forward 10 Seconds (→)")
+            if !player.markers.isEmpty {
+                Button {
+                    player.skipToNextMarker()
+                } label: {
+                    Label("Next Segment", systemImage: "forward.end.fill")
+                }
+                .keyboardShortcut(.downArrow, modifiers: .command)
+                .help("Next Segment (⌘↓)")
+            }
+        }
+        .labelStyle(.iconOnly)
+        .buttonStyle(.plain)
+    }
+
+    /// The speed as a small button that says what it is set to. Kept from
+    /// one file to the next.
+    private var speedMenu: some View {
+        Menu {
+            Picker("Playback Speed", selection: Binding { player.rate } set: { player.setRate($0) }) {
+                ForEach(ImportedAudioPlayer.rates, id: \.self) { rate in
+                    Text(verbatim: Self.speed(rate)).tag(rate)
+                }
+            }
+            .pickerStyle(.inline)
+            .labelsHidden()
+        } label: {
+            Text(verbatim: Self.speed(player.rate))
+                .font(.caption.weight(.semibold))
+                .foregroundStyle(player.rate == 1 ? AnyShapeStyle(.secondary) : AnyShapeStyle(.tint))
+                .padding(.horizontal, 8)
+                .padding(.vertical, 3)
+                .background(.primary.opacity(0.07), in: Capsule())
+                .contentShape(Capsule())
+        }
+        .menuStyle(.button)
+        .buttonStyle(.plain)
+        .menuIndicator(.hidden)
+        .fixedSize()
+        .help("Playback Speed")
+    }
+
+    private static func speed(_ rate: Float) -> String {
+        rate.formatted(.number.precision(.fractionLength(0...2))) + "×"
     }
 
     /// A position in the audio, like "1:05" or "1:02:05".
     static func time(_ seconds: TimeInterval, showsHours: Bool) -> String {
-        Duration.seconds(seconds.rounded(.down))
+        Duration.seconds(max(seconds, 0).rounded(.down))
             .formatted(.time(pattern: showsHours ? .hourMinuteSecond : .minuteSecond))
+    }
+}
+
+/// The audio as a waveform to click or drag: how loud it is where, who is
+/// talking in each speaker's color, how far playback has got, and the time
+/// under the pointer.
+private struct PlayerTimeline: View {
+    let player: ImportedAudioPlayer
+    let segments: [Transcript.Segment]
+    /// One byte per bar; empty draws a flat line.
+    let waveform: [UInt8]
+    let showsHours: Bool
+
+    /// Where the pointer is over the bar, as a fraction of its width.
+    @State private var hover: Double?
+    /// The position being dragged to, which the playhead follows at once.
+    @State private var scrub: Double?
+
+    private static let height: CGFloat = 30
+    private static let barWidth: CGFloat = 2
+    private static let barStep: CGFloat = 3
+
+    var body: some View {
+        GeometryReader { geometry in
+            let width = geometry.size.width
+            let duration = max(player.duration, 0.1)
+            let progress = scrub ?? min(max(player.currentTime / duration, 0), 1)
+            ZStack(alignment: .leading) {
+                Canvas { context, size in
+                    let count = max(1, Int(size.width / Self.barStep))
+                    let spoken = segments.filter { $0.speaker != nil }.sorted { $0.start < $1.start }
+                    // Bars and segments both run forward in time, so the
+                    // segment under a bar is found by walking on from the last.
+                    var next = 0
+                    for bar in 0..<count {
+                        // As many bars as fit, each as tall as the loudest of
+                        // the stored ones it stands for.
+                        var level: CGFloat = 0
+                        if !waveform.isEmpty {
+                            let first = bar * waveform.count / count
+                            let last = max(first + 1, (bar + 1) * waveform.count / count)
+                            level = CGFloat(waveform[first..<min(last, waveform.count)].max() ?? 0) / 255
+                        }
+                        let barHeight = max(2, level * size.height)
+                        let rect = CGRect(
+                            x: CGFloat(bar) * Self.barStep, y: (size.height - barHeight) / 2,
+                            width: Self.barWidth, height: barHeight
+                        )
+                        let fraction = (Double(bar) + 0.5) / Double(count)
+                        let time = fraction * duration
+                        while next < spoken.count, spoken[next].end <= time {
+                            next += 1
+                        }
+                        // Faint ahead of the playhead, full behind it.
+                        let isPlayed = fraction <= progress
+                        let color: Color
+                        if spoken.isEmpty {
+                            color = isPlayed ? .accentColor : .primary.opacity(0.25)
+                        } else if next < spoken.count, spoken[next].start <= time {
+                            color = SpeakerStyle.color(for: spoken[next].speaker ?? 0).opacity(isPlayed ? 1 : 0.35)
+                        } else {
+                            color = .primary.opacity(isPlayed ? 0.45 : 0.18)
+                        }
+                        context.fill(Path(roundedRect: rect, cornerRadius: Self.barWidth / 2), with: .color(color))
+                    }
+                }
+                if let hover, scrub == nil {
+                    Rectangle()
+                        .fill(.primary.opacity(0.35))
+                        .frame(width: 1, height: Self.height)
+                        .offset(x: width * hover)
+                }
+                Capsule()
+                    .fill(.primary)
+                    .frame(width: 2, height: Self.height)
+                    .offset(x: min(max(width * progress - 1, 0), width - 2))
+            }
+            .frame(maxHeight: .infinity)
+            .overlay(alignment: .topLeading) {
+                if let shown = scrub ?? hover {
+                    Text(verbatim: ImportPlayerBar.time(shown * duration, showsHours: showsHours))
+                        .font(.caption2.weight(.medium))
+                        .foregroundStyle(.primary)
+                        .padding(.horizontal, 5)
+                        .padding(.vertical, 2)
+                        .background(.regularMaterial, in: RoundedRectangle(cornerRadius: 5))
+                        .fixedSize()
+                        .alignmentGuide(.leading) { $0.width / 2 }
+                        .offset(x: min(max(width * shown, 20), width - 20), y: -20)
+                        .allowsHitTesting(false)
+                }
+            }
+            .contentShape(Rectangle())
+            .onContinuousHover { phase in
+                switch phase {
+                case .active(let point): hover = min(max(point.x / max(width, 1), 0), 1)
+                case .ended: hover = nil
+                }
+            }
+            .gesture(
+                DragGesture(minimumDistance: 0)
+                    .onChanged { value in
+                        let fraction = min(max(value.location.x / max(width, 1), 0), 1)
+                        scrub = fraction
+                        player.seek(to: fraction * duration)
+                    }
+                    .onEnded { _ in scrub = nil }
+            )
+        }
+        .frame(height: Self.height)
+        .accessibilityRepresentation {
+            Slider(
+                value: Binding { player.currentTime } set: { player.seek(to: $0) },
+                in: 0...max(player.duration, 0.1)
+            ) {
+                Text("Position")
+            }
+        }
     }
 }
