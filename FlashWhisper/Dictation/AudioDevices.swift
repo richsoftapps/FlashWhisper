@@ -64,6 +64,11 @@ nonisolated enum AudioDevices {
         return allDevices().first { string($0, kAudioDevicePropertyDeviceUID) == uid }
     }
 
+    /// The device's `Microphone.uid`: the same across restarts and replugging.
+    static func uid(of device: AudioDeviceID) -> String? {
+        string(device, kAudioDevicePropertyDeviceUID)
+    }
+
     /// The device's name, as the system shows it.
     static func name(of device: AudioDeviceID) -> String? {
         string(device, kAudioObjectPropertyName)

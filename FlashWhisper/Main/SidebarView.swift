@@ -8,6 +8,7 @@ import SwiftUI
 struct SidebarView: View {
     @Environment(AppNavigation.self) private var navigation
     @Environment(SpeechModelManager.self) private var speechModels
+    @Environment(MeetingController.self) private var meetings
 
     var body: some View {
         VStack(alignment: .leading, spacing: 2) {
@@ -63,7 +64,9 @@ struct SidebarView: View {
             title: item.title,
             symbolName: item.symbolName,
             tint: item.isPrimary ? item.tint : nil,
-            isSelected: navigation.selection == item
+            isSelected: navigation.selection == item,
+            // Seen from any page: a recording goes on in the background.
+            showsRecording: item == .meetings && meetings.isRecording
         ) {
             navigation.selection = item
         }
@@ -263,6 +266,8 @@ private struct SidebarRow: View {
     /// utility rows.
     let tint: Color?
     let isSelected: Bool
+    /// Marks the row with a red dot.
+    var showsRecording = false
     var action: () -> Void
 
     @State private var isHovered = false
@@ -275,6 +280,12 @@ private struct SidebarRow: View {
                     .font(.system(size: 13, weight: tint == nil ? .regular : .medium))
                     .foregroundStyle(.primary.opacity(isSelected ? 1 : tint == nil ? 0.65 : 0.8))
                 Spacer(minLength: 0)
+                if showsRecording {
+                    Circle()
+                        .fill(.red)
+                        .frame(width: 7, height: 7)
+                        .accessibilityLabel("Recording")
+                }
             }
             .padding(.horizontal, 8)
             .padding(.vertical, tint == nil ? 4 : 6)

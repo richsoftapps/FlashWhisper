@@ -30,6 +30,10 @@ enum SettingsKey {
     /// Language spoken while dictating; empty for auto-detect.
     static let dictationLanguage = "dictationLanguage"
     static let autocapitalizeInsert = "autocapitalizeInsert"
+    /// A `MeetingDetectionMode`: what to do when a call starts.
+    static let meetingDetection = "meetingDetection"
+    /// Whether a meeting is transcribed while it is recorded.
+    static let meetingLiveTranscript = "meetingLiveTranscript"
     /// JSON of the shortcut for each `ShortcutAction`. See `ShortcutStore`.
     static let shortcuts = "shortcuts"
 }
@@ -39,6 +43,28 @@ enum SettingsKey {
 enum SettingsDefault {
     static let soundEffectVolume = 0.7
     static let autocapitalizeInsert = true
+    static let meetingLiveTranscript = true
+}
+
+/// What happens when an app starts a call.
+enum MeetingDetectionMode: String, CaseIterable, Identifiable {
+    case off
+    case ask
+    case automatic
+
+    var id: Self { self }
+
+    var title: LocalizedStringKey {
+        switch self {
+        case .off: "Do Nothing"
+        case .ask: "Ask to Record"
+        case .automatic: "Record Automatically"
+        }
+    }
+
+    static var current: MeetingDetectionMode {
+        UserDefaults.standard.string(forKey: SettingsKey.meetingDetection).flatMap(Self.init(rawValue:)) ?? .ask
+    }
 }
 
 enum AppTheme: String, CaseIterable, Identifiable {

@@ -81,6 +81,13 @@ final class SpeakerAnalysisController {
                 // Names belong to the old numbering.
                 recording.speakerNames = [:]
                 recording.segments = timeline.assigningSpeakers(to: segments)
+                // In a recorded meeting it is known which voice came in
+                // through the microphone.
+                if let file = recording as? ImportedFile,
+                   let speaking = ImportedAudioStore.speaking(forFileNamed: file.audioFileName),
+                   let user = MeetingSpeaking.user(in: recording.segments, speaking: speaking) {
+                    recording.speakerNames[user] = String(localized: "Me")
+                }
                 try context.save()
                 self?.phases[id] = nil
             } catch is CancellationError {

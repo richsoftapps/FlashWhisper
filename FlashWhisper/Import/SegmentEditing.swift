@@ -43,6 +43,9 @@ nonisolated enum SegmentEditing {
 }
 
 extension ImportedFile {
+    /// Whether this was recorded as a meeting, and not imported as a file.
+    var isMeeting: Bool { audioFileName.hasPrefix(ImportedAudioStore.meetingPrefix) }
+
     /// What goes between two pieces of this transcript: nothing in languages
     /// written without spaces, a space otherwise.
     private var separator: String {

@@ -89,7 +89,7 @@ struct SettingsView: View {
                     case .dictation:
                         DictationSettingsView { pane = .models }
                     case .meetings:
-                        SpeakerIdentificationSetting()
+                        MeetingsSettingsView()
                     case .appearance:
                         AppearanceSettingsView()
                     case .sound:

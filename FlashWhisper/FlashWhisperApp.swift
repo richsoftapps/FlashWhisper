@@ -16,6 +16,7 @@ struct FlashWhisperApp: App {
     @State private var fileImporter: FileImportController
     @State private var navigation = AppNavigation()
     @State private var speakers: SpeakerAnalysisController
+    @State private var meetings: MeetingController
 
     static let mainWindowID = "main"
 
@@ -27,8 +28,10 @@ struct FlashWhisperApp: App {
             _speechModels = State(initialValue: models)
             let speakers = SpeakerAnalysisController()
             _speakers = State(initialValue: speakers)
-            _fileImporter = State(initialValue: FileImportController(
-                speechModels: models, speakers: speakers, modelContainer: container
+            let importer = FileImportController(speechModels: models, speakers: speakers, modelContainer: container)
+            _fileImporter = State(initialValue: importer)
+            _meetings = State(initialValue: MeetingController(
+                importer: importer, speechModels: models, modelContainer: container
             ))
             _dictation = State(initialValue: DictationController(
                 speechModels: models, speakers: speakers, modelContainer: container
@@ -57,6 +60,7 @@ struct FlashWhisperApp: App {
         .environment(fileImporter)
         .environment(navigation)
         .environment(speakers)
+        .environment(meetings)
         .windowStyle(.hiddenTitleBar)
         .windowResizability(.contentSize)
         .modelContainer(modelContainer)

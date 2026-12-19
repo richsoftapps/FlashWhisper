@@ -111,12 +111,17 @@ struct ImportedFileRow: View {
                             .multilineTextAlignment(.leading)
                     }
                     HStack(spacing: 6) {
-                        // The same four as a dictation's row: an icon and a
-                        // name for where it came from, when, and how long.
-                        Image(nsImage: NSApp.applicationIconImage)
-                            .resizable()
-                            .frame(width: 14, height: 14)
-                        Text(verbatim: Self.appName)
+                        // Like a dictation's row: an icon and a name for
+                        // where it came from, when, and how long. A recorded
+                        // meeting and an imported file are told apart here.
+                        if file.isMeeting {
+                            Label("Meeting", systemImage: "person.2.fill")
+                                .labelStyle(RecordingKindLabelStyle())
+                                .foregroundStyle(.tint)
+                        } else {
+                            Label("File", systemImage: "doc.fill")
+                                .labelStyle(RecordingKindLabelStyle())
+                        }
                         Group {
                             Text(verbatim: "·").foregroundStyle(.tertiary)
                             // Re-rendered every half minute so "1m ago" keeps counting.
@@ -128,6 +133,13 @@ struct ImportedFileRow: View {
                                 Duration.seconds(file.duration.rounded()),
                                 format: .units(allowed: [.hours, .minutes, .seconds], width: .narrow, maximumUnitCount: 2)
                             )
+                            if file.isMeeting {
+                                let speakerCount = Set(file.segments.compactMap(\.speaker)).count
+                                if speakerCount > 0 {
+                                    Text(verbatim: "·").foregroundStyle(.tertiary)
+                                    Text("\(speakerCount) speakers")
+                                }
+                            }
                             if file.pausedAt != nil {
                                 Text(verbatim: "·").foregroundStyle(.tertiary)
                                 Label("Paused", systemImage: "pause.circle.fill")
@@ -168,10 +180,6 @@ struct ImportedFileRow: View {
         }
     }
 
-    /// This app, in place of the app a dictation went into.
-    private static let appName = Bundle.main.object(forInfoDictionaryKey: "CFBundleDisplayName") as? String
-        ?? Bundle.main.object(forInfoDictionaryKey: "CFBundleName") as? String
-        ?? "FlashWhisper"
 
     /// The same text as Copy on the detail screen, speaker names included.
     private func copyText() -> String {
@@ -181,6 +189,18 @@ struct ImportedFileRow: View {
 
 /// Copies a transcript to the clipboard straight from a list row, and shows a
 /// checkmark for a moment to confirm it.
+/// The kind of a recording in its row: a small icon close to its name.
+struct RecordingKindLabelStyle: LabelStyle {
+    func makeBody(configuration: Configuration) -> some View {
+        HStack(spacing: 4) {
+            configuration.icon
+                .font(.caption)
+                .frame(width: 16)
+            configuration.title
+        }
+    }
+}
+
 struct CopyButton: View {
     /// The text to copy, read only when the button is clicked.
     var text: () -> String

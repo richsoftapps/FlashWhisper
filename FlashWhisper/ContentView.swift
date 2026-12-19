@@ -14,6 +14,7 @@ struct ContentView: View {
     @Environment(DictationController.self) private var dictation
     @Environment(AppNavigation.self) private var navigation
     @Environment(SpeechModelManager.self) private var speechModels
+    @Environment(MeetingController.self) private var meetings
 
     var body: some View {
         @Bindable var navigation = navigation
@@ -37,6 +38,8 @@ struct ContentView: View {
             dictation.startMonitoring()
             // Load the model now, so the first dictation does not wait for it.
             speechModels.preloadSelectedModel()
+            // What a quit or a crash left unfinished is not lost.
+            await meetings.recoverInterruptedRecordings()
         }
         .onReceive(NotificationCenter.default.publisher(for: NSApplication.didBecomeActiveNotification)) { _ in
             // Events from other apps only start arriving once Accessibility
@@ -57,6 +60,8 @@ struct ContentView: View {
         switch navigation.selection {
         case .home:
             HomeView { navigation.openSettings(.models) }
+        case .meetings:
+            MeetingsView()
         case .vocabulary:
             VocabularyView()
         case .whatsNew:

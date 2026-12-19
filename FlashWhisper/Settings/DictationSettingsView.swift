@@ -91,7 +91,7 @@ struct DictationSettingsView: View {
     }
 }
 
-private struct DictationSettingsCard<Content: View>: View {
+struct DictationSettingsCard<Content: View>: View {
     @ViewBuilder var content: Content
 
     var body: some View {
@@ -104,7 +104,7 @@ private struct DictationSettingsCard<Content: View>: View {
 }
 
 /// A title with an optional ⓘ on the left, and its control on the right.
-private struct DictationSettingsRow<Control: View>: View {
+struct DictationSettingsRow<Control: View>: View {
     let title: LocalizedStringKey
     var help: LocalizedStringKey?
     @ViewBuilder var control: Control

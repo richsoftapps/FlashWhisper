@@ -39,6 +39,7 @@ nonisolated enum ImportedAudioStore {
     static func delete(fileNamed name: String) {
         guard let url = url(forFileNamed: name) else { return }
         try? FileManager.default.removeItem(at: url)
+        try? FileManager.default.removeItem(at: speakingURL(for: url))
         try? FileManager.default.removeItem(at: waveformURL(for: url))
     }
 
@@ -86,5 +87,35 @@ nonisolated enum ImportedAudioStore {
 
     private static func waveformURL(for audio: URL) -> URL {
         audio.appendingPathExtension("waveform")
+    }
+
+    // MARK: Meetings
+
+    /// What the name of a recorded meeting's audio starts with. It is how a
+    /// meeting is told from a file that was imported.
+    static let meetingPrefix = "meeting-"
+
+    /// Keeps the audio of a recorded meeting, and beside it the note of when
+    /// the microphone was the one talking.
+    /// - Returns: The stored file's name inside `directory`.
+    @concurrent
+    static func storeMeeting(_ source: URL, speaking: Data) async throws -> String {
+        try FileManager.default.createDirectory(at: directory, withIntermediateDirectories: true)
+        let name = meetingPrefix + UUID().uuidString + "." + source.pathExtension
+        let stored = directory.appending(path: name)
+        try FileManager.default.copyItem(at: source, to: stored)
+        try? speaking.write(to: speakingURL(for: stored), options: .atomic)
+        return name
+    }
+
+    /// When the microphone was talking in the meeting stored under `name`:
+    /// see `MeetingMixer.Mix.speaking`. `nil` for anything but a meeting.
+    static func speaking(forFileNamed name: String) -> Data? {
+        guard name.hasPrefix(meetingPrefix), let url = url(forFileNamed: name) else { return nil }
+        return try? Data(contentsOf: speakingURL(for: url))
+    }
+
+    private static func speakingURL(for audio: URL) -> URL {
+        audio.appendingPathExtension("speaking")
     }
 }

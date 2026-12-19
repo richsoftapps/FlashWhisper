@@ -45,6 +45,11 @@ final class FileImportController {
         var live: Live?
         /// Whether `url` needs `stopAccessingSecurityScopedResource` when the job ends.
         fileprivate var isSecurityScoped = false
+        /// For a recorded meeting, when the microphone was the one talking
+        /// (`MeetingMixer.Mix.speaking`). `nil` for an imported file.
+        fileprivate var meetingSpeaking: Data?
+
+        var isMeeting: Bool { meetingSpeaking != nil }
 
         var name: String { url.lastPathComponent }
 
@@ -127,6 +132,23 @@ final class FileImportController {
             jobs.append(job)
         }
         startWorkerIfNeeded()
+    }
+
+    /// Queues a meeting that has just been recorded. Its audio is copied, and
+    /// the folder it is in is removed once the transcript is saved.
+    /// - Returns: The id of its job, which the saved file keeps as `importID`.
+    @discardableResult
+    func enqueueMeeting(audio url: URL, title: String, speaking: Data) -> Job.ID {
+        var job = Job(url: url, title: title)
+        job.meetingSpeaking = speaking
+        jobs.append(job)
+        startWorkerIfNeeded()
+        return job.id
+    }
+
+    /// Whether the recording in `folder` is already queued.
+    func hasMeeting(in folder: URL) -> Bool {
+        jobs.contains { $0.isMeeting && $0.url.deletingLastPathComponent().standardizedFileURL == folder.standardizedFileURL }
     }
 
     /// Transcribes the kept audio of `file` again, with the model selected
@@ -215,7 +237,11 @@ final class FileImportController {
                 // Keep the audio first, then transcribe the kept file, so the
                 // transcript always matches what is stored.
                 setState(VideoAudioExtractor.isVideo(job.url) ? .extractingAudio : .readingAudio, of: job.id)
-                storedName = try await ImportedAudioStore.store(job.url)
+                if let speaking = job.meetingSpeaking {
+                    storedName = try await ImportedAudioStore.storeMeeting(job.url, speaking: speaking)
+                } else {
+                    storedName = try await ImportedAudioStore.store(job.url)
+                }
                 // A job removed while it was running is dropped at the next step.
                 guard isQueued(job.id), let stored = ImportedAudioStore.url(forFileNamed: storedName) else {
                     ImportedAudioStore.delete(fileNamed: storedName)
@@ -355,7 +381,17 @@ final class FileImportController {
             // Carries on after the import is done; the detail screen shows it.
             // Not for a paused file: its segments are not all there yet.
             if pausedAt == nil {
-                speakers.analyzeIfEnabled(file)
+                if file.isMeeting {
+                    // A meeting is several people by nature, so it is always
+                    // worked out who said what.
+                    speakers.analyze(file)
+                } else {
+                    speakers.analyzeIfEnabled(file)
+                }
+            }
+            if job.isMeeting {
+                // Kept now, with its transcript: the recording has done its job.
+                MeetingRecorder.discard(job.url.deletingLastPathComponent())
             }
             remove(job.id)
         } catch {
