@@ -33,7 +33,7 @@ struct DictateTile: View {
                 ProgressView().controlSize(.small)
             }
         }
-        .popover(isPresented: $isHelpShown, arrowEdge: .bottom) {
+        .appPopover(isPresented: $isHelpShown) {
             VStack(alignment: .leading, spacing: 8) {
                 Text(help)
                     .font(.callout)

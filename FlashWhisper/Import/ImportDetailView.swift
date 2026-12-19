@@ -534,7 +534,7 @@ private struct ImportSegmentRow: View {
         }
         .help(onPlay == nil ? "" : "Play from here")
         .accessibilityAddTraits(isActive ? .isSelected : [])
-        .popover(isPresented: $isEditing, arrowEdge: .bottom) { editor }
+        .appPopover(isPresented: $isEditing) { editor }
         .contextMenu {
             Button("Copy") {
                 NSPasteboard.general.clearContents()

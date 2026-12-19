@@ -140,7 +140,7 @@ struct InfoButton: View {
         }
         .buttonStyle(.plain)
         .accessibilityLabel("About this setting")
-        .popover(isPresented: $isShown, arrowEdge: .bottom) {
+        .appPopover(isPresented: $isShown) {
             Text(text)
                 .font(.callout)
                 .fixedSize(horizontal: false, vertical: true)

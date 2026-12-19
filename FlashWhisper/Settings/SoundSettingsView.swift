@@ -126,7 +126,7 @@ struct SoundSettingsView: View {
                         }
                         .buttonStyle(.plain)
                         .accessibilityLabel("About this setting")
-                        .popover(isPresented: $showsBoostHelp, arrowEdge: .bottom) {
+                        .appPopover(isPresented: $showsBoostHelp) {
                             Text("Turns the microphone's input volume all the way up while recording, and back afterwards. Has no effect on microphones without a volume of their own.")
                                 .font(.callout)
                                 .fixedSize(horizontal: false, vertical: true)

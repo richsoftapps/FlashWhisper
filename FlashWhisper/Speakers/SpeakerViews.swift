@@ -137,7 +137,7 @@ struct SpeakerStatusCard: View {
                 Button("Identify Speakers") { speakers.analyze(recording) }
             } else {
                 Button("Edit…") { showsNames = true }
-                    .popover(isPresented: $showsNames, arrowEdge: .bottom) { nameEditor }
+                    .appPopover(isPresented: $showsNames) { nameEditor }
                 Button("Redo") { speakers.analyze(recording) }
                     .help("Identify the speakers again. Names and manual changes are lost.")
             }
@@ -274,7 +274,7 @@ struct SpeakerLabel: View {
         .buttonStyle(.plain)
         .onHover { isHovered = $0 }
         .help("Rename, hear or merge this speaker")
-        .popover(isPresented: $isEditing, arrowEdge: .bottom) {
+        .appPopover(isPresented: $isEditing) {
             SpeakerEditorRow(speaker: speaker, speakerCount: speakerCount, names: names, actions: actions) {
                 isEditing = false
             }
