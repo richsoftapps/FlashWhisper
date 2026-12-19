@@ -11,6 +11,60 @@ enum SettingsKey {
     static let theme = "appTheme"
     static let recordingWindowStyle = "recordingWindowStyle"
     static let selectedSpeechModel = "selectedSpeechModel"
+    static let lastDestination = "lastDestination"
+    static let importTranscriptLayout = "importTranscriptLayout"
+    static let playbackRate = "playbackRate"
+    static let playerShowsRemainingTime = "playerShowsRemainingTime"
+    /// Shared by dictation and file imports. Keep the original key for existing users.
+    nonisolated static let identifySpeakersOnImport = "identifySpeakersOnImport"
+    /// Language last chosen for transcribing a file again; empty for auto-detect.
+    static let retranscribeLanguage = "retranscribeLanguage"
+    static let soundEffectStyle = "soundEffectStyle"
+    /// From 0 to 1.
+    static let soundEffectVolume = "soundEffectVolume"
+    /// `AudioDevices.Microphone.uid` of the microphone to record from; empty
+    /// for whichever the system uses.
+    static let microphoneUID = "microphoneUID"
+    static let soundWhileRecording = "soundWhileRecording"
+    static let boostMicrophoneVolume = "boostMicrophoneVolume"
+    /// Language spoken while dictating; empty for auto-detect.
+    static let dictationLanguage = "dictationLanguage"
+    static let autocapitalizeInsert = "autocapitalizeInsert"
+    /// A `MeetingDetectionMode`: what to do when a call starts.
+    static let meetingDetection = "meetingDetection"
+    /// Whether a meeting is transcribed while it is recorded.
+    static let meetingLiveTranscript = "meetingLiveTranscript"
+    /// JSON of the shortcut for each `ShortcutAction`. See `ShortcutStore`.
+    static let shortcuts = "shortcuts"
+}
+
+/// Values of settings that have not been changed yet, where the code that
+/// reads them is not the view that shows them.
+enum SettingsDefault {
+    static let soundEffectVolume = 0.7
+    static let autocapitalizeInsert = true
+    static let meetingLiveTranscript = true
+}
+
+/// What happens when an app starts a call.
+enum MeetingDetectionMode: String, CaseIterable, Identifiable {
+    case off
+    case ask
+    case automatic
+
+    var id: Self { self }
+
+    var title: LocalizedStringKey {
+        switch self {
+        case .off: "Do Nothing"
+        case .ask: "Ask to Record"
+        case .automatic: "Record Automatically"
+        }
+    }
+
+    static var current: MeetingDetectionMode {
+        UserDefaults.standard.string(forKey: SettingsKey.meetingDetection).flatMap(Self.init(rawValue:)) ?? .ask
+    }
 }
 
 enum AppTheme: String, CaseIterable, Identifiable {

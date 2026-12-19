@@ -1,0 +1,130 @@
+//
+//  WhatsNewView.swift
+//  FlashWhisper
+//
+
+import SwiftUI
+
+/// What one version changed, as plain notes.
+nonisolated struct Release: Identifiable {
+    struct Change: Identifiable {
+        let title: LocalizedStringKey
+        let detail: LocalizedStringKey
+        let id = UUID()
+    }
+
+    let version: String
+    /// When it came out, like "December 2026". `nil` before it has.
+    let date: LocalizedStringKey?
+    /// One or two sentences on what this version is about. Optional.
+    var note: LocalizedStringKey?
+    let changes: [Change]
+    var id: String { version }
+}
+
+extension Release {
+    /// Every version, newest first. A new one goes at the top.
+    static let all: [Release] = [
+        Release(
+            version: "0.9",
+            date: "December 2026",
+            note: "First release.",
+            changes: [
+                Change(
+                    title: "Dictation",
+                    detail: "Hold the shortcut and talk. The text appears where your cursor is."
+                ),
+                Change(
+                    title: "File transcription",
+                    detail: "Drop in audio or video files to get a transcript."
+                ),
+                Change(
+                    title: "Pause and resume",
+                    detail: "Pause a long transcription and pick it up later."
+                ),
+                Change(
+                    title: "Speakers",
+                    detail: "See who said what, and give each speaker a name."
+                ),
+                Change(
+                    title: "Models",
+                    detail: "Choose from Cohere Transcribe 2, Cohere Transcribe 2 Nano and Whisper Large V3 Turbo. Your audio stays on your Mac."
+                ),
+                Change(
+                    title: "Vocabulary",
+                    detail: "Add names and terms you use often, so they come out right."
+                ),
+                Change(
+                    title: "Export",
+                    detail: "Save a transcript as text or as subtitles."
+                ),
+            ]
+        ),
+    ]
+}
+
+/// The What's New page: release notes, newest first.
+struct WhatsNewView: View {
+    var body: some View {
+        ScrollView {
+            VStack(alignment: .leading, spacing: 0) {
+                Text("What's New")
+                    .font(.title2.weight(.semibold))
+                    .padding(.bottom, 20)
+                ForEach(Release.all) { release in
+                    Divider()
+                    ReleaseView(release: release)
+                        .padding(.vertical, 20)
+                }
+            }
+            .frame(maxWidth: 620, alignment: .leading)
+            .padding(.horizontal, 40)
+            .padding(.vertical, 28)
+            .frame(maxWidth: .infinity, alignment: .leading)
+        }
+    }
+}
+
+/// Version and date on the left, the notes beside them.
+private struct ReleaseView: View {
+    let release: Release
+
+    var body: some View {
+        HStack(alignment: .firstTextBaseline, spacing: 24) {
+            VStack(alignment: .leading, spacing: 2) {
+                Text(verbatim: release.version)
+                    .font(.headline)
+                    .monospacedDigit()
+                if let date = release.date {
+                    Text(date)
+                        .font(.caption)
+                        .foregroundStyle(.secondary)
+                }
+            }
+            .frame(width: 110, alignment: .leading)
+
+            VStack(alignment: .leading, spacing: 14) {
+                if let note = release.note {
+                    Text(note)
+                        .font(.headline)
+                }
+                ForEach(release.changes) { change in
+                    VStack(alignment: .leading, spacing: 2) {
+                        Text(change.title)
+                            .font(.callout.weight(.medium))
+                        Text(change.detail)
+                            .font(.callout)
+                            .foregroundStyle(.secondary)
+                            .fixedSize(horizontal: false, vertical: true)
+                    }
+                }
+            }
+            .textSelection(.enabled)
+        }
+    }
+}
+
+#Preview {
+    WhatsNewView()
+        .frame(width: 760, height: 700)
+}

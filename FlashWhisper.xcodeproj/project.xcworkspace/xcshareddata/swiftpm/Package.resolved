@@ -1,5 +1,5 @@
 {
-  "originHash" : "5430548d3a676699595b0e97fe58716cb04d609fc8668b7cd492e053da811b55",
+  "originHash" : "211a470f12da63194a1f0869dccb30cc7ba20bb549858ac0403c6880248849b0",
   "pins" : [
     {
       "identity" : "argmax-oss-swift",
@@ -8,6 +8,14 @@
       "state" : {
         "revision" : "1bbc57cb7fe6410248a685b1c5a3c6d56adc2ed4",
         "version" : "1.1.1"
+      }
+    },
+    {
+      "identity" : "coherenanokit",
+      "kind" : "remoteSourceControl",
+      "location" : "https://github.com/richsoftapp/CohereNanoKit",
+      "state" : {
+        "revision" : "e558cffdfd79e27539fd8d660ba7bf3789a7cec6"
       }
     },
     {

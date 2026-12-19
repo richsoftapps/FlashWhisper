@@ -23,6 +23,12 @@
       "version": {
         "revision": "21da845be254c736aa7f02e68e0b5e129f8deb6f",
       },
+    }, {
+      "kind": "remote",
+      "repository": "https://github.com/richsoftapp/CohereNanoKit",
+      "version": {
+        "revision": "e558cffdfd79e27539fd8d660ba7bf3789a7cec6",
+      },
     },
   ],
   "files": [
@@ -44,6 +50,7 @@
       "dependencies": [
         { "kind": "package", "package": "argmax-oss-swift", "product-name": "WhisperKit" },
         { "kind": "package", "package": "FluidAudio", "product-name": "FluidAudio" },
+        { "kind": "package", "package": "CohereNanoKit", "product-name": "CohereNanoKit" },
       ],
       "build-phases": [
         "compile-sources",
@@ -52,6 +59,10 @@
       ],
       "package-product-members": [
         {
+          "package": "CohereNanoKit",
+          "product-name": "CohereNanoKit",
+          "build-phase": { "build-phase": "frameworks" },
+        }, {
           "package": "FluidAudio",
           "product-name": "FluidAudio",
           "build-phase": { "build-phase": "frameworks" },
@@ -85,7 +96,7 @@
           "@executable_path/../Frameworks",
         ],
         "MACOSX_DEPLOYMENT_TARGET": "15.6",
-        "MARKETING_VERSION": "1.0",
+        "MARKETING_VERSION": "0.9",
         "PRODUCT_BUNDLE_IDENTIFIER": "richsoft.productivity.FlashWhisper",
         "PRODUCT_NAME": "$(TARGET_NAME)",
         "REGISTER_APP_GROUPS": "YES",

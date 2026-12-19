@@ -20,7 +20,8 @@ nonisolated struct WhisperKitEngine: TranscriptionEngine {
             name: "Whisper Large V3 Turbo",
             summary: String(localized: "100 languages"),
             downloadSize: 646_000_000,
-            languages: []
+            languages: [],
+            staysLoaded: true
         ),
     ]
 
@@ -51,6 +52,8 @@ nonisolated struct WhisperKitEngine: TranscriptionEngine {
         try SpeechModelStorage.remove(model)
     }
 
+    private static let prewarmedMarker = ".prewarmed"
+
     @concurrent
     func loadTranscriber(for model: SpeechModel) async throws -> any Transcriber {
         guard let folder = SpeechModelStorage.installedFolder(of: model) else {
@@ -59,17 +62,27 @@ nonisolated struct WhisperKitEngine: TranscriptionEngine {
         let directory = SpeechModelStorage.directory(for: model)
         // The tokenizer is a small separate download on first load. Keep it
         // next to the model instead of WhisperKit's default in ~/Documents.
+        // Prewarming loads each part of the model once only to make Core ML
+        // specialize it for this Mac, then loads everything again. Core ML
+        // caches the result, so that is needed on the first load after a
+        // download or a macOS update; on every other load it would only
+        // add to the time.
+        let needsPrewarm = !SpeechModelStorage.hasMarker(Self.prewarmedMarker, for: model)
         let config = WhisperKitConfig(
             downloadBase: directory,
             modelFolder: folder.path(percentEncoded: false),
             tokenizerFolder: directory.appending(path: "tokenizer", directoryHint: .isDirectory),
             verbose: false,
             logLevel: .error,
-            prewarm: true,
+            prewarm: needsPrewarm,
             load: true,
             download: false
         )
-        return WhisperKitTranscriber(model: model, kit: try await WhisperKit(config))
+        let kit = try await WhisperKit(config)
+        if needsPrewarm {
+            SpeechModelStorage.setMarker(Self.prewarmedMarker, for: model)
+        }
+        return WhisperKitTranscriber(model: model, kit: kit)
     }
 }
 
@@ -82,9 +95,17 @@ private actor WhisperKitTranscriber: Transcriber {
         self.kit = kit
     }
 
-    func transcribe(_ audio: AudioSource, options: TranscriptionOptions) async throws -> Transcript {
+    func transcribe(
+        _ audio: AudioSource,
+        options: TranscriptionOptions,
+        onProgress: @escaping @Sendable (TranscriptionUpdate) -> Void
+    ) async throws -> Transcript {
         guard let kit else { throw TranscriptionError.modelNotInstalled(name: model.name) }
         let samples = try audio.modelSamples()
+        let live = LiveTranscript(
+            audioSeconds: Double(samples.count) / AudioSource.modelSampleRate, onProgress: onProgress
+        )
+        onProgress(TranscriptionUpdate(fraction: 0, text: ""))
 
         var decoding = DecodingOptions()
         decoding.language = options.language
@@ -100,7 +121,17 @@ private actor WhisperKitTranscriber: Transcriber {
                 .filter { $0 < tokenizer.specialTokens.specialTokenBegin }
         }
 
-        let results = try await kit.transcribe(audioArray: samples, decodeOptions: decoding)
+        let results = try await kit.transcribe(
+            audioArray: samples,
+            decodeOptions: decoding,
+            callback: { progress in
+                live.setPending(progress.text)
+                return nil
+            },
+            segmentCallback: { segments in
+                live.add(segments.map { (start: Double($0.start), end: Double($0.end), text: $0.text) })
+            }
+        )
         let segments = results.flatMap(\.segments).map { segment in
             Transcript.Segment(
                 text: segment.text.trimmingCharacters(in: .whitespacesAndNewlines),
@@ -118,5 +149,73 @@ private actor WhisperKitTranscriber: Transcriber {
     func unload() async {
         await kit?.unloadModels()
         kit = nil
+    }
+}
+
+nonisolated extension SpeechModel {
+    /// BCP-47 codes of the languages the user can name for this model. For a
+    /// multilingual model, whose `languages` is empty, those are Whisper's.
+    var selectableLanguages: Set<String> {
+        languages.isEmpty ? Constants.languageCodes : languages
+    }
+}
+
+/// Collects what WhisperKit reports while it works into one growing text.
+private nonisolated final class LiveTranscript: @unchecked Sendable {
+    private let audioSeconds: Double
+    private let onProgress: @Sendable (TranscriptionUpdate) -> Void
+    private let lock = NSLock()
+    /// Finished segments by start time. A window can be decoded again, which
+    /// reports its segments again, so later ones replace earlier ones.
+    private var segments: [Double: (end: Double, text: String)] = [:]
+    /// Text of the window being decoded, which changes with every token.
+    private var pending = ""
+    private var lastEmit = Date.distantPast
+
+    init(audioSeconds: Double, onProgress: @escaping @Sendable (TranscriptionUpdate) -> Void) {
+        self.audioSeconds = audioSeconds
+        self.onProgress = onProgress
+    }
+
+    func setPending(_ text: String) {
+        emit(force: false) { pending = Self.withoutSpecialTokens(text) }
+    }
+
+    func add(_ newSegments: [(start: Double, end: Double, text: String)]) {
+        emit(force: true) {
+            for segment in newSegments {
+                segments[segment.start] = (segment.end, Self.withoutSpecialTokens(segment.text))
+            }
+            pending = ""
+        }
+    }
+
+    /// Applies `change`, then reports. Token-level changes are reported at
+    /// most 15 times a second.
+    private func emit(force: Bool, after change: () -> Void) {
+        let update: TranscriptionUpdate? = lock.withLock {
+            change()
+            guard force || Date.now.timeIntervalSince(lastEmit) > 1.0 / 15 else { return nil }
+            lastEmit = .now
+            let ordered = segments.sorted { $0.key < $1.key }
+            let text = (ordered.map(\.value.text) + [pending]).filter { !$0.isEmpty }.joined(separator: " ")
+            let reached = ordered.last?.value.end ?? 0
+            return TranscriptionUpdate(
+                fraction: audioSeconds > 0 ? min(1, reached / audioSeconds) : 0,
+                text: text,
+                segments: ordered.compactMap { start, segment in
+                    let text = segment.text.trimmingCharacters(in: .whitespacesAndNewlines)
+                    return text.isEmpty ? nil : Transcript.Segment(text: text, start: start, end: segment.end)
+                }
+            )
+        }
+        if let update {
+            onProgress(update)
+        }
+    }
+
+    /// Drops markers such as `<|0.00|>` and `<|en|>` from partial text.
+    private static func withoutSpecialTokens(_ text: String) -> String {
+        text.replacing(/<\|[^|]*\|>/, with: "").trimmingCharacters(in: .whitespacesAndNewlines)
     }
 }

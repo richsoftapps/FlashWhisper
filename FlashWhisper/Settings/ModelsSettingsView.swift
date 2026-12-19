@@ -21,9 +21,11 @@ struct ModelsSettingsView: View {
                         model: model,
                         state: manager.installState(of: model),
                         isSelected: manager.selectedModelID == model.id,
+                        loadState: manager.loadState,
                         onDownload: { manager.download(model) },
                         onCancel: { manager.cancelDownload(of: model) },
                         onSelect: { manager.selectedModelID = model.id },
+                        onReload: { manager.preloadSelectedModel() },
                         onDelete: { delete(model) }
                     )
                 }
@@ -59,19 +61,29 @@ private struct ModelRow: View {
     let model: SpeechModel
     let state: SpeechModelManager.InstallState
     let isSelected: Bool
+    /// State of the selected model in memory; only read for the selected row.
+    let loadState: SpeechModelManager.LoadState
     var onDownload: () -> Void
     var onCancel: () -> Void
     var onSelect: () -> Void
+    var onReload: () -> Void
     var onDelete: () -> Void
 
     var body: some View {
         HStack(spacing: 12) {
+            EngineIcon(engineID: model.engineID)
             VStack(alignment: .leading, spacing: 2) {
                 Text(verbatim: model.name)
                     .font(.callout.weight(.medium))
                 Text(verbatim: "\(model.summary) · \(model.downloadSize.formatted(.byteCount(style: .file)))")
                     .font(.caption)
                     .foregroundStyle(.secondary)
+                if state == .installed, isSelected, case .failed(let message) = loadState {
+                    Text(verbatim: message)
+                        .font(.caption)
+                        .foregroundStyle(.red)
+                        .fixedSize(horizontal: false, vertical: true)
+                }
                 if case .failed(let message) = state {
                     Text(verbatim: message)
                         .font(.caption)
@@ -100,11 +112,35 @@ private struct ModelRow: View {
                 .buttonStyle(.plain)
                 .foregroundStyle(.secondary)
                 .accessibilityLabel("Cancel download")
+            case .preparing:
+                ProgressView()
+                    .controlSize(.small)
+                Text("Getting ready…")
+                    .font(.caption)
+                    .foregroundStyle(.secondary)
+                Button(action: onCancel) {
+                    Image(systemName: "xmark.circle.fill")
+                }
+                .buttonStyle(.plain)
+                .foregroundStyle(.secondary)
+                .accessibilityLabel("Cancel download")
             case .installed:
                 if isSelected {
-                    Label("In use", systemImage: "checkmark.circle.fill")
-                        .font(.callout)
-                        .foregroundStyle(Color.accentColor)
+                    // Chosen is not yet usable: say so until it is in memory.
+                    switch loadState {
+                    case .loading:
+                        ModelLoadProgressBar()
+                            .frame(width: 110)
+                        ModelLoadStatusText()
+                            .font(.callout)
+                            .foregroundStyle(.secondary)
+                    case .failed:
+                        Button("Try Again", action: onReload)
+                    case .loaded, .unloaded:
+                        Label("In use", systemImage: "checkmark.circle.fill")
+                            .font(.callout)
+                            .foregroundStyle(Color.accentColor)
+                    }
                 } else {
                     Button("Use", action: onSelect)
                 }

@@ -23,6 +23,10 @@ nonisolated struct SpeechModel: Identifiable, Hashable, Codable, Sendable {
     /// BCP-47 language codes the model understands. Empty means it is
     /// multilingual and can detect the language itself.
     let languages: Set<String>
+    /// Whether the model keeps its memory when another one is chosen, so
+    /// that going back to it is instant. For the models people switch
+    /// between; a model of several gigabytes gives its memory back instead.
+    var staysLoaded = false
 
     func supports(language: String) -> Bool {
         languages.isEmpty || languages.contains(language)

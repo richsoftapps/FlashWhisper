@@ -38,13 +38,33 @@ nonisolated protocol TranscriptionEngine: Sendable {
 
     /// Loads an installed model into memory, ready to transcribe.
     func loadTranscriber(for model: SpeechModel) async throws -> any Transcriber
+
+    /// Called once, right after a download. Does whatever would otherwise make
+    /// the first load slow, so that the wait is part of installing the model.
+    func prepare(_ model: SpeechModel) async throws
+}
+
+nonisolated extension TranscriptionEngine {
+    /// Loads the model and lets go of it again. The first load of a Core ML
+    /// model on a Mac takes many times longer than later ones, because the
+    /// system compiles it for the Mac's hardware and keeps the result.
+    func prepare(_ model: SpeechModel) async throws {
+        try await loadTranscriber(for: model).unload()
+    }
 }
 
 /// A model loaded in memory.
 nonisolated protocol Transcriber: Sendable {
     var model: SpeechModel { get }
 
-    func transcribe(_ audio: AudioSource, options: TranscriptionOptions) async throws -> Transcript
+    /// - Parameter onProgress: Called on any thread as the transcript grows.
+    ///   The first call, with a fraction of 0, marks the moment the audio is
+    ///   decoded and the model starts working on it.
+    func transcribe(
+        _ audio: AudioSource,
+        options: TranscriptionOptions,
+        onProgress: @escaping @Sendable (TranscriptionUpdate) -> Void
+    ) async throws -> Transcript
 
     /// Frees the model's memory. The transcriber is not used again afterwards.
     func unload() async
@@ -80,6 +100,20 @@ nonisolated enum SpeechModelStorage {
         guard let data = try? Data(contentsOf: directory.appending(path: markerName)) else { return nil }
         let folder = directory.appending(path: String(decoding: data, as: UTF8.self), directoryHint: .isDirectory)
         return FileManager.default.fileExists(atPath: folder.path(percentEncoded: false)) ? folder : nil
+    }
+
+    /// Whether `marker` was left in the model's directory by this version of
+    /// macOS. Engines use it for work that is needed once per install and
+    /// again after a system update, such as letting Core ML specialize a
+    /// model for the Mac's hardware.
+    static func hasMarker(_ marker: String, for model: SpeechModel) -> Bool {
+        let data = try? Data(contentsOf: directory(for: model).appending(path: marker))
+        return data.map { String(decoding: $0, as: UTF8.self) } == ProcessInfo.processInfo.operatingSystemVersionString
+    }
+
+    static func setMarker(_ marker: String, for model: SpeechModel) {
+        try? Data(ProcessInfo.processInfo.operatingSystemVersionString.utf8)
+            .write(to: directory(for: model).appending(path: marker))
     }
 
     /// Deletes everything downloaded for the model. Does nothing if there is nothing.
