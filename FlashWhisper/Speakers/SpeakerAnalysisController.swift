@@ -28,6 +28,8 @@ final class SpeakerAnalysisController {
     enum Phase: Equatable {
         /// Fetching the speaker model, which happens once.
         case downloadingModel(Double)
+        /// Only shown when loading takes long enough to be worth a word:
+        /// the first time, while Core ML makes the model ready for this Mac.
         case loadingModel
         case analyzing(Double)
         case failed(String)
@@ -40,6 +42,13 @@ final class SpeakerAnalysisController {
 
     private var phases: [PersistentIdentifier: Phase] = [:]
     @ObservationIgnored private var tasks: [PersistentIdentifier: Task<Void, Never>] = [:]
+    /// Analyses still waiting for the speaker model.
+    @ObservationIgnored private var preparing: Set<PersistentIdentifier> = []
+
+    /// How long the model may take to load before the window says so. Once
+    /// Core ML has it in its cache it loads in a tenth of a second, and
+    /// when it is already in memory in no time at all.
+    private static let loadingNoticeDelay: Duration = .seconds(1)
 
     func phase(for recording: some SpeakerRecording) -> Phase? {
         phases[recording.persistentModelID]
@@ -62,17 +71,30 @@ final class SpeakerAnalysisController {
             return
         }
 
-        phases[id] = .loadingModel
+        phases[id] = .analyzing(0)
+        preparing.insert(id)
         tasks[id] = Task { [weak self] in
+            // Says that the model is loading, but only if it really takes a while.
+            let slowLoad = Task { [weak self] in
+                try await Task.sleep(for: Self.loadingNoticeDelay)
+                self?.advance(id, to: .loadingModel)
+            }
+            defer {
+                slowLoad.cancel()
+                self?.preparing.remove(id)
+            }
             do {
+                // The audio is read while the model gets ready.
+                async let decoded = AudioFileDecoder.samples(from: audioURL)
                 try await SpeakerDiarizer.shared.prepare { [weak self] fraction in
                     Task { @MainActor [weak self] in self?.advance(id, to: .downloadingModel(fraction)) }
                 }
-                try Task.checkCancellation()
-                self?.phases[id] = .loadingModel
-                let samples = try await AudioFileDecoder.samples(from: audioURL)
+                slowLoad.cancel()
+                self?.preparing.remove(id)
                 try Task.checkCancellation()
                 self?.phases[id] = .analyzing(0)
+                let samples = try await decoded
+                try Task.checkCancellation()
                 let timeline = try await SpeakerDiarizer.shared.timeline(of: samples) { [weak self] fraction in
                     Task { @MainActor [weak self] in self?.advance(id, to: .analyzing(fraction)) }
                 }
@@ -113,7 +135,11 @@ final class SpeakerAnalysisController {
     private func advance(_ id: PersistentIdentifier, to phase: Phase) {
         guard tasks[id] != nil, let current = phases[id] else { return }
         switch (current, phase) {
-        case (.loadingModel, .downloadingModel):
+        case (.analyzing, .loadingModel) where preparing.contains(id):
+            phases[id] = phase
+        case (.analyzing, .downloadingModel) where preparing.contains(id):
+            phases[id] = phase
+        case (.loadingModel, .downloadingModel) where preparing.contains(id):
             phases[id] = phase
         case (.downloadingModel(let old), .downloadingModel(let new)) where new > old:
             phases[id] = phase
