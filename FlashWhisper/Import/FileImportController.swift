@@ -271,6 +271,11 @@ final class FileImportController {
                 ImportedAudioStore.delete(fileNamed: storedName)
                 return
             }
+            // While the samples are here: the file's page draws its
+            // waveform at once instead of decoding the audio again.
+            Task.detached(priority: .utility) {
+                ImportedAudioStore.keepWaveform(of: samples, forAudioAt: audioURL)
+            }
 
             if kept == nil {
                 setState(.transcribing, of: job.id)
