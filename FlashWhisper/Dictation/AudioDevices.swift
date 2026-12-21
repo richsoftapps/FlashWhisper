@@ -69,6 +69,10 @@ nonisolated enum AudioDevices {
         string(device, kAudioDevicePropertyDeviceUID)
     }
 
+    static func sampleRate(of device: AudioDeviceID) -> Double? {
+        value(device, kAudioDevicePropertyNominalSampleRate, initial: 0)
+    }
+
     /// The device's name, as the system shows it.
     static func name(of device: AudioDeviceID) -> String? {
         string(device, kAudioObjectPropertyName)

@@ -36,6 +36,9 @@ final class DictationController {
     @ObservationIgnored private let keyMonitor = ShortcutMonitor()
     @ObservationIgnored private let recorder = MicrophoneRecorder()
     @ObservationIgnored private var meterTask: Task<Void, Never>?
+    /// Only transcription and insertion wait in line. The next press can
+    /// record as soon as the previous one has released the microphone.
+    @ObservationIgnored private var transcription: (id: UUID, task: Task<Void, Never>)?
     @ObservationIgnored private let overlay = RecordingOverlay()
     @ObservationIgnored private let soundControl = RecordingSoundControl()
     /// The app that was in front when the current recording started.
@@ -68,14 +71,13 @@ final class DictationController {
     /// Dictate button in the window does, for when no shortcut is at hand.
     func toggleRecording() {
         switch phase {
-        case .idle: startRecording()
+        case .idle, .transcribing: startRecording()
         case .recording: finishRecording()
-        case .transcribing: break
         }
     }
 
     private func startRecording() {
-        guard phase == .idle else { return }
+        guard phase != .recording else { return }
         lastError = nil
         lastTextIsOnClipboard = false
 
@@ -116,7 +118,7 @@ final class DictationController {
         guard phase == .recording else { return }
         _ = recorder.stop()
         endSound()
-        setPhase(.idle)
+        setPhase(transcription == nil ? .idle : .transcribing)
     }
 
     /// Puts the Mac's sound back as it was, then plays the stop sound, so it
@@ -132,12 +134,15 @@ final class DictationController {
         let recording = recorder.stop()
         endSound()
         guard !recording.samples.isEmpty, recording.sampleRate > 0 else {
-            setPhase(.idle)
+            setPhase(transcription == nil ? .idle : .transcribing)
             return
         }
 
         setPhase(.transcribing)
-        Task {
+        let previous = transcription?.task
+        let id = UUID()
+        let task = Task { [targetApp] in
+            await previous?.value
             do {
                 let vocabulary = modelContainer.mainContext.vocabulary()
                 let options = TranscriptionOptions(language: Self.language(for: speechModels.selectedModel), vocabulary: vocabulary.hints)
@@ -146,17 +151,24 @@ final class DictationController {
                     .samples(recording.samples, sampleRate: recording.sampleRate), options: options,
                     onModel: { modelName = $0.name }
                 )
-                let preceding = Self.autocapitalizes ? Autocapitalization.textBeforeCursor() : nil
+                // A subsequent press may already belong to a different app.
+                // Keep this result in history without typing into that app.
+                let inTarget = targetApp == NSWorkspace.shared.frontmostApplication
+                let preceding = inTarget && Self.autocapitalizes ? Autocapitalization.textBeforeCursor() : nil
                 let replaced = vocabulary.replacer.apply(to: transcript.text)
                     .trimmingCharacters(in: .whitespacesAndNewlines)
                 let text = Autocapitalization.apply(to: replaced, after: preceding)
-                if !text.isEmpty {
+                if inTarget, !text.isEmpty {
                     let isInserted = TextInserter.insert(text)
-                    lastTextIsOnClipboard = !isInserted
+                    if transcription?.id == id, phase != .recording {
+                        lastTextIsOnClipboard = !isInserted
+                    }
                     if send, isInserted {
                         // Once the app in front has taken the pasted text.
                         try? await Task.sleep(for: .milliseconds(200))
-                        TextInserter.pressReturn()
+                        if targetApp == NSWorkspace.shared.frontmostApplication {
+                            TextInserter.pressReturn()
+                        }
                     }
                 }
                 // After the text is in place, so keeping the recording does
@@ -171,16 +183,21 @@ final class DictationController {
                     segments[0].text = Autocapitalization.apply(to: segments[0].text, after: preceding)
                 }
                 try save(
-                    text, segments: segments, modelName: modelName, duration: recording.duration,
+                    text, segments: segments, modelName: modelName, targetApp: targetApp, duration: recording.duration,
                     audioFileName: audioFileName ?? "",
                     waveform: audioFileName == nil ? nil : DictationAudioStore.waveform(of: recording.samples)
                 )
             } catch {
                 ErrorLog.record(error, in: "Dictation")
-                lastError = error.localizedDescription
+                if transcription?.id == id, phase != .recording {
+                    lastError = error.localizedDescription
+                }
             }
-            setPhase(.idle)
+            guard transcription?.id == id else { return }
+            transcription = nil
+            if phase == .transcribing { setPhase(.idle) }
         }
+        transcription = (id, task)
     }
 
     /// The language chosen in Settings, or `nil` to detect it: when none is
@@ -200,6 +217,7 @@ final class DictationController {
             var lastInput = ContinuousClock.now
             var hasReceivedSignal = false
             var retried = false
+            var nextRetry = lastInput
             while !Task.isCancelled {
                 try? await Task.sleep(for: .milliseconds(50))
                 guard !Task.isCancelled, let self, phase == .recording else { return }
@@ -223,10 +241,16 @@ final class DictationController {
                 // An engine can start successfully but deliver no buffers, or
                 // only digital zeros. Never restart on quiet speech or a pause.
                 let stalled = now - lastInput
-                if !retried, stalled >= .milliseconds(800) {
+                if !retried, stalled >= .milliseconds(800), now >= nextRetry {
                     do {
+                        // A muted device can become available again.
+                        nextRetry = now + .milliseconds(400)
                         retried = try recorder.restartIfStalled()
-                        if retried { hasReceivedSignal = false }
+                        if retried {
+                            hasReceivedSignal = false
+                            lastInput = .now
+                            continue
+                        }
                     } catch {
                         ErrorLog.record(error, in: "Dictation")
                         lastError = error.localizedDescription
@@ -234,7 +258,8 @@ final class DictationController {
                         return
                     }
                 }
-                if !noMicrophoneSignal, stalled >= .milliseconds(1600) {
+                let timeout: Duration = retried ? .milliseconds(800) : .milliseconds(1600)
+                if !noMicrophoneSignal, stalled >= timeout {
                     noMicrophoneSignal = true
                 }
             }
@@ -254,7 +279,7 @@ final class DictationController {
     // MARK: Storage
 
     private func save(
-        _ text: String, segments: [Transcript.Segment], modelName: String?,
+        _ text: String, segments: [Transcript.Segment], modelName: String?, targetApp: NSRunningApplication?,
         duration: TimeInterval, audioFileName: String, waveform: Data?
     ) throws {
         let context = modelContainer.mainContext

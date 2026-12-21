@@ -10,6 +10,8 @@ import ApplicationServices
 enum TextInserter {
     private static let vKeyCode: CGKeyCode = 9
     private static let returnKeyCode: CGKeyCode = 36
+    private typealias Snapshot = [[NSPasteboard.PasteboardType: Data]]
+    private static var pendingRestore: (change: Int, original: Snapshot)?
 
     /// Pastes `text` at the cursor, then puts the previous clipboard back.
     /// - Returns: `false` when the app lacks Accessibility access. The text is
@@ -17,18 +19,33 @@ enum TextInserter {
     @discardableResult
     static func insert(_ text: String) -> Bool {
         let pasteboard = NSPasteboard.general
-        let previous = snapshot(of: pasteboard)
+        // Two queued dictations can finish within the same restore window.
+        // Carry forward the original clipboard, never a temporary dictation.
+        let previous: Snapshot
+        if let pendingRestore, pendingRestore.change == pasteboard.changeCount {
+            previous = pendingRestore.original
+        } else {
+            previous = snapshot(of: pasteboard)
+        }
+        pendingRestore = nil
         pasteboard.clearContents()
         pasteboard.setString(text, forType: .string)
 
         guard AXIsProcessTrusted() else { return false }
 
+        let change = pasteboard.changeCount
+        pendingRestore = (change, previous)
         press(vKeyCode, flags: .maskCommand)
 
         // Give the target app time to read the clipboard before restoring it.
         Task {
             try? await Task.sleep(for: .milliseconds(500))
-            restore(previous, to: pasteboard)
+            guard let pending = pendingRestore, pending.change == change else { return }
+            pendingRestore = nil
+            // Preserve anything the user copied after the paste.
+            if pasteboard.changeCount == change {
+                restore(pending.original, to: pasteboard)
+            }
         }
         return true
     }
@@ -50,7 +67,7 @@ enum TextInserter {
         }
     }
 
-    private static func snapshot(of pasteboard: NSPasteboard) -> [[NSPasteboard.PasteboardType: Data]] {
+    private static func snapshot(of pasteboard: NSPasteboard) -> Snapshot {
         (pasteboard.pasteboardItems ?? []).map { item in
             var contents: [NSPasteboard.PasteboardType: Data] = [:]
             for type in item.types {
@@ -60,7 +77,7 @@ enum TextInserter {
         }
     }
 
-    private static func restore(_ snapshot: [[NSPasteboard.PasteboardType: Data]], to pasteboard: NSPasteboard) {
+    private static func restore(_ snapshot: Snapshot, to pasteboard: NSPasteboard) {
         pasteboard.clearContents()
         let items = snapshot.map { contents in
             let item = NSPasteboardItem()

@@ -7,7 +7,7 @@ import Accelerate
 import AVFoundation
 import CoreAudio
 
-/// Records the default microphone into memory.
+/// Records the selected microphone into memory.
 nonisolated final class MicrophoneRecorder: @unchecked Sendable {
     struct Recording: Sendable {
         var samples: [Float]
@@ -26,10 +26,15 @@ nonisolated final class MicrophoneRecorder: @unchecked Sendable {
         }
     }
 
-    // A new engine per recording: a reused one keeps the format of the device
-    // it first saw, and a tap in that stale format raises an exception once
-    // the microphone (or its sample rate, as with AirPods) has changed.
-    private var engine: AVAudioEngine?
+    private struct Input {
+        let engine: AVAudioEngine
+        let device: AudioDeviceID
+        let format: AVAudioFormat
+    }
+
+    private var active: Input?
+    private var fallback: MicrophoneInputQueue?
+    @MainActor private var stopped: (input: Input, id: UUID)?
     // The tap writes on an audio thread. A late callback from an old tap
     // must never append to a new recording.
     private let lock = NSLock()
@@ -38,18 +43,32 @@ nonisolated final class MicrophoneRecorder: @unchecked Sendable {
     private var sampleRate: Double = 0
     private var metered = 0
 
-    func start(device: AudioDeviceID? = nil) throws {
-        stopEngine()
+    @MainActor func start(device: AudioDeviceID? = nil) throws {
+        stopInput()
         lock.withLock {
-            samples.removeAll(keepingCapacity: true)
+            samples = []
             metered = 0
             sampleRate = 0
         }
-        try startEngine(device: device)
+        // Reuse only a stopped graph. A device or format change (e.g. AirPods)
+        // requires a fresh engine, since a tap in a stale format can crash.
+        let cached = stopped?.input
+        stopped = nil
+        if let cached, cached.device == device,
+           cached.engine.inputNode.auAudioUnit.deviceID == device,
+           cached.engine.inputNode.inputFormat(forBus: 0) == cached.format,
+           AudioDevices.sampleRate(of: cached.device) == cached.format.sampleRate {
+            do {
+                try startEngine(cached.engine, device: device)
+                return
+            } catch {
+                // The device may have reconfigured while the engine was stopped.
+            }
+        }
+        try startEngine(AVAudioEngine(), device: device)
     }
 
-    private func startEngine(device: AudioDeviceID?) throws {
-        let engine = AVAudioEngine()
+    private func startEngine(_ engine: AVAudioEngine, device: AudioDeviceID?) throws {
         let input = engine.inputNode
         // Setting the device can reconfigure the engine. Leave the current
         // input alone when it already matches the selected microphone.
@@ -68,24 +87,28 @@ nonisolated final class MicrophoneRecorder: @unchecked Sendable {
             // The first channel is enough for speech.
             guard let self, let channel = buffer.floatChannelData?[0], buffer.frameLength > 0 else { return }
             let frames = UnsafeBufferPointer(start: channel, count: Int(buffer.frameLength))
-            self.lock.withLock {
-                guard self.tapID == id else { return }
-                // A restart must not mix two sample rates in the same file.
-                let rate = buffer.format.sampleRate
-                guard self.samples.isEmpty || self.sampleRate == rate else { return }
-                self.samples.append(contentsOf: frames)
-                self.sampleRate = rate
-            }
+            self.append(frames, rate: buffer.format.sampleRate, id: id)
         }
         engine.prepare()
         do {
             try engine.start()
         } catch {
             lock.withLock { tapID = nil }
+            engine.stop()
             input.removeTap(onBus: 0)
             throw error
         }
-        self.engine = engine
+        active = Input(engine: engine, device: device ?? input.auAudioUnit.deviceID, format: format)
+    }
+
+    @discardableResult
+    private func append(_ frames: UnsafeBufferPointer<Float>, rate: Double, id: UUID) -> Bool {
+        lock.withLock {
+            guard tapID == id, samples.isEmpty || sampleRate == rate else { return false }
+            samples.append(contentsOf: frames)
+            sampleRate = rate
+            return true
+        }
     }
 
     /// Read the same samples that will be transcribed. One tap callback can
@@ -109,33 +132,62 @@ nonisolated final class MicrophoneRecorder: @unchecked Sendable {
 
     /// Retry the same input without throwing away the audio already captured.
     /// Return false to read a newly arrived buffer before deciding to retry.
-    func restartIfStalled() throws -> Bool {
-        guard let device = engine?.inputNode.auAudioUnit.deviceID, device != kAudioObjectUnknown,
-              AudioDevices.isMuted(device, .input) != true else { return true }
-        let stalled = lock.withLock {
+    @MainActor func restartIfStalled() throws -> Bool {
+        guard let device = active?.device, device != kAudioObjectUnknown,
+              AudioDevices.isMuted(device, .input) != true else { return false }
+        let rate = lock.withLock { () -> Double? in
             // A new buffer may have arrived since the last meter reading.
-            guard metered == samples.count else { return false }
+            guard metered == samples.count else { return nil }
             tapID = nil
-            return true
+            return sampleRate > 0 ? sampleRate : active?.format.sampleRate
         }
-        guard stalled else { return false }
-        stopEngine()
-        try startEngine(device: device)
+        guard let rate else { return false }
+        stopInput()
+        // Rebuilding the same engine can repeat the same startup failure.
+        // Bypass its graph and bind the queue to the original microphone.
+        if let uid = AudioDevices.uid(of: device) {
+            let id = UUID()
+            lock.withLock { tapID = id }
+            do {
+                fallback = try MicrophoneInputQueue(uid: uid, sampleRate: rate) { [weak self] frames in
+                    self?.append(frames, rate: rate, id: id) ?? false
+                }
+                return true
+            } catch {
+                lock.withLock { tapID = nil }
+                ErrorLog.record(error, in: "Dictation input queue")
+            }
+        }
+        try startEngine(AVAudioEngine(), device: device)
         return true
     }
 
     /// Stops recording and returns everything captured since `start`.
-    func stop() -> Recording {
-        stopEngine()
-        return lock.withLock { Recording(samples: samples, sampleRate: sampleRate) }
+    @MainActor func stop() -> Recording {
+        let input = active
+        stopInput()
+        if let input {
+            // Release the hardware and remove the tap immediately. Keep only
+            // the stopped engine briefly for back-to-back presses.
+            let id = UUID()
+            stopped = (input, id)
+            DispatchQueue.main.asyncAfter(deadline: .now() + 2) { [weak self] in
+                if self?.stopped?.id == id { self?.stopped = nil }
+            }
+        }
+        return lock.withLock {
+            defer { samples = []; metered = 0 }
+            return Recording(samples: samples, sampleRate: sampleRate)
+        }
     }
 
-    private func stopEngine() {
+    private func stopInput() {
         lock.withLock { tapID = nil }
-        if let engine {
-            engine.inputNode.removeTap(onBus: 0)
+        fallback = nil
+        if let engine = active?.engine {
             engine.stop()
+            engine.inputNode.removeTap(onBus: 0)
         }
-        engine = nil
+        active = nil
     }
 }
