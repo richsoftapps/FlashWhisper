@@ -23,6 +23,9 @@
       "version": {
         "revision": "21da845be254c736aa7f02e68e0b5e129f8deb6f",
       },
+      "traits": [
+        "Diarizer",
+      ],
     }, {
       "kind": "remote",
       "repository": "https://github.com/richsoftapp/CohereNanoKit",
