@@ -35,7 +35,7 @@ final class ShortcutMonitor {
     private let store: ShortcutStore
     private var tap: CFMachPort?
     private var runLoopSource: CFRunLoopSource?
-    private var waitingFor: (app: NSRunningApplication, observation: NSKeyValueObservation)?
+    private var ownerExit: DispatchSourceProcess?
 
     /// The key of a push-to-talk key shortcut that is being held.
     private var heldKey: Int?
@@ -51,6 +51,11 @@ final class ShortcutMonitor {
     /// Starts watching. Safe to call again, for example after Accessibility
     /// access has been granted.
     func start() {
+        guard ownerExit == nil else { return }
+        start(excluding: nil)
+    }
+
+    private func start(excluding exitedPID: pid_t?) {
         if let tap, CFMachPortIsValid(tap) {
             CGEvent.tapEnable(tap: tap, enable: true)
             // A tap that lost Accessibility access stays switched off, even
@@ -61,15 +66,17 @@ final class ShortcutMonitor {
 
         // Debug and Release can run side by side. Modifier events reach every
         // tap, so only the first copy should listen for dictation shortcuts.
-        if let app = Self.earlierInstance {
-            let observation = app.observe(\.isTerminated, options: [.initial, .new]) { [weak self] app, change in
-                guard change.newValue == true else { return }
-                Task { @MainActor [weak self] in
-                    guard let self, waitingFor?.app == app else { return }
-                    start()
-                }
+        // Watch the process directly. Repeated activation must not tear down
+        // a KVO observation on an NSRunningApplication that is exiting.
+        if let pid = Self.earlierInstancePID(excluding: exitedPID) {
+            let source = DispatchSource.makeProcessSource(identifier: pid, eventMask: .exit, queue: .main)
+            source.setEventHandler { [weak self] in
+                guard let self, self.ownerExit?.handle == pid else { return }
+                // AppKit can still list the owner during its exit notification.
+                self.start(excluding: pid)
             }
-            waitingFor = (app, observation)
+            ownerExit = source
+            source.activate()
             return
         }
 
@@ -106,17 +113,19 @@ final class ShortcutMonitor {
         runLoopSource = source
     }
 
-    private static var earlierInstance: NSRunningApplication? {
+    private static func earlierInstancePID(excluding exitedPID: pid_t?) -> pid_t? {
         let current = NSRunningApplication.current
         guard let id = current.bundleIdentifier else { return nil }
         let launched = (current.launchDate ?? .distantPast, current.processIdentifier)
         return NSRunningApplication.runningApplications(withBundleIdentifier: id).first {
-            !$0.isTerminated && ($0.launchDate ?? .distantPast, $0.processIdentifier) < launched
-        }
+            $0.processIdentifier > 0 && $0.processIdentifier != exitedPID && !$0.isTerminated
+                && ($0.launchDate ?? .distantPast, $0.processIdentifier) < launched
+        }?.processIdentifier
     }
 
     func stop() {
-        waitingFor = nil
+        ownerExit?.cancel()
+        ownerExit = nil
         if let runLoopSource {
             CFRunLoopRemoveSource(CFRunLoopGetMain(), runLoopSource, .commonModes)
         }
