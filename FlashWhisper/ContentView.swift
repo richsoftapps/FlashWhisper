@@ -15,6 +15,7 @@ struct ContentView: View {
     @Environment(AppNavigation.self) private var navigation
     @Environment(SpeechModelManager.self) private var speechModels
     @Environment(MeetingController.self) private var meetings
+    @Environment(PermissionsModel.self) private var permissions
 
     var body: some View {
         @Bindable var navigation = navigation
@@ -25,9 +26,15 @@ struct ContentView: View {
                 .fill(.primary.opacity(0.08))
                 .frame(width: 1)
 
-            detail
-                .frame(maxWidth: .infinity, maxHeight: .infinity)
-                .background(Color.contentBackground)
+            VStack(spacing: 0) {
+                // Above every page, not only Home: dictation is broken
+                // wherever the user happens to be.
+                PermissionBar()
+                detail
+                    .frame(maxWidth: .infinity, maxHeight: .infinity)
+            }
+            .frame(maxWidth: .infinity, maxHeight: .infinity)
+            .background(Color.contentBackground)
         }
         .ignoresSafeArea()
         .frame(minWidth: 860, minHeight: 640)
@@ -41,7 +48,21 @@ struct ContentView: View {
             // What a quit or a crash left unfinished is not lost.
             await meetings.recoverInterruptedRecordings()
         }
+        .task {
+            // A permission can be given or taken away at any time in System Settings.
+            await permissions.watch()
+        }
+        .onChange(of: permissions.status(of: .accessibility)) { _, status in
+            // The shortcuts start working the moment access is granted,
+            // without waiting for the app to come to the front.
+            if status == .granted {
+                dictation.startMonitoring()
+            } else {
+                dictation.stopMonitoring()
+            }
+        }
         .onReceive(NotificationCenter.default.publisher(for: NSApplication.didBecomeActiveNotification)) { _ in
+            permissions.appDidBecomeActive()
             // Events from other apps only start arriving once Accessibility
             // access is granted, which happens while the app is in the background.
             if dictation.phase == .idle {
@@ -84,9 +105,47 @@ struct ContentView: View {
     }
 }
 
+/// The required permissions that are missing, in a bar across the top of
+/// the window. Takes no room while there are none.
+private struct PermissionBar: View {
+    @Environment(PermissionsModel.self) private var permissions
+
+    var body: some View {
+        let missing = AppPermission.allCases.filter { !$0.isOptional && permissions.status(of: $0) != .granted }
+        if !missing.isEmpty {
+            VStack(spacing: 0) {
+                ForEach(missing) { permission in
+                    if permission != missing.first {
+                        Divider().padding(.leading, 44)
+                    }
+                    HStack(alignment: .firstTextBaseline, spacing: 8) {
+                        Image(systemName: "exclamationmark.triangle.fill")
+                            .font(.caption)
+                            .foregroundStyle(.yellow)
+                            .frame(width: 16)
+                            .accessibilityHidden(true)
+                        PermissionNotice(permission: permission)
+                            .font(.callout)
+                        Spacer(minLength: 12)
+                        PermissionActionButton(permission: permission)
+                            .controlSize(.small)
+                    }
+                    .padding(.horizontal, 20)
+                    .padding(.vertical, 9)
+                }
+                Divider()
+            }
+            // Clear of the title bar, which the window draws its content under.
+            .padding(.top, 28)
+            .background(.primary.opacity(0.04))
+        }
+    }
+}
+
 #Preview {
     ContentView()
         .modelContainer(try! .inMemory())
         .environment(SpeechModelManager(engines: []))
         .environment(AppNavigation())
+        .environment(PermissionsModel())
 }

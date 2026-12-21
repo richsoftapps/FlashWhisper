@@ -9,6 +9,8 @@ import SwiftUI
 /// `UserDefaults` keys for user-facing settings.
 enum SettingsKey {
     static let theme = "appTheme"
+    /// Set once Accessibility access has been asked for. The system cannot say.
+    static let accessibilityRequested = "accessibilityRequested"
     static let recordingWindowStyle = "recordingWindowStyle"
     static let selectedSpeechModel = "selectedSpeechModel"
     static let lastDestination = "lastDestination"

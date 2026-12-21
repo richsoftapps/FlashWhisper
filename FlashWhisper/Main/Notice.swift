@@ -1,0 +1,35 @@
+//
+//  Notice.swift
+//  FlashWhisper
+//
+
+import SwiftUI
+
+/// A tinted line in the main window for something that needs the user's
+/// attention, with the button that deals with it on the trailing edge.
+struct Notice<Action: View>: View {
+    let text: LocalizedStringKey
+    let symbolName: String
+    let tint: Color
+    @ViewBuilder var action: Action
+
+    var body: some View {
+        HStack(alignment: .firstTextBaseline, spacing: 8) {
+            Image(systemName: symbolName).foregroundStyle(tint)
+            Text(text)
+                .font(.callout)
+                .fixedSize(horizontal: false, vertical: true)
+            Spacer(minLength: 8)
+            action
+        }
+        .padding(.horizontal, 14)
+        .padding(.vertical, 10)
+        .background(tint.opacity(0.1), in: RoundedRectangle(cornerRadius: 12))
+    }
+}
+
+extension Notice where Action == EmptyView {
+    init(text: LocalizedStringKey, symbolName: String, tint: Color) {
+        self.init(text: text, symbolName: symbolName, tint: tint) { EmptyView() }
+    }
+}

@@ -158,6 +158,8 @@ private struct MeetingRecorderCard: View {
                 .help("Start Recording (⌘R)")
             }
 
+            SystemAudioNote()
+
             if let message = meetings.errorMessage {
                 Label(message, systemImage: "exclamationmark.triangle.fill")
                     .font(.callout)

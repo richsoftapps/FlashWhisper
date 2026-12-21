@@ -101,4 +101,5 @@ struct OnboardingButtonStyle: ButtonStyle {
 
 #Preview {
     OnboardingView(onFinish: {})
+        .environment(PermissionsModel())
 }

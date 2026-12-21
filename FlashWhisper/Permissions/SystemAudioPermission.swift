@@ -13,7 +13,10 @@ import Foundation
 /// uses the private TCC functions, looked up at runtime. If they are missing,
 /// `status` stays `.notDetermined` and `request()` returns `false`.
 nonisolated enum SystemAudioPermission {
-    private typealias PreflightFunction = @convention(c) (CFString, CFDictionary?) -> Int
+    // The result is a C `int`. Read as a 64-bit `Int` its upper half is
+    // whatever was left in the register, and a granted permission can then
+    // look like one never asked for.
+    private typealias PreflightFunction = @convention(c) (CFString, CFDictionary?) -> Int32
     private typealias RequestFunction = @convention(c) (
         CFString, CFDictionary?, @escaping @convention(block) (Bool) -> Void
     ) -> Void

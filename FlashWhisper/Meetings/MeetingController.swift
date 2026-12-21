@@ -114,8 +114,11 @@ final class MeetingController {
         if AVCaptureDevice.authorizationStatus(for: .audio) == .notDetermined {
             _ = await AVCaptureDevice.requestAccess(for: .audio)
         }
-        guard AVCaptureDevice.authorizationStatus(for: .audio) == .authorized else {
-            fail(String(localized: "FlashWhisper needs access to the microphone to record a meeting."))
+        guard MicrophoneAccess.isGranted else {
+            // Recording can be started from the meeting prompt, with the
+            // main window and its notice out of sight.
+            reset()
+            MicrophoneAccess.recover()
             return
         }
         if SystemAudioPermission.status == .notDetermined, SystemAudioPermission.isAvailable {

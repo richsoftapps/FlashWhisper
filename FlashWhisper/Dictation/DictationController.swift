@@ -4,7 +4,6 @@
 //
 
 import AppKit
-import AVFoundation
 import CoreAudio
 import Foundation
 import Observation
@@ -50,6 +49,9 @@ final class DictationController {
         var microphone: AudioDeviceID?
         /// Why recording could not start, to say once it is revealed.
         var failure: String?
+        /// Recording could not start for want of the microphone, to ask for
+        /// once it is revealed.
+        var needsMicrophone = false
     }
 
     init(speechModels: SpeechModelManager, speakers: SpeakerAnalysisController, modelContainer: ModelContainer) {
@@ -68,6 +70,12 @@ final class DictationController {
     /// Starts listening for the shortcuts. Call again once Accessibility access changes.
     func startMonitoring() {
         keyMonitor.start()
+    }
+
+    /// Stops listening for the shortcuts, once Accessibility access is gone:
+    /// a tap left behind would never deliver another event.
+    func stopMonitoring() {
+        keyMonitor.stop()
     }
 
     // MARK: Recording
@@ -91,8 +99,10 @@ final class DictationController {
             fail(TranscriptionError.noModelSelected.localizedDescription)
             return
         }
-        guard AVCaptureDevice.authorizationStatus(for: .audio) == .authorized else {
-            fail(String(localized: "FlashWhisper does not have access to the microphone."))
+        guard MicrophoneAccess.isGranted else {
+            // The shortcut is mostly pressed in another app, where the
+            // notice in the main window is out of sight: ask there and then.
+            if hidden { hiddenRecording?.needsMicrophone = true } else { MicrophoneAccess.recover() }
             return
         }
 
@@ -130,7 +140,8 @@ final class DictationController {
         hiddenRecording = nil
         lastError = hidden.failure
         lastTextIsOnClipboard = false
-        guard hidden.failure == nil else { return }
+        if hidden.needsMicrophone { MicrophoneAccess.recover() }
+        guard hidden.failure == nil, !hidden.needsMicrophone else { return }
         soundControl.begin(microphone: hidden.microphone)
         SoundEffects.shared.play(.start)
         setPhase(.recording)
