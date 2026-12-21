@@ -71,118 +71,48 @@ nonisolated struct WhisperKitEngine: TranscriptionEngine {
         try SpeechModelStorage.remove(model)
     }
 
-    /// Left in the model's folder once the Neural Engine has it ready on
-    /// this version of macOS.
-    private static let specializedMarker = ".specialized"
-
-    /// Loads the model so that it can be used within seconds, also the
-    /// first time.
+    /// Loads the model onto the Neural Engine, where it transcribes fastest.
     ///
     /// Core ML has to specialize the audio encoder for the Neural Engine once
-    /// after a download, and again after a macOS update. That takes over a
-    /// minute (75 seconds on an M4 Pro), during which nothing could be
-    /// transcribed. The same encoder is ready on the GPU in 13 seconds,
-    /// where it runs at 13 to 19 times real time instead of 25. So the first
-    /// load starts the model on the GPU, and it moves over by itself when
-    /// the Neural Engine is ready.
-    ///
-    /// The order matters. While the Neural Engine is specializing a model,
-    /// every other load waits behind it, the GPU's too: started together,
-    /// or the GPU second, the GPU was ready after the Neural Engine (86
-    /// seconds, measured). That is also why a load that turns out slow
-    /// because the system dropped its cache cannot be rescued half-way.
+    /// after a download, and again after a macOS update: 75 seconds on an
+    /// M4 Pro, and a second from the system's cache after that. Starting on
+    /// the GPU meanwhile was tried (ready in 13 seconds, at 13 to 19 times
+    /// real time instead of 25) and taken out again: the model is used on
+    /// the Neural Engine or not at all.
     @concurrent
     func loadTranscriber(for model: SpeechModel) async throws -> any Transcriber {
         guard let folder = Self.installedFolder(of: model) else {
             throw TranscriptionError.modelNotInstalled(name: model.name)
         }
         let directory = SpeechModelStorage.directory(for: model)
-        if SpeechModelStorage.hasMarker(Self.specializedMarker, for: model) {
-            let kit = try await Self.kit(in: folder, of: directory, encoder: .cpuAndNeuralEngine)
-            return WhisperKitTranscriber(model: model, kit: kit)
-        }
-
-        guard let interim = try? await Self.kit(in: folder, of: directory, encoder: .cpuAndGPU) else {
-            // The GPU is no way in: wait for the Neural Engine after all.
-            let kit = try await Self.kit(in: folder, of: directory, encoder: .cpuAndNeuralEngine)
-            SpeechModelStorage.setMarker(Self.specializedMarker, for: model)
-            return WhisperKitTranscriber(model: model, kit: kit)
-        }
-        let transcriber = WhisperKitTranscriber(model: model, kit: interim)
-        await transcriber.moveOver(to: Task {
-            let kit = try await Self.kit(in: folder, of: directory, encoder: .cpuAndNeuralEngine)
-            SpeechModelStorage.setMarker(Self.specializedMarker, for: model)
-            return kit
-        })
-        return transcriber
-    }
-
-    private static func kit(in folder: URL, of directory: URL, encoder: MLComputeUnits) async throws -> WhisperKit {
         // The tokenizer is a small separate download on first load. Keep it
         // next to the model instead of WhisperKit's default in ~/Documents.
         // No prewarming, which loads every part twice to keep memory low
         // while Core ML specializes them: that is for phones.
-        try await WhisperKit(WhisperKitConfig(
+        let kit = try await WhisperKit(WhisperKitConfig(
             downloadBase: directory,
             modelFolder: folder.path(percentEncoded: false),
             tokenizerFolder: directory.appending(path: "tokenizer", directoryHint: .isDirectory),
-            computeOptions: ModelComputeOptions(audioEncoderCompute: encoder),
+            computeOptions: ModelComputeOptions(
+                audioEncoderCompute: .cpuAndNeuralEngine, textDecoderCompute: .cpuAndNeuralEngine
+            ),
             verbose: false,
             logLevel: .error,
             prewarm: false,
             load: true,
             download: false
         ))
+        return WhisperKitTranscriber(model: model, kit: kit)
     }
 }
 
 private actor WhisperKitTranscriber: Transcriber {
     nonisolated let model: SpeechModel
     private var kit: WhisperKit?
-    /// Transcriptions under way, which keep the kit they started with.
-    private var running = 0
-    /// Kits that were replaced while they were transcribing.
-    private var retired: [WhisperKit] = []
 
     init(model: SpeechModel, kit: WhisperKit) {
         self.model = model
         self.kit = kit
-    }
-
-    /// Uses `better` in place of the current kit once it has loaded: the
-    /// same model on faster hardware. See `WhisperKitEngine.loadTranscriber`.
-    func moveOver(to better: Task<WhisperKit, any Error>) {
-        Task { [weak self] in
-            do {
-                let kit = try await better.value
-                await self?.replaceKit(with: kit)
-            } catch {
-                // The model goes on working where it is, only slower.
-                ErrorLog.record(error, in: "Model load")
-            }
-        }
-    }
-
-    private func replaceKit(with new: WhisperKit) async {
-        guard let old = kit else {
-            // Unloaded while the better one was on its way.
-            await new.unloadModels()
-            return
-        }
-        kit = new
-        if running > 0 {
-            retired.append(old)
-        } else {
-            await old.unloadModels()
-        }
-    }
-
-    private func transcriptionEnded() async {
-        running -= 1
-        guard running == 0 else { return }
-        let done = retired
-        retired = []
-        for kit in done { await kit.unloadModels() }
     }
 
     func transcribe(
@@ -220,25 +150,17 @@ private actor WhisperKitTranscriber: Transcriber {
                 .filter { $0 < tokenizer.specialTokens.specialTokenBegin }
         }
 
-        running += 1
-        let results: [TranscriptionResult]
-        do {
-            results = try await kit.transcribe(
-                audioArray: samples,
-                decodeOptions: decoding,
-                callback: { progress in
-                    live.setPending(progress.text)
-                    return nil
-                },
-                segmentCallback: { segments in
-                    live.add(segments.map { (start: Double($0.start), end: Double($0.end), text: $0.text) })
-                }
-            )
-        } catch {
-            await transcriptionEnded()
-            throw error
-        }
-        await transcriptionEnded()
+        let results = try await kit.transcribe(
+            audioArray: samples,
+            decodeOptions: decoding,
+            callback: { progress in
+                live.setPending(progress.text)
+                return nil
+            },
+            segmentCallback: { segments in
+                live.add(segments.map { (start: Double($0.start), end: Double($0.end), text: $0.text) })
+            }
+        )
         let segments = results.flatMap(\.segments).map { segment in
             Transcript.Segment(
                 text: segment.text.trimmingCharacters(in: .whitespacesAndNewlines),
@@ -256,9 +178,6 @@ private actor WhisperKitTranscriber: Transcriber {
     func unload() async {
         await kit?.unloadModels()
         kit = nil
-        let done = retired
-        retired = []
-        for kit in done { await kit.unloadModels() }
     }
 }
 
