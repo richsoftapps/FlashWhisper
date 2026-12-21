@@ -47,8 +47,8 @@ enum AppPermission: CaseIterable, Identifiable {
         }
     }
 
-    /// What the permission is for and what happens without it, for the ⓘ
-    /// next to it in Settings.
+    /// What the permission is for and what happens without it, under its
+    /// name in Settings.
     var help: LocalizedStringKey {
         switch self {
         case .microphone:
@@ -56,7 +56,7 @@ enum AppPermission: CaseIterable, Identifiable {
         case .accessibility:
             "Lets the shortcuts work while another app is in front, and types the text where your cursor is. Without it the text is copied for you to paste."
         case .systemAudio:
-            "Records what the others say in a call. Without it a meeting has only your side. Not needed for dictation."
+            "Records what the others say in a call, which comes through your Mac's sound. Without it a meeting has only your side."
         }
     }
 

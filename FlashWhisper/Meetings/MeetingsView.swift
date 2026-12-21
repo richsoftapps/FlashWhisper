@@ -95,6 +95,7 @@ private struct MeetingRecorderCard: View {
     var onFinish: (UUID) -> Void
 
     @Environment(MeetingController.self) private var meetings
+    @Environment(PermissionsModel.self) private var permissions
     @State private var confirmsDiscard = false
 
     var body: some View {
@@ -222,16 +223,27 @@ private struct MeetingRecorderCard: View {
                     Spacer(minLength: 0)
                 }
             } else {
-                HStack(spacing: 8) {
-                    Label("Only your microphone is being recorded, not the call.", systemImage: "speaker.slash.fill")
+                HStack(alignment: .top, spacing: 8) {
+                    Image(systemName: "speaker.slash.fill")
                         .font(.callout)
                         .foregroundStyle(.orange)
-                        .fixedSize(horizontal: false, vertical: true)
-                    Spacer(minLength: 8)
-                    Button("Open Settings…") {
-                        NSWorkspace.shared.open(AppPermission.systemAudio.settingsURL)
+                        .accessibilityHidden(true)
+                    VStack(alignment: .leading, spacing: 2) {
+                        Text("Only your microphone is being recorded")
+                            .font(.callout.weight(.medium))
+                        // A tap is made when the recording starts: allowing
+                        // it now does not add the call to this one.
+                        Text(permissions.status(of: .systemAudio) == .granted
+                            ? "The sound from your Mac could not be recorded, so the others in the call are missing from this meeting."
+                            : "The others in the call are missing from this meeting. Allowing system audio takes effect from the next recording.")
+                            .font(.caption)
+                            .foregroundStyle(.secondary)
+                            .fixedSize(horizontal: false, vertical: true)
                     }
-                    .controlSize(.small)
+                    Spacer(minLength: 8)
+                    PermissionActionButton(permission: .systemAudio)
+                        .controlSize(.small)
+                        .fixedSize()
                 }
             }
 

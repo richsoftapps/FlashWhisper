@@ -83,6 +83,8 @@ struct SettingsView: View {
                         ShortcutsSettingsView()
                     case .application:
                         ApplicationSettingsView()
+                    case .permissions:
+                        PermissionsSettingsView()
                     case .models:
                         ModelsSettingsView()
                     }

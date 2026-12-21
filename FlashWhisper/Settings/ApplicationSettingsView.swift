@@ -81,20 +81,6 @@ struct ApplicationSettingsView: View {
                 }
             }
 
-            Text("Permissions")
-                .font(.callout.weight(.semibold))
-                .padding(.top, 12)
-                .padding(.leading, 2)
-
-            DictationSettingsCard {
-                ForEach(AppPermission.allCases) { permission in
-                    if permission != AppPermission.allCases.first {
-                        Divider().padding(.leading, 16)
-                    }
-                    PermissionSettingsRow(permission: permission)
-                }
-            }
-
             Text("Behavior")
                 .font(.callout.weight(.semibold))
                 .padding(.top, 12)

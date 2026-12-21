@@ -41,12 +41,19 @@ struct MeetingsSettingsView: View {
             }
 
             SpeakerIdentificationSetting()
+
+            // Here as well as under Permissions: it is the one permission
+            // that only meetings need, and without it half a call is missing.
+            DictationSettingsCard {
+                PermissionSettingsRow(permission: .systemAudio)
+            }
         }
     }
 }
 
 #Preview {
     MeetingsSettingsView()
+        .environment(PermissionsModel())
         .padding()
         .frame(width: 620)
 }
