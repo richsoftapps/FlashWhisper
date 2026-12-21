@@ -417,8 +417,6 @@ final class SpeechModelManager {
             // Another model may have been chosen while this one was loading.
             if loaded?.task == task {
                 loadState = .loaded
-                // Next in line, so that it does not compete with this load.
-                Task { await SpeakerDiarizer.shared.preload() }
             }
             return transcriber
         } catch {
