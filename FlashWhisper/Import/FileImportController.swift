@@ -398,6 +398,7 @@ final class FileImportController {
             ImportedAudioStore.delete(fileNamed: storedName)
             // Nothing to show for a job the user removed, which is also what
             // cancels its model call.
+            if isQueued(job.id) { ErrorLog.record(error, in: job.isMeeting ? "Meeting transcription" : "Import") }
             setState(.failed(error.localizedDescription), of: job.id)
         }
     }

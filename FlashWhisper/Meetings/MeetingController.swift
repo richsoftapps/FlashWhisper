@@ -173,6 +173,7 @@ final class MeetingController {
                 }
             }
         } catch {
+            ErrorLog.record(error, in: "Meeting")
             fail(error.localizedDescription)
         }
     }

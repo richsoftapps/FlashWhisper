@@ -93,6 +93,7 @@ final class SpeakerAnalysisController {
             } catch is CancellationError {
                 self?.phases[id] = nil
             } catch {
+                ErrorLog.record(error, in: "Speaker identification")
                 self?.phases[id] = .failed(error.localizedDescription)
             }
             self?.tasks[id] = nil
