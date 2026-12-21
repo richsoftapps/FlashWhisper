@@ -107,11 +107,14 @@ private struct MicrophoneRow: View {
                     .font(.system(size: 11, weight: .medium))
                     .foregroundStyle(isDisconnected ? AnyShapeStyle(.orange) : AnyShapeStyle(.secondary))
                     .frame(width: 20, height: 20)
+                // The whole name, on two lines if it has to be, as the
+                // model's below.
                 Text(verbatim: currentName)
                     .font(.caption.weight(.medium))
                     .foregroundStyle(.primary.opacity(0.85))
-                    .lineLimit(1)
-                    .truncationMode(.tail)
+                    .lineLimit(2)
+                    .multilineTextAlignment(.leading)
+                    .fixedSize(horizontal: false, vertical: true)
                 Spacer(minLength: 0)
                 Image(systemName: "chevron.up.chevron.down")
                     .font(.system(size: 9, weight: .semibold))
