@@ -17,6 +17,9 @@ struct FlashWhisperApp: App {
     @State private var navigation = AppNavigation()
     @State private var speakers: SpeakerAnalysisController
     @State private var meetings: MeetingController
+    @State private var recordingCleaner: RecordingCleaner
+    @NSApplicationDelegateAdaptor private var appDelegate: AppDelegate
+    @AppStorage(SettingsKey.showInDock) private var showsInDock = SettingsDefault.showInDock
 
     static let mainWindowID = "main"
 
@@ -33,6 +36,9 @@ struct FlashWhisperApp: App {
             _meetings = State(initialValue: MeetingController(
                 importer: importer, speechModels: models, modelContainer: container
             ))
+            let cleaner = RecordingCleaner(modelContainer: container, importer: importer, speakers: speakers)
+            cleaner.start()
+            _recordingCleaner = State(initialValue: cleaner)
             _dictation = State(initialValue: DictationController(
                 speechModels: models, speakers: speakers, modelContainer: container
             ))
@@ -61,11 +67,21 @@ struct FlashWhisperApp: App {
         .environment(navigation)
         .environment(speakers)
         .environment(meetings)
+        .environment(recordingCleaner)
         .windowStyle(.hiddenTitleBar)
         .windowResizability(.contentSize)
         .modelContainer(modelContainer)
         .commands {
             AppCommands(navigation: navigation, isEnabled: hasCompletedOnboarding)
+        }
+
+        // The way back to the window while there is no Dock icon. Dragging
+        // the icon out of the menu bar brings the Dock icon back.
+        MenuBarExtra("FlashWhisper", systemImage: "waveform", isInserted: Binding { !showsInDock } set: {
+            showsInDock = !$0
+            DockVisibility.apply(isShown: !$0)
+        }) {
+            MenuBarContent(navigation: navigation, isEnabled: hasCompletedOnboarding)
         }
     }
 }

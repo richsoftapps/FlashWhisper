@@ -36,6 +36,11 @@ enum SettingsKey {
     static let meetingLiveTranscript = "meetingLiveTranscript"
     /// JSON of the shortcut for each `ShortcutAction`. See `ShortcutStore`.
     static let shortcuts = "shortcuts"
+    /// A `RecordingRetention`: how long the audio of recordings is kept.
+    static let recordingRetention = "recordingRetention"
+    /// Whether errors are written to `ErrorLog.fileURL`.
+    nonisolated static let errorLogging = "errorLogging"
+    static let showInDock = "showInDock"
 }
 
 /// Values of settings that have not been changed yet, where the code that
@@ -44,6 +49,7 @@ enum SettingsDefault {
     static let soundEffectVolume = 0.7
     static let autocapitalizeInsert = true
     static let meetingLiveTranscript = true
+    static let showInDock = true
 }
 
 /// What happens when an app starts a call.

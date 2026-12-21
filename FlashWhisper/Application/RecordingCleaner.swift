@@ -1,0 +1,138 @@
+//
+//  RecordingCleaner.swift
+//  FlashWhisper
+//
+
+import Foundation
+import Observation
+import SwiftUI
+import SwiftData
+
+/// How long the audio of dictations and meetings is kept.
+enum RecordingRetention: String, CaseIterable, Identifiable {
+    case forever
+    case day
+    case week
+    case twoWeeks
+    case month
+    case sixMonths
+    case year
+
+    var id: Self { self }
+
+    var title: LocalizedStringKey {
+        switch self {
+        case .forever: "Forever"
+        case .day: "1 day"
+        case .week: "1 week"
+        case .twoWeeks: "2 weeks"
+        case .month: "1 month"
+        case .sixMonths: "6 months"
+        case .year: "1 year"
+        }
+    }
+
+    /// Recordings made before this are no longer kept. `nil` keeps them all.
+    func cutoff(from now: Date = .now) -> Date? {
+        let age: DateComponents? = switch self {
+        case .forever: nil
+        case .day: DateComponents(day: -1)
+        case .week: DateComponents(day: -7)
+        case .twoWeeks: DateComponents(day: -14)
+        case .month: DateComponents(month: -1)
+        case .sixMonths: DateComponents(month: -6)
+        case .year: DateComponents(year: -1)
+        }
+        return age.flatMap { Calendar.current.date(byAdding: $0, to: now) }
+    }
+
+    static var current: RecordingRetention {
+        UserDefaults.standard.string(forKey: SettingsKey.recordingRetention).flatMap(Self.init(rawValue:)) ?? .forever
+    }
+}
+
+/// Deletes the audio of dictations and meetings that are older than the
+/// "Keep recordings for" setting allows. Their text stays in the history.
+///
+/// Files the user imported are left alone: they are copies of the user's own
+/// files and not recordings.
+@Observable
+final class RecordingCleaner {
+    @ObservationIgnored private let modelContainer: ModelContainer
+    @ObservationIgnored private let importer: FileImportController
+    @ObservationIgnored private let speakers: SpeakerAnalysisController
+    @ObservationIgnored private var schedule: Task<Void, Never>?
+
+    /// The app runs for days at a time, so launch alone is not often enough.
+    private static let interval = Duration.seconds(3600)
+
+    init(modelContainer: ModelContainer, importer: FileImportController, speakers: SpeakerAnalysisController) {
+        self.modelContainer = modelContainer
+        self.importer = importer
+        self.speakers = speakers
+    }
+
+    /// Cleans up now and then once an hour, for as long as the app runs.
+    func start() {
+        guard schedule == nil else { return }
+        schedule = Task { [weak self] in
+            while !Task.isCancelled {
+                self?.sweep()
+                try? await Task.sleep(for: Self.interval)
+            }
+        }
+    }
+
+    /// How many recordings would be deleted right away under `retention`.
+    func expiredCount(for retention: RecordingRetention) -> Int {
+        let expired = expired(for: retention)
+        return expired.dictations.count + expired.meetings.count
+    }
+
+    /// Deletes the audio that `retention` no longer keeps.
+    func sweep(for retention: RecordingRetention = .current) {
+        let expired = expired(for: retention)
+        guard !expired.dictations.isEmpty || !expired.meetings.isEmpty else { return }
+        for dictation in expired.dictations {
+            DictationAudioStore.delete(fileNamed: dictation.audioFileName)
+            // Empty is how a dictation without a recording is told.
+            dictation.audioFileName = ""
+        }
+        for meeting in expired.meetings {
+            // The name stays: its prefix is what makes this a meeting. Screens
+            // check that the file is there before offering to play it.
+            ImportedAudioStore.delete(fileNamed: meeting.audioFileName)
+        }
+        do {
+            try modelContainer.mainContext.save()
+        } catch {
+            ErrorLog.record(error, in: "Recording cleanup")
+        }
+    }
+
+    private func expired(for retention: RecordingRetention) -> (dictations: [Dictation], meetings: [ImportedFile]) {
+        guard let cutoff = retention.cutoff() else { return ([], []) }
+        let context = modelContainer.mainContext
+
+        let dictations = (try? context.fetch(FetchDescriptor<Dictation>(
+            predicate: #Predicate { $0.createdAt < cutoff && $0.audioFileName != "" }
+        ))) ?? []
+
+        let prefix = ImportedAudioStore.meetingPrefix
+        // A paused transcription needs its audio to carry on.
+        let meetings = (try? context.fetch(FetchDescriptor<ImportedFile>(
+            predicate: #Predicate { $0.importedAt < cutoff && $0.pausedAt == nil && $0.audioFileName.starts(with: prefix) }
+        ))) ?? []
+
+        let busy = Set(importer.jobs.map(\.id))
+        return (
+            dictations.filter { speakers.phase(for: $0)?.isRunning != true },
+            meetings.filter { meeting in
+                ImportedAudioStore.existingURL(forFileNamed: meeting.audioFileName) != nil
+                    // Not while it is being transcribed again or its speakers worked out.
+                    && !(meeting.importID.map(busy.contains) ?? false)
+                    && speakers.phase(for: meeting)?.isRunning != true
+            }
+        )
+    }
+}

@@ -175,6 +175,7 @@ final class SpeechModelManager {
             } catch {
                 // Clear the partial download either way, so a retry starts clean.
                 try? await engine.delete(model)
+                if !Task.isCancelled { ErrorLog.record(error, in: "Model download") }
                 result = Task.isCancelled ? .notInstalled : .failed(message: error.localizedDescription)
             }
             guard let self else { return }
@@ -421,6 +422,7 @@ final class SpeechModelManager {
             return transcriber
         } catch {
             if loaded?.task == task {
+                ErrorLog.record(error, in: "Model load")
                 loaded = nil
                 loadState = .failed(message: error.localizedDescription)
             }

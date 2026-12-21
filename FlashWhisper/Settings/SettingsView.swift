@@ -37,21 +37,6 @@ struct SettingsView: View {
                 Spacer().frame(height: 12)
             }
 
-            Button {
-                pane = .advanced
-            } label: {
-                HStack(spacing: 4) {
-                    Text(SettingsPane.advanced.title)
-                    Image(systemName: "chevron.right").font(.caption2.weight(.semibold))
-                }
-                .font(.callout.weight(.medium))
-                .foregroundStyle(.primary.opacity(pane == .advanced ? 0.95 : 0.55))
-                .padding(.horizontal, 8)
-                .padding(.vertical, 4)
-                .contentShape(Rectangle())
-            }
-            .buttonStyle(.plain)
-
             Spacer(minLength: 12)
 
             SettingsFooterRow(symbolName: "exclamationmark.bubble.fill", title: "Report issue")
@@ -96,10 +81,10 @@ struct SettingsView: View {
                         SoundSettingsView()
                     case .shortcuts:
                         ShortcutsSettingsView()
+                    case .application:
+                        ApplicationSettingsView()
                     case .models:
                         ModelsSettingsView()
-                    default:
-                        placeholder
                     }
                 }
                 .padding(.horizontal, 28)
@@ -107,20 +92,6 @@ struct SettingsView: View {
             }
         }
         .frame(maxWidth: .infinity, maxHeight: .infinity)
-    }
-
-    /// Placeholder until each pane gets its own controls.
-    private var placeholder: some View {
-        VStack(spacing: 10) {
-            Image(systemName: pane.symbolName)
-                .font(.system(size: 30))
-                .foregroundStyle(.tertiary)
-            Text(pane.title)
-                .font(.title3.weight(.semibold))
-                .foregroundStyle(.secondary)
-        }
-        .frame(maxWidth: .infinity)
-        .padding(.top, 180)
     }
 
     private var versionText: String {

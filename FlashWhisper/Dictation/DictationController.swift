@@ -109,6 +109,7 @@ final class DictationController {
             }
         } catch {
             if !hidden { soundControl.end() }
+            ErrorLog.record(error, in: "Dictation")
             fail(error.localizedDescription)
             return
         }
@@ -206,6 +207,7 @@ final class DictationController {
                     waveform: audioFileName == nil ? nil : DictationAudioStore.waveform(of: recording.samples)
                 )
             } catch {
+                ErrorLog.record(error, in: "Dictation")
                 lastError = error.localizedDescription
             }
             setPhase(.idle)
