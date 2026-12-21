@@ -239,5 +239,6 @@ private struct HomeHistory: View {
         .modelContainer(try! .inMemory())
         .environment(SpeechModelManager(engines: []))
         .environment(AppNavigation())
+        .environment(PermissionsModel())
         .frame(width: 720, height: 620)
 }

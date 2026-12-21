@@ -71,7 +71,9 @@ final class ShortcutMonitor {
     func start() {
         if let tap, CFMachPortIsValid(tap) {
             CGEvent.tapEnable(tap: tap, enable: true)
-            return
+            // A tap that lost Accessibility access stays switched off, even
+            // after access is given back: only a new one works again.
+            if CGEvent.tapIsEnabled(tap: tap) { return }
         }
         stop()
 

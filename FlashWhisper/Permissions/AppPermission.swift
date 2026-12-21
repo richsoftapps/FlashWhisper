@@ -8,6 +8,8 @@ import SwiftUI
 enum PermissionStatus {
     case notDetermined
     case denied
+    /// Switched off by a profile or by Screen Time: the user cannot change it.
+    case restricted
     case granted
 }
 
@@ -39,17 +41,65 @@ enum AppPermission: CaseIterable, Identifiable {
 
     var symbolName: String {
         switch self {
-        case .microphone: "mic.fill"
+        case .microphone: "mic"
         case .accessibility: "accessibility"
-        case .systemAudio: "speaker.wave.2.fill"
+        case .systemAudio: "speaker.wave.2"
         }
     }
 
-    var tint: Color {
+    /// What the permission is for and what happens without it, for the ⓘ
+    /// next to it in Settings.
+    var help: LocalizedStringKey {
         switch self {
-        case .microphone: .blue
-        case .accessibility: .purple
-        case .systemAudio: .gray
+        case .microphone:
+            "FlashWhisper listens only while you dictate or record a meeting."
+        case .accessibility:
+            "Lets the shortcuts work while another app is in front, and types the text where your cursor is. Without it the text is copied for you to paste."
+        case .systemAudio:
+            "Records what the others say in a call. Without it a meeting has only your side. Not needed for dictation."
+        }
+    }
+
+    /// What does not work while this permission is missing. `nil` when there
+    /// is nothing to say: it is granted, or it is asked for when first needed.
+    func notice(for status: PermissionStatus) -> LocalizedStringKey? {
+        switch (self, status) {
+        case (_, .granted), (.systemAudio, .notDetermined):
+            nil
+        case (.microphone, .notDetermined):
+            "Dictation needs the microphone."
+        case (.microphone, .denied):
+            "Microphone access is off, so FlashWhisper cannot hear you."
+        case (.microphone, .restricted):
+            "Microphone access is restricted on this Mac."
+        case (.accessibility, _):
+            "Accessibility access is off. Shortcuts do not work in other apps, and text is copied instead of typed."
+        case (.systemAudio, .restricted):
+            "System audio recording is restricted on this Mac, so only your microphone is recorded."
+        case (.systemAudio, .denied):
+            "System audio recording is off, so only your microphone is recorded."
+        }
+    }
+
+    /// Said in place of `notice` when switching the permission on in System
+    /// Settings did not help. See `PermissionsModel.stuck`.
+    var stuckNotice: LocalizedStringKey {
+        switch self {
+        case .microphone:
+            "The microphone still looks off. If FlashWhisper is already on in System Settings, reset its access and allow it again."
+        case .accessibility:
+            "Accessibility still looks off. If FlashWhisper is already on in System Settings, reset its access and switch it on again."
+        case .systemAudio:
+            "System audio still looks off. If FlashWhisper is already on in System Settings, reset its access and allow it again."
+        }
+    }
+
+    /// The system's name for the permission, as `tccutil` takes it.
+    var serviceName: String {
+        switch self {
+        case .microphone: "Microphone"
+        case .accessibility: "Accessibility"
+        case .systemAudio: "AudioCapture"
         }
     }
 
@@ -58,8 +108,27 @@ enum AppPermission: CaseIterable, Identifiable {
         let anchor = switch self {
         case .microphone: "Privacy_Microphone"
         case .accessibility: "Privacy_Accessibility"
-        case .systemAudio: "Privacy_AudioCapture"
+        case .systemAudio: "Privacy_ScreenCapture"
         }
         return URL(string: "x-apple.systempreferences:com.apple.preference.security?\(anchor)")!
+    }
+}
+
+/// What can be done about a permission that is missing.
+enum PermissionAction {
+    /// The system's own question, which it asks only once.
+    case ask
+    case openSettings
+    /// Forget what the system has on record for the app and start over.
+    case reset
+
+    func title(for permission: AppPermission) -> LocalizedStringKey {
+        switch self {
+        // Accessibility has no question to answer in place: the switch is
+        // in System Settings from the start.
+        case .ask: permission == .accessibility ? "Open Settings" : "Allow"
+        case .openSettings: "Open Settings"
+        case .reset: "Reset Access"
+        }
     }
 }

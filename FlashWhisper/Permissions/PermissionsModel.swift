@@ -8,9 +8,29 @@ import ApplicationServices
 import AVFoundation
 import Observation
 
+/// What the app is allowed to do, as the system has it now.
+///
+/// The system announces no change to any of these, so `watch()` re-reads
+/// them for as long as the window is open. A permission can be taken away as
+/// well as given while the app runs.
 @Observable
 final class PermissionsModel {
     private(set) var statuses: [AppPermission: PermissionStatus] = [:]
+
+    /// Permissions that stayed missing after the user went to System
+    /// Settings for them and came back.
+    ///
+    /// The usual reason is that the switch there is already on, but for
+    /// another copy of the app: the system ties what it allows to how the
+    /// app was signed, so a copy signed differently (a development build, a
+    /// build from another team) is refused while the list still shows the
+    /// app as allowed. Switching it off and on changes nothing. Only
+    /// forgetting the record does, which `reset(_:)` is for.
+    private(set) var stuck: Set<AppPermission> = []
+
+    /// Permissions the user has been sent to System Settings for.
+    @ObservationIgnored private var sentToSettings: Set<AppPermission> = []
+    @ObservationIgnored private var lastRequest = Date.distantPast
 
     init() {
         refresh()
@@ -27,6 +47,18 @@ final class PermissionsModel {
             .allSatisfy { status(of: $0) == .granted }
     }
 
+    /// What to offer for a permission, or `nil` if there is nothing the user
+    /// can do: it is granted, or restricted.
+    func action(for permission: AppPermission) -> PermissionAction? {
+        switch status(of: permission) {
+        case .granted, .restricted: nil
+        case .notDetermined: .ask
+        case .denied: stuck.contains(permission) ? .reset : .openSettings
+        }
+    }
+
+    // MARK: Reading
+
     /// Re-reads every permission from the system. Cheap enough to poll, which is
     /// the only way to notice a change made in System Settings.
     func refresh() {
@@ -35,13 +67,52 @@ final class PermissionsModel {
             if statuses[permission] != current {
                 statuses[permission] = current
             }
+            if current == .granted {
+                sentToSettings.remove(permission)
+                if stuck.contains(permission) { stuck.remove(permission) }
+            }
         }
     }
 
+    /// Keeps the statuses current until the calling task is cancelled: every
+    /// second while the user is likely to be in System Settings, and now and
+    /// then otherwise.
+    func watch() async {
+        while !Task.isCancelled {
+            refresh()
+            let isWaiting = !requiredPermissionsGranted || Date.now.timeIntervalSince(lastRequest) < 120
+            try? await Task.sleep(for: .seconds(isWaiting ? 1 : 5))
+        }
+    }
+
+    /// The app is in front again, perhaps back from System Settings.
+    func appDidBecomeActive() {
+        refresh()
+        for permission in sentToSettings where status(of: permission) == .denied {
+            stuck.insert(permission)
+        }
+        sentToSettings.removeAll()
+    }
+
+    // MARK: Asking
+
+    func perform(_ action: PermissionAction, for permission: AppPermission) async {
+        switch action {
+        case .ask: await request(permission)
+        case .openSettings: openSettings(for: permission)
+        case .reset: await reset(permission)
+        }
+    }
+
+    /// Asks for a permission the way that can still work: with the system's
+    /// own question where it has not been asked yet, and in System Settings
+    /// where it has, because the system asks only once.
     func request(_ permission: AppPermission) async {
+        lastRequest = .now
         switch permission {
         case .microphone:
-            if status(of: .microphone) == .notDetermined {
+            // Read again: the answer may have been given since the last poll.
+            if AVCaptureDevice.authorizationStatus(for: .audio) == .notDetermined {
                 _ = await AVCaptureDevice.requestAccess(for: .audio)
             } else {
                 openSettings(for: .microphone)
@@ -52,10 +123,11 @@ final class PermissionsModel {
             // alert the first time). The switch itself can only be flipped by
             // the user in System Settings.
             _ = AXIsProcessTrustedWithOptions(["AXTrustedCheckOptionPrompt": true] as CFDictionary)
+            UserDefaults.standard.set(true, forKey: SettingsKey.accessibilityRequested)
             openSettings(for: .accessibility)
 
         case .systemAudio:
-            if status(of: .systemAudio) == .notDetermined, SystemAudioPermission.isAvailable {
+            if SystemAudioPermission.status == .notDetermined, SystemAudioPermission.isAvailable {
                 _ = await SystemAudioPermission.request()
             } else {
                 openSettings(for: .systemAudio)
@@ -64,8 +136,45 @@ final class PermissionsModel {
         refresh()
     }
 
-    private func openSettings(for permission: AppPermission) {
+    func openSettings(for permission: AppPermission) {
+        lastRequest = .now
+        sentToSettings.insert(permission)
         NSWorkspace.shared.open(permission.settingsURL)
+    }
+
+    /// Makes the system forget what it has on record for this permission,
+    /// then asks for it again as if for the first time.
+    func reset(_ permission: AppPermission) async {
+        guard let bundleID = Bundle.main.bundleIdentifier else { return }
+        let service = permission.serviceName
+        let didReset = await Task.detached { Self.runTCCUtil(["reset", service, bundleID]) }.value
+        stuck.remove(permission)
+        sentToSettings.remove(permission)
+        guard didReset else {
+            ErrorLog.record("tccutil could not reset \(service)", in: "Permissions")
+            openSettings(for: permission)
+            return
+        }
+        if permission == .accessibility {
+            UserDefaults.standard.removeObject(forKey: SettingsKey.accessibilityRequested)
+        }
+        refresh()
+        await request(permission)
+    }
+
+    private nonisolated static func runTCCUtil(_ arguments: [String]) -> Bool {
+        let process = Process()
+        process.executableURL = URL(filePath: "/usr/bin/tccutil")
+        process.arguments = arguments
+        process.standardOutput = FileHandle.nullDevice
+        process.standardError = FileHandle.nullDevice
+        do {
+            try process.run()
+            process.waitUntilExit()
+            return process.terminationStatus == 0
+        } catch {
+            return false
+        }
     }
 
     private static func currentStatus(of permission: AppPermission) -> PermissionStatus {
@@ -74,11 +183,19 @@ final class PermissionsModel {
             switch AVCaptureDevice.authorizationStatus(for: .audio) {
             case .authorized: .granted
             case .notDetermined: .notDetermined
+            case .restricted: .restricted
             default: .denied
             }
         case .accessibility:
-            // The system does not tell "never asked" apart from "switched off".
-            AXIsProcessTrusted() ? .granted : .notDetermined
+            // The system does not tell "never asked" apart from "switched
+            // off", so the app remembers having asked.
+            if AXIsProcessTrusted() {
+                .granted
+            } else if UserDefaults.standard.bool(forKey: SettingsKey.accessibilityRequested) {
+                .denied
+            } else {
+                .notDetermined
+            }
         case .systemAudio:
             SystemAudioPermission.status
         }

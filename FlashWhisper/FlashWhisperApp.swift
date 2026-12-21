@@ -15,6 +15,7 @@ struct FlashWhisperApp: App {
     @State private var dictation: DictationController
     @State private var fileImporter: FileImportController
     @State private var navigation = AppNavigation()
+    @State private var permissions = PermissionsModel()
     @State private var speakers: SpeakerAnalysisController
     @State private var meetings: MeetingController
     @State private var recordingCleaner: RecordingCleaner
@@ -65,6 +66,7 @@ struct FlashWhisperApp: App {
         .environment(dictation)
         .environment(fileImporter)
         .environment(navigation)
+        .environment(permissions)
         .environment(speakers)
         .environment(meetings)
         .environment(recordingCleaner)

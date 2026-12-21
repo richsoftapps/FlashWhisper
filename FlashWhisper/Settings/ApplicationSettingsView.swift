@@ -81,6 +81,20 @@ struct ApplicationSettingsView: View {
                 }
             }
 
+            Text("Permissions")
+                .font(.callout.weight(.semibold))
+                .padding(.top, 12)
+                .padding(.leading, 2)
+
+            DictationSettingsCard {
+                ForEach(AppPermission.allCases) { permission in
+                    if permission != AppPermission.allCases.first {
+                        Divider().padding(.leading, 16)
+                    }
+                    PermissionSettingsRow(permission: permission)
+                }
+            }
+
             Text("Behavior")
                 .font(.callout.weight(.semibold))
                 .padding(.top, 12)
@@ -115,6 +129,8 @@ struct ApplicationSettingsView: View {
             Text("Their audio is older than this and is deleted now. The text stays in your history. This cannot be undone.")
         }
     }
+
+    // MARK: Actions
 
     /// Asks first if the new period deletes something at once: a slip in a
     /// menu should not cost recordings.

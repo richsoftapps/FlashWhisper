@@ -88,35 +88,22 @@ struct DictationNotices: View {
 
     var body: some View {
         if speechModels.selectedModel == nil {
-            notice("Choose a transcription model before dictating or importing.", symbol: "exclamationmark.triangle.fill", tint: .orange) {
+            Notice(
+                text: "Choose a transcription model before dictating or importing.",
+                symbolName: "exclamationmark.triangle.fill", tint: .orange
+            ) {
                 Button("Choose Model", action: onOpenModels)
             }
         }
         if let error = dictation.lastError {
-            notice(LocalizedStringKey(error), symbol: "xmark.octagon.fill", tint: .red)
+            Notice(text: LocalizedStringKey(error), symbolName: "xmark.octagon.fill", tint: .red)
         }
         if dictation.lastTextIsOnClipboard {
-            notice(
-                "The text was copied instead of inserted, because FlashWhisper does not have Accessibility access. Press ⌘V to paste it.",
-                symbol: "doc.on.clipboard", tint: .orange
+            Notice(
+                text: "The text was copied instead of inserted, because FlashWhisper does not have Accessibility access. Press ⌘V to paste it.",
+                symbolName: "doc.on.clipboard", tint: .orange
             )
         }
-    }
-
-    private func notice(
-        _ text: LocalizedStringKey, symbol: String, tint: Color, @ViewBuilder action: () -> some View = { EmptyView() }
-    ) -> some View {
-        HStack(alignment: .firstTextBaseline, spacing: 8) {
-            Image(systemName: symbol).foregroundStyle(tint)
-            Text(text)
-                .font(.callout)
-                .fixedSize(horizontal: false, vertical: true)
-            Spacer(minLength: 8)
-            action()
-        }
-        .padding(.horizontal, 14)
-        .padding(.vertical, 10)
-        .background(tint.opacity(0.1), in: RoundedRectangle(cornerRadius: 12))
     }
 }
 
