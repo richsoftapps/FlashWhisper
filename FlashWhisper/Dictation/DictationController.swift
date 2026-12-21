@@ -80,6 +80,16 @@ final class DictationController {
 
     // MARK: Recording
 
+    /// Starts a dictation, or finishes the one that is recording: what the
+    /// Dictate button in the window does, for when no shortcut is at hand.
+    func toggleRecording() {
+        switch phase {
+        case .idle: startRecording()
+        case .recording: finishRecording()
+        case .transcribing: break
+        }
+    }
+
     /// - Parameter hidden: Record without showing or sounding it, until
     ///   `revealRecording`. Nothing the user can notice happens before then,
     ///   so that a tap of the shortcut key leaves no trace.

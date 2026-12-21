@@ -6,10 +6,10 @@
 import SwiftUI
 
 /// Home's dictation tile: shows the shortcut that starts a dictation, and what is
-/// happening while one runs. Clicking it explains how dictation works.
+/// happening while one runs. Clicking it starts a dictation, and clicking it
+/// again finishes it.
 struct DictateTile: View {
     @Environment(DictationController.self) private var dictation
-    @State private var isHelpShown = false
     @State private var shortcuts = ShortcutStore.shared
 
     var body: some View {
@@ -19,7 +19,7 @@ struct DictateTile: View {
             symbolName: "mic.fill",
             tint: dictation.phase == .recording ? .red : .blue
         ) {
-            isHelpShown = true
+            dictation.toggleRecording()
         } accessory: {
             switch dictation.phase {
             case .idle:
@@ -33,23 +33,7 @@ struct DictateTile: View {
                 ProgressView().controlSize(.small)
             }
         }
-        .appPopover(isPresented: $isHelpShown) {
-            VStack(alignment: .leading, spacing: 8) {
-                Text(help)
-                    .font(.callout)
-                if shortcuts.primary?.shortcut == .modifier(keyCode: Shortcut.fnKeyCode) {
-                    Text("If fn also opens the emoji picker or changes the input source, set “Press 🌐 key to” to “Do Nothing” in System Settings › Keyboard.")
-                        .font(.caption)
-                        .foregroundStyle(.secondary)
-                }
-                Text("Change the shortcuts in Settings › Shortcuts.")
-                    .font(.caption)
-                    .foregroundStyle(.secondary)
-            }
-            .fixedSize(horizontal: false, vertical: true)
-            .padding(16)
-            .frame(width: 300)
-        }
+        .help(help)
     }
 
     private var subtitle: LocalizedStringKey {
@@ -60,7 +44,7 @@ struct DictateTile: View {
             case (let shortcut, false)?: "Press \(shortcut.label) and speak"
             case nil: "Set a shortcut in Settings"
             }
-        case .recording: "Listening…"
+        case .recording: "Listening… Click to finish"
         case .transcribing: "Transcribing…"
         }
     }
