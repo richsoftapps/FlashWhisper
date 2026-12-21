@@ -86,6 +86,10 @@ actor SpeakerDiarizer {
     }
 
     /// Downloads the model if needed and loads it. Does nothing once loaded.
+    ///
+    /// Only called when an analysis needs it, never ahead of time: the first
+    /// load compiles the model for the Neural Engine, which takes minutes and
+    /// holds up the speech model's own load while it does.
     /// - Parameter onDownload: Called on any thread with a fraction from 0 to
     ///   1, only if something has to be downloaded.
     func prepare(onDownload: @escaping @Sendable (Double) -> Void) async throws {
@@ -105,18 +109,6 @@ actor SpeakerDiarizer {
         loading = task
         defer { loading = nil }
         try await task.value
-    }
-
-    /// Loads the model ahead of the first analysis, so that it starts at once.
-    /// Does so only if the model is already on disk, or new imports are
-    /// analyzed without being asked: nothing is downloaded for someone who
-    /// has never used speakers. A failure is left for `prepare` to report.
-    func preload() async {
-        guard diarizer == nil else { return }
-        let isDownloaded = (try? FileManager.default.contentsOfDirectory(atPath: Self.modelDirectory.path))?
-            .contains { !$0.hasPrefix(".") } ?? false
-        guard isDownloaded || UserDefaults.standard.bool(forKey: SettingsKey.identifySpeakersOnImport) else { return }
-        try? await prepare { _ in }
     }
 
     /// Works out who speaks when in 16 kHz mono `samples`. Call `prepare` first.

@@ -417,8 +417,6 @@ final class SpeechModelManager {
             let transcriber = try await task.value
             // Another model may have been chosen while this one was loading.
             if loaded?.task == task {
-                // Next in line, so that it does not compete with this load.
-                Task { await SpeakerDiarizer.shared.preload() }
                 loadState = .loaded
             }
             return transcriber
