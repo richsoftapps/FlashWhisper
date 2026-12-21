@@ -30,13 +30,13 @@ nonisolated enum CohereLargeModel {
         .init(path: "Decoder.mlmodelc/analytics/coremldata.bin", size: 243),
         .init(path: "Decoder.mlmodelc/coremldata.bin", size: 1_284),
         .init(path: "Decoder.mlmodelc/metadata.json", size: 23_528),
-        .init(path: "Decoder.mlmodelc/model.mil", size: 1_454_251),
+        .init(path: "Decoder.mlmodelc/model.mil", size: 1_454_250),
         .init(path: "Decoder.mlmodelc/weights/weight.bin", size: 155_271_424),
         .init(path: "NOTICE.txt", size: noticeSize),
         .init(path: "embed_tokens.bin", size: 33_554_432),
     ]
 
-    private static let noticeSize: Int64 = 12509
+    private static let noticeSize: Int64 = 12_633
 
     /// Where the decoder of `model` is kept.
     static func decoderFolder(for model: SpeechModel) -> URL {
