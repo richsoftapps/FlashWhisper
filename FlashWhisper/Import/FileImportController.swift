@@ -12,7 +12,8 @@ import UniformTypeIdentifiers
 /// transcript as an `ImportedFile`.
 @Observable
 final class FileImportController {
-    struct Job: Identifiable {
+    @Observable
+    final class Job: Identifiable {
         enum State: Equatable {
             case waiting
             /// Pulling the audio track out of a video.
@@ -24,25 +25,25 @@ final class FileImportController {
             case failed(String)
         }
 
-        var id = UUID()
+        let id: UUID
         let url: URL
         /// The file's name without its extension, as shown to the user.
-        var title: String
+        let title: String
         /// BCP-47 code of the spoken language, or `nil` to let the model detect it.
-        var language: String?
+        fileprivate(set) var language: String?
         /// Whether this transcribes the kept audio of a file imported
         /// earlier, to replace its transcript. Its `id` is then that file's
         /// `importID`, and `url` its kept audio.
-        var replacesTranscript = false
+        fileprivate(set) var replacesTranscript = false
         /// Seconds of the audio that are already transcribed and kept, when
         /// this carries on a paused transcription. 0 to start at the beginning.
-        var startOffset: TimeInterval = 0
-        var state: State = .waiting
+        fileprivate(set) var startOffset: TimeInterval = 0
+        fileprivate(set) var state: State = .waiting
         /// The selection can change while this job is running.
-        var modelName: String?
+        fileprivate(set) var modelName: String?
         /// What the model has produced so far, while `state` is `transcribing`.
         /// `nil` until the model is loaded and has started on the audio.
-        var live: Live?
+        fileprivate(set) var live: Live?
         /// Whether `url` needs `stopAccessingSecurityScopedResource` when the job ends.
         fileprivate var isSecurityScoped = false
         /// For a recorded meeting, when the microphone was the one talking
@@ -53,7 +54,8 @@ final class FileImportController {
 
         var name: String { url.lastPathComponent }
 
-        init(url: URL, title: String? = nil) {
+        init(id: UUID = UUID(), url: URL, title: String? = nil) {
+            self.id = id
             self.url = url
             self.title = title ?? Self.title(fromFileName: url.deletingPathExtension().lastPathComponent)
         }
@@ -96,8 +98,63 @@ final class FileImportController {
     /// What the file picker and drag and drop accept.
     static let contentTypes: [UTType] = [.audio, .movie]
 
+    /// Keep failed jobs in their original positions without scanning them again
+    /// for each new file. Only the row reporting progress needs to redraw.
+    private struct JobQueue {
+        private var slots: [Job?] = []
+        private var positions: [Job.ID: Int] = [:]
+        private var cursor = 0
+
+        var jobs: [Job] { slots.compactMap { $0 } }
+
+        subscript(id: Job.ID) -> Job? {
+            guard let index = positions[id] else { return nil }
+            return slots[index]
+        }
+
+        mutating func append(_ job: Job) {
+            positions[job.id] = slots.count
+            slots.append(job)
+        }
+
+        mutating func nextWaiting() -> Job? {
+            while cursor < slots.count {
+                let job = slots[cursor]
+                cursor += 1
+                if job?.state == .waiting { return job }
+            }
+            return nil
+        }
+
+        mutating func retry(_ id: Job.ID) -> Bool {
+            guard let index = positions[id], let job = slots[index], case .failed = job.state else { return false }
+            job.state = .waiting
+            cursor = min(cursor, index)
+            return true
+        }
+
+        mutating func remove(_ id: Job.ID) -> Job? {
+            guard let index = positions.removeValue(forKey: id) else { return nil }
+            let job = slots[index]
+            slots[index] = nil
+            // Reclaim holes in batches instead of moving the tail on every removal.
+            if positions.count <= slots.count / 2 {
+                slots.removeAll { $0 == nil }
+                for (index, job) in slots.enumerated() {
+                    if let job { positions[job.id] = index }
+                }
+                cursor = 0
+            }
+            return job
+        }
+    }
+
+    private var queue = JobQueue()
+
     /// Files still being worked on, and files that failed, oldest first.
-    private(set) var jobs: [Job] = []
+    var jobs: [Job] { queue.jobs }
+
+    func job(withID id: Job.ID) -> Job? { queue[id] }
 
     @ObservationIgnored private let speechModels: SpeechModelManager
     @ObservationIgnored private let speakers: SpeakerAnalysisController
@@ -123,13 +180,13 @@ final class FileImportController {
     /// Queues files for transcription.
     func enqueue(_ urls: [URL]) {
         for url in urls {
-            var job = Job(url: url)
+            let job = Job(url: url)
             job.isSecurityScoped = url.startAccessingSecurityScopedResource()
             let type = UTType(filenameExtension: url.pathExtension)
             if type.map({ type in Self.contentTypes.contains { type.conforms(to: $0) } }) != true {
                 job.state = .failed(String(localized: "This is not an audio or video file."))
             }
-            jobs.append(job)
+            queue.append(job)
         }
         startWorkerIfNeeded()
     }
@@ -139,9 +196,9 @@ final class FileImportController {
     /// - Returns: The id of its job, which the saved file keeps as `importID`.
     @discardableResult
     func enqueueMeeting(audio url: URL, title: String, speaking: Data) -> Job.ID {
-        var job = Job(url: url, title: title)
+        let job = Job(url: url, title: title)
         job.meetingSpeaking = speaking
-        jobs.append(job)
+        queue.append(job)
         startWorkerIfNeeded()
         return job.id
     }
@@ -158,14 +215,13 @@ final class FileImportController {
     ///   let the model detect it.
     func retranscribe(_ file: ImportedFile, language: String?) {
         let id = file.stableID
-        guard !isQueued(id), let audioURL = ImportedAudioStore.url(forFileNamed: file.audioFileName) else { return }
+        guard queue[id] == nil, let audioURL = ImportedAudioStore.url(forFileNamed: file.audioFileName) else { return }
         // Its result would be for segments that are about to go.
         speakers.cancel(file)
-        var job = Job(url: audioURL, title: file.title)
-        job.id = id
+        let job = Job(id: id, url: audioURL, title: file.title)
         job.language = language
         job.replacesTranscript = true
-        jobs.append(job)
+        queue.append(job)
         startWorkerIfNeeded()
     }
 
@@ -173,32 +229,29 @@ final class FileImportController {
     /// with the model selected now, and adds to the transcript it has.
     func resume(_ file: ImportedFile) {
         let id = file.stableID
-        guard let pausedAt = file.pausedAt, !isQueued(id),
+        guard let pausedAt = file.pausedAt, queue[id] == nil,
               let audioURL = ImportedAudioStore.url(forFileNamed: file.audioFileName) else { return }
         speakers.cancel(file)
-        var job = Job(url: audioURL, title: file.title)
-        job.id = id
+        let job = Job(id: id, url: audioURL, title: file.title)
         job.language = file.pausedLanguage
         job.replacesTranscript = true
         job.startOffset = pausedAt
-        jobs.append(job)
+        queue.append(job)
         startWorkerIfNeeded()
     }
 
     /// Stops the model on a job that is transcribing and saves what it has
     /// so far as a paused file, which `resume` carries on later.
     func pause(_ id: Job.ID) {
-        guard let index = jobs.firstIndex(where: { $0.id == id }), jobs[index].state == .transcribing,
-              transcription?.jobID == id else { return }
+        guard let job = queue[id], job.state == .transcribing, transcription?.jobID == id else { return }
         // Set directly: the live text stays on screen until the file is saved.
-        jobs[index].state = .pausing
+        job.state = .pausing
         transcription?.task.cancel()
     }
 
     /// Cancels a waiting or running job, or dismisses a failed one.
     func remove(_ id: Job.ID) {
-        guard let index = jobs.firstIndex(where: { $0.id == id }) else { return }
-        let job = jobs.remove(at: index)
+        guard let job = queue.remove(id) else { return }
         if transcription?.jobID == id {
             transcription?.task.cancel()
         }
@@ -208,9 +261,7 @@ final class FileImportController {
     }
 
     func retry(_ id: Job.ID) {
-        guard let index = jobs.firstIndex(where: { $0.id == id }), case .failed = jobs[index].state else { return }
-        jobs[index].state = .waiting
-        startWorkerIfNeeded()
+        if queue.retry(id) { startWorkerIfNeeded() }
     }
 
     // MARK: Worker
@@ -218,7 +269,7 @@ final class FileImportController {
     private func startWorkerIfNeeded() {
         guard worker == nil else { return }
         worker = Task {
-            while let job = jobs.first(where: { $0.state == .waiting }) {
+            while let job = queue.nextWaiting() {
                 await run(job)
             }
             worker = nil
@@ -236,14 +287,14 @@ final class FileImportController {
             } else {
                 // Keep the audio first, then transcribe the kept file, so the
                 // transcript always matches what is stored.
-                setState(VideoAudioExtractor.isVideo(job.url) ? .extractingAudio : .readingAudio, of: job.id)
+                setState(VideoAudioExtractor.isVideo(job.url) ? .extractingAudio : .readingAudio, of: job)
                 if let speaking = job.meetingSpeaking {
                     storedName = try await ImportedAudioStore.storeMeeting(job.url, speaking: speaking)
                 } else {
                     storedName = try await ImportedAudioStore.store(job.url)
                 }
                 // A job removed while it was running is dropped at the next step.
-                guard isQueued(job.id), let stored = ImportedAudioStore.url(forFileNamed: storedName) else {
+                guard queue[job.id] === job, let stored = ImportedAudioStore.url(forFileNamed: storedName) else {
                     ImportedAudioStore.delete(fileNamed: storedName)
                     return
                 }
@@ -259,15 +310,15 @@ final class FileImportController {
                 // Resuming goes straight back to where it was: the text so
                 // far and its progress show at once, not the steps of a new
                 // import, while the rest of the audio is read.
-                beginResuming(job.id, at: job.startOffset, of: kept.duration, textBefore: keptText)
+                beginResuming(job, at: job.startOffset, of: kept.duration, textBefore: keptText)
             } else {
-                setState(.readingAudio, of: job.id)
+                setState(.readingAudio, of: job)
             }
             // Read whole even when resuming: reading from the middle of a
             // compressed file starts a fraction of a second off, which would
             // drop or repeat words where the two parts meet.
             let samples = try await AudioFileDecoder.samples(from: audioURL)
-            guard isQueued(job.id) else {
+            guard queue[job.id] === job else {
                 ImportedAudioStore.delete(fileNamed: storedName)
                 return
             }
@@ -278,7 +329,7 @@ final class FileImportController {
             }
 
             if kept == nil {
-                setState(.transcribing, of: job.id)
+                setState(.transcribing, of: job)
             }
             let vocabulary = context.vocabulary()
             let audioSeconds = Double(samples.count) / AudioSource.modelSampleRate
@@ -297,8 +348,8 @@ final class FileImportController {
                     .samples(remainingSamples, sampleRate: AudioSource.modelSampleRate),
                     options: TranscriptionOptions(language: job.language, vocabulary: vocabulary.hints),
                     onModel: { model in
-                        guard let self, let index = self.jobs.firstIndex(where: { $0.id == job.id }) else { return }
-                        self.jobs[index].modelName = model.name
+                        guard self?.queue[job.id] === job else { return }
+                        job.modelName = model.name
                     }
                 ) { [weak self] update in
                     progress.record(update)
@@ -309,7 +360,7 @@ final class FileImportController {
                         self?.report(
                             update, elapsed: (now - start).seconds, audioSeconds: remainingSeconds,
                             doneBefore: audioSeconds > 0 ? offset / audioSeconds : 0, textBefore: keptText,
-                            replacer: vocabulary.replacer, for: job.id
+                            replacer: vocabulary.replacer, for: job
                         )
                     }
                 }
@@ -324,7 +375,7 @@ final class FileImportController {
             } catch {
                 // Pausing stops the model the same way removing the job does;
                 // what tells them apart is that the job is still there.
-                guard jobs.first(where: { $0.id == job.id })?.state == .pausing else { throw error }
+                guard queue[job.id] === job, job.state == .pausing else { throw error }
                 let latest = progress.latest
                 let reached = offset + latest.fraction * remainingSeconds
                 transcript = Transcript(text: Self.joined(latest.segments.map(\.text)), segments: latest.segments)
@@ -332,7 +383,7 @@ final class FileImportController {
                 pausedAt = reached < audioSeconds - 0.5 ? reached : nil
             }
             var transcriptionSeconds = started.map { (clock.now - $0).seconds } ?? 0
-            guard let current = jobs.first(where: { $0.id == job.id }) else {
+            guard queue[job.id] === job else {
                 ImportedAudioStore.delete(fileNamed: storedName)
                 return
             }
@@ -378,7 +429,7 @@ final class FileImportController {
             }
             // Only a resume keeps the earlier models. Starting over replaces them with the transcript.
             var names = kept?.transcriptionModelNames ?? []
-            if let name = current.modelName, !names.contains(name), pausedAt != offset {
+            if let name = job.modelName, !names.contains(name), pausedAt != offset {
                 names.append(name)
             }
             file.transcriptionModelNames = names.isEmpty ? nil : names
@@ -403,8 +454,9 @@ final class FileImportController {
             ImportedAudioStore.delete(fileNamed: storedName)
             // Nothing to show for a job the user removed, which is also what
             // cancels its model call.
-            if isQueued(job.id) { ErrorLog.record(error, in: job.isMeeting ? "Meeting transcription" : "Import") }
-            setState(.failed(error.localizedDescription), of: job.id)
+            guard queue[job.id] === job else { return }
+            ErrorLog.record(error, in: job.isMeeting ? "Meeting transcription" : "Import")
+            setState(.failed(error.localizedDescription), of: job)
         }
     }
 
@@ -418,20 +470,16 @@ final class FileImportController {
     /// the language is written without.
     private static func joined(_ parts: [String]) -> String {
         let parts = parts.filter { !$0.isEmpty }
-        let spaceless = parts.first.map(CohereAudio.looksSpaceless) ?? false
+        guard parts.count > 1 else { return parts.first ?? "" }
+        let spaceless = CohereAudio.looksSpaceless(parts[0])
         return parts.joined(separator: spaceless ? "" : " ")
-    }
-
-    private func isQueued(_ id: Job.ID) -> Bool {
-        jobs.contains { $0.id == id }
     }
 
     /// Puts a job that carries on a paused transcription on screen as it was
     /// left: transcribing, with the text so far and how far it had got.
-    private func beginResuming(_ id: Job.ID, at offset: TimeInterval, of duration: TimeInterval, textBefore: String) {
-        guard let index = jobs.firstIndex(where: { $0.id == id }) else { return }
-        jobs[index].state = .transcribing
-        jobs[index].live = Live(
+    private func beginResuming(_ job: Job, at offset: TimeInterval, of duration: TimeInterval, textBefore: String) {
+        job.state = .transcribing
+        job.live = Live(
             fraction: duration > 0 ? min(offset / duration, 1) : 0,
             text: textBefore, resumedAt: offset, textBefore: textBefore
         )
@@ -439,11 +487,10 @@ final class FileImportController {
         lastReport = nil
     }
 
-    private func setState(_ state: Job.State, of id: Job.ID) {
-        guard let index = jobs.firstIndex(where: { $0.id == id }) else { return }
-        jobs[index].state = state
-        jobs[index].modelName = nil
-        jobs[index].live = nil
+    private func setState(_ state: Job.State, of job: Job) {
+        job.state = state
+        job.modelName = nil
+        job.live = nil
         liveText = GrowingReplacement()
         lastReport = nil
     }
@@ -455,10 +502,10 @@ final class FileImportController {
         doneBefore: Double,
         textBefore: String,
         replacer: VocabularyReplacer,
-        for id: Job.ID
+        for job: Job
     ) {
-        guard let index = jobs.firstIndex(where: { $0.id == id }), jobs[index].state == .transcribing else { return }
-        var live = jobs[index].live ?? Live()
+        guard queue[job.id] === job, job.state == .transcribing else { return }
+        var live = job.live ?? Live()
         // A resumed job shows the whole file: what was done before the pause
         // counts, and its text comes first.
         let fraction = doneBefore + update.fraction * (1 - doneBefore)
@@ -475,7 +522,7 @@ final class FileImportController {
             live.speed = speed
             live.remaining = (1 - update.fraction) * audioSeconds / speed
         }
-        jobs[index].live = live
+        job.live = live
     }
 }
 

@@ -43,7 +43,7 @@ enum TranscriptExport: CaseIterable, Identifiable {
         switch self {
         case .text: !file.transcript.isEmpty
         case .textWithSpeakers: file.segments.contains { $0.speaker != nil }
-        case .subtitles: !TranscriptExport.subtitles(from: file.segments).isEmpty
+        case .subtitles: file.segments.contains(where: Self.isValidCue)
         case .audio: TranscriptExport.audioURL(of: file) != nil
         }
     }
@@ -124,10 +124,9 @@ enum TranscriptExport: CaseIterable, Identifiable {
                 turn = (speaker, segment.start, segment.end, [])
             }
             let text = segment.text.trimmingCharacters(in: .whitespacesAndNewlines)
-            if var current = turn {
-                current.end = max(current.end, segment.end)
-                if !text.isEmpty { current.lines.append(text) }
-                turn = current
+            if let previousEnd = turn?.end {
+                turn?.end = max(previousEnd, segment.end)
+                if !text.isEmpty { turn?.lines.append(text) }
             }
         }
         flush()
@@ -138,10 +137,7 @@ enum TranscriptExport: CaseIterable, Identifiable {
     /// left out, as players reject them.
     nonisolated static func subtitles(from segments: [Transcript.Segment]) -> String {
         segments
-            .filter {
-                $0.start.isFinite && $0.end.isFinite && $0.start >= 0 && $0.end > $0.start
-                    && !$0.text.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty
-            }
+            .filter(isValidCue)
             .enumerated()
             .map { index, segment in
                 // A blank line would end the cue early.
@@ -156,6 +152,11 @@ enum TranscriptExport: CaseIterable, Identifiable {
     }
 
     // MARK: Pieces
+
+    nonisolated private static func isValidCue(_ segment: Transcript.Segment) -> Bool {
+        segment.start.isFinite && segment.end.isFinite && segment.start >= 0 && segment.end > segment.start
+            && !segment.text.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty
+    }
 
     /// The kept audio, if the file has any and it is still on disk.
     nonisolated private static func audioURL(of file: ImportedFile) -> URL? {

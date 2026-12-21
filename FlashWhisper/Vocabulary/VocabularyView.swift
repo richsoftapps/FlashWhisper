@@ -154,18 +154,32 @@ struct VocabularyView: View {
         self.termToReplace = nil
     }
 
-    /// Adds an entry, or updates the replacement of an existing replacement
-    /// rule for the same term. A plain word and a rule may share a term.
-    private func add(term: String, replacement: String) {
-        let key = VocabularyReplacer.key(for: term)
-        let existing = words.first {
-            VocabularyReplacer.key(for: $0.term) == key && $0.replacement.isEmpty == replacement.isEmpty
+    /// A plain word and a replacement rule may share a term.
+    private struct EntryKey: Hashable {
+        let term: String
+        let isRule: Bool
+
+        init(_ term: String, _ replacement: String) {
+            self.term = VocabularyReplacer.key(for: term)
+            isRule = !replacement.isEmpty
         }
+    }
+
+    private func add(term: String, replacement: String) {
+        let key = EntryKey(term, replacement)
+        let existing = words.first { EntryKey($0.term, $0.replacement) == key }
+        save(term: term, replacement: replacement, existing: existing)
+    }
+
+    @discardableResult
+    private func save(term: String, replacement: String, existing: VocabularyWord?) -> VocabularyWord {
         if let existing {
             existing.replacement = replacement
-        } else {
-            modelContext.insert(VocabularyWord(term: term, replacement: replacement))
+            return existing
         }
+        let word = VocabularyWord(term: term, replacement: replacement)
+        modelContext.insert(word)
+        return word
     }
 
     private func importWords(from result: Result<URL, Error>) {
@@ -174,8 +188,16 @@ struct VocabularyView: View {
             let url = try result.get()
             let hasAccess = url.startAccessingSecurityScopedResource()
             defer { if hasAccess { url.stopAccessingSecurityScopedResource() } }
-            for rule in VocabularyReplacer.parse(try String(contentsOf: url, encoding: .utf8)) {
-                add(term: rule.term, replacement: rule.replacement)
+            let rules = VocabularyReplacer.parse(try String(contentsOf: url, encoding: .utf8))
+            guard !rules.isEmpty else { return }
+            // Match the first (newest) entry, including words added earlier in this file.
+            var entries = Dictionary(
+                words.lazy.map { (EntryKey($0.term, $0.replacement), $0) },
+                uniquingKeysWith: { first, _ in first }
+            )
+            for rule in rules {
+                let key = EntryKey(rule.term, rule.replacement)
+                entries[key] = save(term: rule.term, replacement: rule.replacement, existing: entries[key])
             }
         } catch {
             importError = error.localizedDescription

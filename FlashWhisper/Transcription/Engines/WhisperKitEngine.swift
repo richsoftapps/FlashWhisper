@@ -197,8 +197,9 @@ private nonisolated final class LiveTranscript: @unchecked Sendable {
     /// Finished segments by start time. A window can be decoded again, which
     /// reports its segments again, so later ones replace earlier ones.
     private var segments: [Double: (end: Double, text: String)] = [:]
-    /// Text of the window being decoded, which changes with every token.
-    private var pending = ""
+    /// A token only changes the pending text. Reuse the ordered segments
+    /// and their text until the decoder finishes another window.
+    private var completed = TranscriptionUpdate(fraction: 0, text: "")
     private var lastEmit = Date.distantPast
 
     init(audioSeconds: Double, onProgress: @escaping @Sendable (TranscriptionUpdate) -> Void) {
@@ -206,41 +207,43 @@ private nonisolated final class LiveTranscript: @unchecked Sendable {
         self.onProgress = onProgress
     }
 
+    /// Token-level changes are reported at most 15 times a second.
     func setPending(_ text: String) {
-        emit(force: false) { pending = Self.withoutSpecialTokens(text) }
+        let update: TranscriptionUpdate? = lock.withLock {
+            let now = Date.now
+            guard now.timeIntervalSince(lastEmit) > 1.0 / 15 else { return nil }
+            lastEmit = now
+            let pending = Self.withoutSpecialTokens(text)
+            var update = completed
+            if !pending.isEmpty {
+                if !update.text.isEmpty { update.text += " " }
+                update.text += pending
+            }
+            return update
+        }
+        if let update { onProgress(update) }
     }
 
     func add(_ newSegments: [(start: Double, end: Double, text: String)]) {
-        emit(force: true) {
+        let update = lock.withLock {
             for segment in newSegments {
                 segments[segment.start] = (segment.end, Self.withoutSpecialTokens(segment.text))
             }
-            pending = ""
-        }
-    }
-
-    /// Applies `change`, then reports. Token-level changes are reported at
-    /// most 15 times a second.
-    private func emit(force: Bool, after change: () -> Void) {
-        let update: TranscriptionUpdate? = lock.withLock {
-            change()
-            guard force || Date.now.timeIntervalSince(lastEmit) > 1.0 / 15 else { return nil }
             lastEmit = .now
             let ordered = segments.sorted { $0.key < $1.key }
-            let text = (ordered.map(\.value.text) + [pending]).filter { !$0.isEmpty }.joined(separator: " ")
+            let text = ordered.map(\.value.text).filter { !$0.isEmpty }.joined(separator: " ")
             let reached = ordered.last?.value.end ?? 0
-            return TranscriptionUpdate(
+            completed = TranscriptionUpdate(
                 fraction: audioSeconds > 0 ? min(1, reached / audioSeconds) : 0,
                 text: text,
                 segments: ordered.compactMap { start, segment in
-                    let text = segment.text.trimmingCharacters(in: .whitespacesAndNewlines)
-                    return text.isEmpty ? nil : Transcript.Segment(text: text, start: start, end: segment.end)
+                    guard !segment.text.isEmpty else { return nil }
+                    return Transcript.Segment(text: segment.text, start: start, end: segment.end)
                 }
             )
+            return completed
         }
-        if let update {
-            onProgress(update)
-        }
+        onProgress(update)
     }
 
     /// Drops markers such as `<|0.00|>` and `<|en|>` from partial text.

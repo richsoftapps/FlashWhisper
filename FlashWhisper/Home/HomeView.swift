@@ -149,7 +149,7 @@ private struct HomeDetail: View {
     }
 
     var body: some View {
-        ImportDetailView(job: importer.jobs.first { $0.id == id }, file: files.first, onBack: onBack)
+        ImportDetailView(job: importer.job(withID: id), file: files.first, onBack: onBack)
     }
 }
 
@@ -160,9 +160,10 @@ private struct HomeImportJobs: View {
     @Environment(FileImportController.self) private var importer
 
     var body: some View {
-        if !importer.jobs.isEmpty {
+        let jobs = importer.jobs
+        if !jobs.isEmpty {
             VStack(spacing: 10) {
-                ForEach(importer.jobs) { job in
+                ForEach(jobs) { job in
                     ImportJobRow(job: job) {
                         onOpen(job.id)
                     } onPause: {

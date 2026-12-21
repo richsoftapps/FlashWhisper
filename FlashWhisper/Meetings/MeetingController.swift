@@ -34,6 +34,8 @@ final class MeetingController {
     private(set) var history: [Moment] = []
     /// What has been said so far in the meeting under way, oldest first.
     private(set) var liveLines: [LiveLine] = []
+    /// The unfinished phrase. A longer reading replaces it in place.
+    private(set) var liveDraft: LiveLine?
     /// Whether the meeting under way is transcribed as it goes.
     private(set) var isLiveTranscriptOn = false
     /// The call another app is in right now, if any.
@@ -265,6 +267,7 @@ final class MeetingController {
         liveTask = nil
         live.reset()
         liveLines = []
+        liveDraft = nil
         isLiveTranscriptOn = false
         recordedCall = nil
         startedAutomatically = false
@@ -284,10 +287,9 @@ final class MeetingController {
     /// is made from the whole recording when the meeting ends.
     private func transcribeLive() async {
         let vocabulary = modelContainer.mainContext.vocabulary()
-        var nextID = 0
-        while !Task.isCancelled {
-            guard let chunk = live.next() else {
-                try? await Task.sleep(for: .milliseconds(300))
+        while !Task.isCancelled, phase == .recording {
+            guard let chunk = live.next(flush: isPaused) else {
+                try? await Task.sleep(for: .milliseconds(100))
                 continue
             }
             let stored = UserDefaults.standard.string(forKey: SettingsKey.dictationLanguage) ?? ""
@@ -298,18 +300,25 @@ final class MeetingController {
             )
             guard !Task.isCancelled, phase == .recording else { return }
             guard let transcript else {
-                // No model to transcribe with any more: the recording goes on.
+                // Recording continues, but nobody will consume more live audio.
+                live.reset()
+                liveDraft = nil
                 isLiveTranscriptOn = false
                 return
             }
             let text = vocabulary.replacer.apply(to: transcript.text).trimmingCharacters(in: .whitespacesAndNewlines)
+            let line = LiveLine(id: liveLines.count, start: chunk.start, isUser: chunk.isUser, text: text)
+            if chunk.isPreview {
+                if !text.isEmpty { liveDraft = line }
+                continue
+            }
+            liveDraft = nil
             guard !text.isEmpty else { continue }
             // The same side going on is one paragraph, up to a point.
             if let last = liveLines.last, last.isUser == chunk.isUser, last.text.count < 280 {
                 liveLines[liveLines.count - 1].text += " " + text
             } else {
-                liveLines.append(LiveLine(id: nextID, start: chunk.start, isUser: chunk.isUser, text: text))
-                nextID += 1
+                liveLines.append(line)
             }
         }
     }
@@ -491,7 +500,7 @@ private nonisolated final class LiveAudio: @unchecked Sendable {
         lock.withLock { segmenter?.append(samples, isMicrophone: isMicrophone) }
     }
 
-    func next() -> MeetingLiveSegmenter.Chunk? {
-        lock.withLock { segmenter?.next() }
+    func next(flush: Bool) -> MeetingLiveSegmenter.Chunk? {
+        lock.withLock { segmenter?.next(flush: flush) }
     }
 }

@@ -28,8 +28,6 @@ final class DictationController {
     private(set) var lastTextIsOnClipboard = false
 
     static let levelCount = 72
-    /// Shorter recordings are treated as an accidental tap of the shortcut.
-    private static let minimumDuration: TimeInterval = 0.3
 
     @ObservationIgnored private let speechModels: SpeechModelManager
     @ObservationIgnored private let speakers: SpeakerAnalysisController
@@ -40,19 +38,6 @@ final class DictationController {
     @ObservationIgnored private let soundControl = RecordingSoundControl()
     /// The app that was in front when the current recording started.
     @ObservationIgnored private var targetApp: NSRunningApplication?
-    /// A recording that has started but is not shown or heard yet: the
-    /// shortcut key may still turn out to be a tap. `phase` stays `idle`.
-    @ObservationIgnored private var hiddenRecording: HiddenRecording?
-
-    private struct HiddenRecording {
-        /// The device being recorded from, or `nil` if recording could not start.
-        var microphone: AudioDeviceID?
-        /// Why recording could not start, to say once it is revealed.
-        var failure: String?
-        /// Recording could not start for want of the microphone, to ask for
-        /// once it is revealed.
-        var needsMicrophone = false
-    }
 
     init(speechModels: SpeechModelManager, speakers: SpeakerAnalysisController, modelContainer: ModelContainer) {
         self.speechModels = speechModels
@@ -60,9 +45,6 @@ final class DictationController {
         self.modelContainer = modelContainer
         keyMonitor.isRecording = { [weak self] in self?.phase == .recording }
         keyMonitor.onStart = { [weak self] in self?.startRecording() }
-        keyMonitor.onStartQuietly = { [weak self] in self?.startRecording(hidden: true) }
-        keyMonitor.onReveal = { [weak self] in self?.revealRecording() }
-        keyMonitor.onDiscard = { [weak self] in self?.discardHiddenRecording() }
         keyMonitor.onFinish = { [weak self] send in self?.finishRecording(send: send) }
         keyMonitor.onCancel = { [weak self] in self?.cancelRecording() }
     }
@@ -90,29 +72,19 @@ final class DictationController {
         }
     }
 
-    /// - Parameter hidden: Record without showing or sounding it, until
-    ///   `revealRecording`. Nothing the user can notice happens before then,
-    ///   so that a tap of the shortcut key leaves no trace.
-    private func startRecording(hidden: Bool = false) {
-        guard phase == .idle, hiddenRecording == nil else { return }
-        if hidden {
-            hiddenRecording = HiddenRecording()
-        } else {
-            lastError = nil
-            lastTextIsOnClipboard = false
-        }
-        func fail(_ message: String) {
-            if hidden { hiddenRecording?.failure = message } else { lastError = message }
-        }
+    private func startRecording() {
+        guard phase == .idle else { return }
+        lastError = nil
+        lastTextIsOnClipboard = false
 
         guard speechModels.selectedModel != nil else {
-            fail(TranscriptionError.noModelSelected.localizedDescription)
+            lastError = TranscriptionError.noModelSelected.localizedDescription
             return
         }
         guard MicrophoneAccess.isGranted else {
             // The shortcut is mostly pressed in another app, where the
             // notice in the main window is out of sight: ask there and then.
-            if hidden { hiddenRecording?.needsMicrophone = true } else { MicrophoneAccess.recover() }
+            MicrophoneAccess.recover()
             return
         }
 
@@ -122,46 +94,21 @@ final class DictationController {
         let chosen = UserDefaults.standard.string(forKey: SettingsKey.microphoneUID) ?? ""
         let microphone = AudioDevices.device(withUID: chosen) ?? AudioDevices.defaultDevice(.input)
         // Before the start sound, which would count as something playing.
-        if !hidden { soundControl.begin(microphone: microphone) }
+        soundControl.begin(microphone: microphone)
         do {
             try recorder.start(device: microphone) { [weak self] level in
                 Task { @MainActor [weak self] in self?.append(level: level) }
             }
         } catch {
-            if !hidden { soundControl.end() }
+            soundControl.end()
             ErrorLog.record(error, in: "Dictation")
-            fail(error.localizedDescription)
+            lastError = error.localizedDescription
             return
         }
         targetApp = NSWorkspace.shared.frontmostApplication
         levels = Array(repeating: 0, count: Self.levelCount)
-        if hidden {
-            hiddenRecording?.microphone = microphone
-        } else {
-            SoundEffects.shared.play(.start)
-            setPhase(.recording)
-        }
-    }
-
-    /// The shortcut key was held long enough: the hidden recording becomes
-    /// an ordinary one, with everything it has heard so far.
-    private func revealRecording() {
-        guard let hidden = hiddenRecording else { return }
-        hiddenRecording = nil
-        lastError = hidden.failure
-        lastTextIsOnClipboard = false
-        if hidden.needsMicrophone { MicrophoneAccess.recover() }
-        guard hidden.failure == nil, !hidden.needsMicrophone else { return }
-        soundControl.begin(microphone: hidden.microphone)
         SoundEffects.shared.play(.start)
         setPhase(.recording)
-    }
-
-    /// The shortcut key was only tapped: drops the hidden recording.
-    private func discardHiddenRecording() {
-        guard let hidden = hiddenRecording else { return }
-        hiddenRecording = nil
-        if hidden.failure == nil { _ = recorder.stop() }
     }
 
     private func cancelRecording() {
@@ -183,7 +130,7 @@ final class DictationController {
         guard phase == .recording else { return }
         let recording = recorder.stop()
         endSound()
-        guard recording.duration >= Self.minimumDuration else {
+        guard !recording.samples.isEmpty, recording.sampleRate > 0 else {
             setPhase(.idle)
             return
         }

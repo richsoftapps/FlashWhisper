@@ -18,6 +18,8 @@ nonisolated struct MeetingLiveSegmenter {
         let start: TimeInterval
         /// Whether most of the talk in it came in through the microphone.
         let isUser: Bool
+        /// The next chunk will cover this audio again with more context.
+        let isPreview: Bool
     }
 
     /// Whether the Mac's sound is recorded too. Without it everything is the user.
@@ -25,14 +27,20 @@ nonisolated struct MeetingLiveSegmenter {
 
     private var microphone: [Float] = []
     private var system: [Float] = []
+    /// First unread sample in both buffers.
+    private var head = 0
     /// Samples already given out or dropped.
     private var consumed = 0
+    /// Whole frames classified but not yet consumed.
+    private var kinds: [Kind] = []
+    private var previewed = 0
 
     private static let frame = Int(MeetingAudio.sampleRate * MeetingSpeaking.frameSeconds)
     /// In frames, which are tenths of a second.
-    private static let shortest = 30
-    private static let longest = 200
-    private static let pause = 6
+    private static let previewInterval = 15
+    private static let shortest = 10
+    private static let longest = 45
+    private static let pause = 4
     private static let turn = 8
     /// Less talk than this is a cough, not a sentence.
     private static let leastSpeech = 4
@@ -49,34 +57,44 @@ nonisolated struct MeetingLiveSegmenter {
         }
     }
 
-    /// The next piece, or `nil` if what is waiting does not end yet.
-    /// - Parameter flush: Gives out what is waiting even so: the recording is over.
+    /// The next preview or completed piece, if enough new audio has arrived.
+    /// - Parameter flush: Finish the current phrase when recording is paused.
     mutating func next(flush: Bool = false) -> Chunk? {
         while true {
             align(flush: flush)
-            let kinds = kinds()
+            classifyNewFrames()
             // Silence before the talk is not part of it.
             let lead = kinds.prefix { $0 == .silence }.count
             if lead > 2 {
                 drop(lead - 2)
                 continue
             }
-            guard let cut = cut(in: kinds, flush: flush) else { return nil }
+            let boundary = cut(in: kinds, flush: flush)
+            // Show speech as it arrives, but keep the samples for a better
+            // reading at the next pause or speaker change.
+            if boundary == nil, kinds.count < previewed + Self.previewInterval { return nil }
+            let cut = boundary ?? kinds.count
             let mine = kinds[..<cut].count { $0 == .user }
             let theirs = kinds[..<cut].count { $0 == .others }
+            guard mine + theirs >= Self.leastSpeech else {
+                guard boundary != nil else { return nil }
+                drop(cut)
+                continue
+            }
             let count = min(cut * Self.frame, usable)
             let start = Double(consumed) / MeetingAudio.sampleRate
-            var samples = Array(microphone[..<count])
+            var samples = Array(microphone[head..<(head + count)])
             if hasSystemAudio {
                 for index in 0..<count {
-                    samples[index] = min(max(samples[index] + system[index], -1), 1)
+                    samples[index] = min(max(samples[index] + system[head + index], -1), 1)
                 }
             }
-            drop(cut)
-            if mine + theirs >= Self.leastSpeech {
-                return Chunk(samples: samples, start: start, isUser: mine >= theirs)
+            if boundary == nil {
+                previewed = cut
+            } else {
+                drop(cut)
             }
-            if flush, usable < Self.frame { return nil }
+            return Chunk(samples: samples, start: start, isUser: mine >= theirs, isPreview: boundary == nil)
         }
     }
 
@@ -112,21 +130,30 @@ nonisolated struct MeetingLiveSegmenter {
             }
             if length >= Self.longest {
                 // Nobody stopped for breath: cut where it was quietest.
-                return quietest(from: Self.longest - 50, to: Self.longest)
+                return quietest(from: Self.longest - 10, to: Self.longest)
             }
         }
         if flush, !kinds.isEmpty { return kinds.count }
         return nil
     }
 
-    private func kinds() -> [Kind] {
-        let count = usable / Self.frame
-        return (0..<count).map { index in
-            let range = index * Self.frame..<(index + 1) * Self.frame
+    private func frameRange(_ index: Int) -> Range<Int> {
+        let start = head + index * Self.frame
+        return start..<(start + Self.frame)
+    }
+
+    private mutating func classifyNewFrames() {
+        // Polling for a preview should only measure the newly arrived audio.
+        let count = min(usable / Self.frame, Self.longest)
+        for index in kinds.count..<count {
+            let range = frameRange(index)
             let mine = Self.rms(microphone[range])
             let theirs = hasSystemAudio ? Self.rms(system[range]) : 0
-            if MeetingSpeaking.isMicrophone(microphone: mine, system: theirs) { return .user }
-            return theirs > MeetingSpeaking.voiceLevel ? .others : .silence
+            if MeetingSpeaking.isMicrophone(microphone: mine, system: theirs) {
+                kinds.append(.user)
+            } else {
+                kinds.append(theirs > MeetingSpeaking.voiceLevel ? .others : .silence)
+            }
         }
     }
 
@@ -134,7 +161,7 @@ nonisolated struct MeetingLiveSegmenter {
         var best = last
         var lowest = Float.infinity
         for index in first..<last {
-            let range = index * Self.frame..<(index + 1) * Self.frame
+            let range = frameRange(index)
             let level = Self.rms(microphone[range]) + (hasSystemAudio ? Self.rms(system[range]) : 0)
             if level < lowest {
                 lowest = level
@@ -148,26 +175,32 @@ nonisolated struct MeetingLiveSegmenter {
     /// for a while, as when its output device changes.
     private mutating func align(flush: Bool) {
         guard hasSystemAudio else { return }
-        let limit = flush ? 0 : Int(MeetingAudio.sampleRate * 3)
-        if microphone.count > system.count + limit {
+        // A stalled track should not hold up the other side's first preview.
+        let gap = flush ? 1 : Self.previewInterval * Self.frame
+        if microphone.count - system.count >= gap {
             system.append(contentsOf: repeatElement(0, count: microphone.count - system.count))
-        } else if system.count > microphone.count + limit {
+        } else if system.count - microphone.count >= gap {
             microphone.append(contentsOf: repeatElement(0, count: system.count - microphone.count))
         }
     }
 
     /// How much there is of both sides: only that is looked at.
     private var usable: Int {
-        hasSystemAudio ? min(microphone.count, system.count) : microphone.count
+        (hasSystemAudio ? min(microphone.count, system.count) : microphone.count) - head
     }
 
     private mutating func drop(_ frames: Int) {
         let count = min(frames * Self.frame, usable)
-        microphone.removeFirst(count)
-        if hasSystemAudio {
-            system.removeFirst(count)
-        }
         consumed += count
+        head += count
+        kinds.removeFirst(frames)
+        previewed = 0
+        // Move the unread tail only once at least half of each buffer is spent.
+        if head >= max(microphone.count, system.count) - head {
+            microphone.removeFirst(head)
+            if hasSystemAudio { system.removeFirst(head) }
+            head = 0
+        }
     }
 
     private static func rms(_ samples: ArraySlice<Float>) -> Float {

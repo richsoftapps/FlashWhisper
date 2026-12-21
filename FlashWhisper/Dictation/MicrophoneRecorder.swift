@@ -47,8 +47,9 @@ nonisolated final class MicrophoneRecorder: @unchecked Sendable {
         }
         let engine = AVAudioEngine()
         let input = engine.inputNode
-        if let device {
-            // Before the format is read: it is the device's.
+        // Setting the device can reconfigure the engine. Leave the current
+        // input alone when it already matches the selected microphone.
+        if let device, input.auAudioUnit.deviceID != device {
             try? input.auAudioUnit.setDeviceID(device)
         }
         // The hardware side of the node, which is what a tap has to match;

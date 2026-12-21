@@ -24,14 +24,7 @@ nonisolated struct VocabularyReplacer: Sendable {
     var isEmpty: Bool { rules.isEmpty }
 
     init(rules: [Rule]) {
-        var seen = Set<String>()
-        // Longest term first, so "super whisper pro" wins over "super whisper"
-        // where both match. Of two rules for the same term, the first is kept.
-        let usable = rules
-            .map { Rule(term: Self.collapsingWhitespace($0.term), replacement: $0.replacement) }
-            .filter { !$0.term.isEmpty && seen.insert(Self.key(for: $0.term)).inserted }
-            .sorted { $0.term.count > $1.term.count }
-
+        let usable = Self.orderedRules(rules)
         let pattern = usable.map { "(" + Self.pattern(for: $0.term) + ")" }.joined(separator: "|")
         let regex = usable.isEmpty ? nil : try? NSRegularExpression(pattern: pattern, options: .caseInsensitive)
         self.regex = regex
@@ -98,6 +91,26 @@ nonisolated struct VocabularyReplacer: Sendable {
     }
 
     // MARK: Pattern
+
+    /// Longer terms win. Count each term once and keep input order within a length.
+    private static func orderedRules(_ rules: [Rule]) -> [Rule] {
+        var seen = Set<String>()
+        var byLength: [Int: [Rule]] = [:]
+        var longest = 0
+        for rule in rules {
+            let term = collapsingWhitespace(rule.term)
+            guard !term.isEmpty, seen.insert(term.lowercased()).inserted else { continue }
+            let length = term.count
+            longest = max(longest, length)
+            byLength[length, default: []].append(Rule(term: term, replacement: rule.replacement))
+        }
+        var ordered: [Rule] = []
+        ordered.reserveCapacity(seen.count)
+        for length in stride(from: longest, through: 1, by: -1) {
+            if let group = byLength[length] { ordered.append(contentsOf: group) }
+        }
+        return ordered
+    }
 
     /// Letters and digits of scripts that separate words with spaces. Chinese,
     /// Japanese, Thai and similar scripts do not, and Korean attaches particles

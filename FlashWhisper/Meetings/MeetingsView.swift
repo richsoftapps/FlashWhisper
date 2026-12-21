@@ -213,7 +213,7 @@ private struct MeetingRecorderCard: View {
             .background(.primary.opacity(0.05), in: RoundedRectangle(cornerRadius: 12))
 
             if meetings.isLiveTranscriptOn {
-                MeetingLiveTranscript(lines: meetings.liveLines)
+                MeetingLiveTranscript()
             }
 
             if meetings.recordsSystemAudio {
@@ -329,34 +329,21 @@ private struct MeetingLegend: View {
 
 /// What has been said so far, with the newest at the bottom and in view.
 private struct MeetingLiveTranscript: View {
-    let lines: [MeetingController.LiveLine]
+    @Environment(MeetingController.self) private var meetings
 
     var body: some View {
+        let lines = meetings.liveLines
+        let draft = meetings.liveDraft
         ScrollViewReader { proxy in
             ScrollView {
-                VStack(alignment: .leading, spacing: 12) {
-                    if lines.isEmpty {
+                LazyVStack(alignment: .leading, spacing: 12) {
+                    if lines.isEmpty, draft == nil {
                         Text("Listening…")
                             .font(.callout)
                             .foregroundStyle(.tertiary)
                     }
-                    ForEach(lines) { line in
-                        VStack(alignment: .leading, spacing: 2) {
-                            HStack(spacing: 6) {
-                                Text(line.isUser ? "You" : "Others")
-                                    .font(.caption.weight(.semibold))
-                                    .foregroundStyle(line.isUser ? Color.accentColor : .green)
-                                Text(verbatim: Self.time(line.start))
-                                    .font(.caption)
-                                    .monospacedDigit()
-                                    .foregroundStyle(.tertiary)
-                            }
-                            Text(verbatim: line.text)
-                                .textSelection(.enabled)
-                                .fixedSize(horizontal: false, vertical: true)
-                        }
-                        .id(line.id)
-                    }
+                    ForEach(lines) { line in row(line) }
+                    if let draft { row(draft) }
                     Color.clear.frame(height: 1).id(Self.bottom)
                 }
                 .frame(maxWidth: .infinity, alignment: .leading)
@@ -364,11 +351,28 @@ private struct MeetingLiveTranscript: View {
             }
             .frame(height: 200)
             .background(.primary.opacity(0.03), in: RoundedRectangle(cornerRadius: 12))
-            .onChange(of: lines) {
+            .onChange(of: draft ?? lines.last) {
                 withAnimation(.easeOut(duration: 0.2)) {
                     proxy.scrollTo(Self.bottom, anchor: .bottom)
                 }
             }
+        }
+    }
+
+    private func row(_ line: MeetingController.LiveLine) -> some View {
+        VStack(alignment: .leading, spacing: 2) {
+            HStack(spacing: 6) {
+                Text(line.isUser ? "You" : "Others")
+                    .font(.caption.weight(.semibold))
+                    .foregroundStyle(line.isUser ? Color.accentColor : .green)
+                Text(verbatim: Self.time(line.start))
+                    .font(.caption)
+                    .monospacedDigit()
+                    .foregroundStyle(.tertiary)
+            }
+            Text(verbatim: line.text)
+                .textSelection(.enabled)
+                .fixedSize(horizontal: false, vertical: true)
         }
     }
 
@@ -438,11 +442,17 @@ private struct MeetingHistory: View {
 
     private var days: [(day: Date, files: [ImportedFile])] {
         let term = search.trimmingCharacters(in: .whitespaces)
-        let shown = term.isEmpty ? files : files.filter {
-            $0.title.localizedCaseInsensitiveContains(term) || $0.transcript.localizedCaseInsensitiveContains(term)
+        let calendar = Calendar.current
+        var days: [(day: Date, files: [ImportedFile])] = []
+        // The query already returns newest first, so each day's files are adjacent.
+        for file in files {
+            guard term.isEmpty || file.title.localizedCaseInsensitiveContains(term)
+                || file.transcript.localizedCaseInsensitiveContains(term) else { continue }
+            let day = calendar.startOfDay(for: file.importedAt)
+            if days.last?.day != day { days.append((day, [])) }
+            days[days.count - 1].files.append(file)
         }
-        let grouped = Dictionary(grouping: shown) { Calendar.current.startOfDay(for: $0.importedAt) }
-        return grouped.keys.sorted(by: >).map { ($0, grouped[$0] ?? []) }
+        return days
     }
 
     var body: some View {
@@ -596,6 +606,6 @@ private struct MeetingDetail: View {
     }
 
     var body: some View {
-        ImportDetailView(job: importer.jobs.first { $0.id == id }, file: files.first, onBack: onBack)
+        ImportDetailView(job: importer.job(withID: id), file: files.first, onBack: onBack)
     }
 }
