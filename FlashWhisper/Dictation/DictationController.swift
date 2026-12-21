@@ -22,6 +22,7 @@ final class DictationController {
     private(set) var phase: Phase = .idle
     /// Recent microphone levels from 0 to 1, oldest first, for the waveform.
     private(set) var levels: [Float] = Array(repeating: 0, count: DictationController.levelCount)
+    private(set) var noMicrophoneSignal = false
     /// Why the last dictation produced no text, until the next one starts.
     private(set) var lastError: String?
     /// Set when the last text could not be typed and was left on the clipboard.
@@ -34,6 +35,7 @@ final class DictationController {
     @ObservationIgnored private let modelContainer: ModelContainer
     @ObservationIgnored private let keyMonitor = ShortcutMonitor()
     @ObservationIgnored private let recorder = MicrophoneRecorder()
+    @ObservationIgnored private var meterTask: Task<Void, Never>?
     @ObservationIgnored private let overlay = RecordingOverlay()
     @ObservationIgnored private let soundControl = RecordingSoundControl()
     /// The app that was in front when the current recording started.
@@ -96,9 +98,7 @@ final class DictationController {
         // Before the start sound, which would count as something playing.
         soundControl.begin(microphone: microphone)
         do {
-            try recorder.start(device: microphone) { [weak self] level in
-                Task { @MainActor [weak self] in self?.append(level: level) }
-            }
+            try recorder.start(device: microphone)
         } catch {
             soundControl.end()
             ErrorLog.record(error, in: "Dictation")
@@ -109,6 +109,7 @@ final class DictationController {
         levels = Array(repeating: 0, count: Self.levelCount)
         SoundEffects.shared.play(.start)
         setPhase(.recording)
+        startMeter()
     }
 
     private func cancelRecording() {
@@ -194,14 +195,58 @@ final class DictationController {
             ?? SettingsDefault.autocapitalizeInsert
     }
 
-    private func append(level: Float) {
-        guard phase == .recording else { return }
-        // Speech RMS is small; the square root spreads it over the bar height.
-        levels.removeFirst()
-        levels.append(min(1, level.squareRoot() * 1.8))
+    private func startMeter() {
+        meterTask = Task { [weak self] in
+            var lastInput = ContinuousClock.now
+            var hasReceivedSignal = false
+            var retried = false
+            while !Task.isCancelled {
+                try? await Task.sleep(for: .milliseconds(50))
+                guard !Task.isCancelled, let self, phase == .recording else { return }
+                let now = ContinuousClock.now
+                let incoming = recorder.takeLevels(limit: Self.levelCount)
+                if !incoming.isEmpty {
+                    // Map -65…-5 dBFS onto the bars, including quiet speech.
+                    let bars = incoming.map { rms -> Float in
+                        let decibels = 20 * log10(max(rms, 1e-6))
+                        return min(1, max(0, (decibels + 65) / 60))
+                    }
+                    levels = Array(levels.dropFirst(bars.count)) + bars
+                    // Once the input is working, silence is a normal pause.
+                    if hasReceivedSignal || incoming.contains(where: { $0 > 0 }) {
+                        hasReceivedSignal = true
+                        lastInput = now
+                        if noMicrophoneSignal { noMicrophoneSignal = false }
+                    }
+                }
+
+                // An engine can start successfully but deliver no buffers, or
+                // only digital zeros. Never restart on quiet speech or a pause.
+                let stalled = now - lastInput
+                if !retried, stalled >= .milliseconds(800) {
+                    do {
+                        retried = try recorder.restartIfStalled()
+                        if retried { hasReceivedSignal = false }
+                    } catch {
+                        ErrorLog.record(error, in: "Dictation")
+                        lastError = error.localizedDescription
+                        noMicrophoneSignal = true
+                        return
+                    }
+                }
+                if !noMicrophoneSignal, stalled >= .milliseconds(1600) {
+                    noMicrophoneSignal = true
+                }
+            }
+        }
     }
 
     private func setPhase(_ newPhase: Phase) {
+        if newPhase != .recording {
+            meterTask?.cancel()
+            meterTask = nil
+            noMicrophoneSignal = false
+        }
         phase = newPhase
         overlay.update(for: self)
     }

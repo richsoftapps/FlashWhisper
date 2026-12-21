@@ -27,8 +27,14 @@ struct DictateTile: View {
                     ShortcutKeycaps(shortcut: shortcut)
                 }
             case .recording:
-                Waveform(levels: dictation.levels, color: .accentColor)
-                    .frame(width: 72, height: 22)
+                if dictation.noMicrophoneSignal {
+                    Image(systemName: "mic.slash")
+                        .accessibilityLabel("No microphone signal")
+                        .help("No microphone signal")
+                } else {
+                    Waveform(levels: dictation.levels, color: .accentColor)
+                        .frame(width: 72, height: 22)
+                }
             case .transcribing:
                 ProgressView().controlSize(.small)
             }

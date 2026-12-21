@@ -72,8 +72,13 @@ private struct RecordingOverlayView: View {
     private var classic: some View {
         VStack(spacing: 0) {
             Group {
-                if controller.phase == .recording {
+                if controller.noMicrophoneSignal {
+                    Label("No microphone signal", systemImage: "mic.slash")
+                        .foregroundStyle(.white.opacity(0.8))
+                } else if controller.phase == .recording {
                     Waveform(levels: controller.levels, color: .white.opacity(0.55), barWidth: 2)
+                        .padding(.horizontal, 16)
+                        .padding(.vertical, 8)
                 } else {
                     ProgressView()
                         .controlSize(.small)
@@ -127,8 +132,14 @@ private struct RecordingOverlayView: View {
 
     private var mini: some View {
         Group {
-            if controller.phase == .recording {
+            if controller.noMicrophoneSignal {
+                Image(systemName: "mic.slash")
+                    .foregroundStyle(.white)
+                    .accessibilityLabel("No microphone signal")
+            } else if controller.phase == .recording {
                 Waveform(levels: controller.levels, barCount: 12)
+                    .padding(.horizontal, 8)
+                    .padding(.vertical, 4)
             } else {
                 ProgressView()
                     .controlSize(.small)
@@ -153,18 +164,20 @@ struct Waveform: View {
 
     var body: some View {
         GeometryReader { geometry in
-            HStack(alignment: .center, spacing: 2) {
-                ForEach(Array(levels.suffix(barCount).enumerated()), id: \.offset) { _, level in
+            // Keep the newest levels visible even in the narrow Home tile.
+            let gap: CGFloat = 2
+            let capacity = Int((geometry.size.width + gap) / ((barWidth ?? 2) + gap))
+            let visible = levels.suffix(min(barCount, max(1, capacity)))
+            HStack(alignment: .center, spacing: gap) {
+                ForEach(Array(visible.enumerated()), id: \.offset) { _, level in
                     Capsule()
                         .fill(color)
-                        .frame(width: barWidth, height: max(2, CGFloat(level) * geometry.size.height))
+                        .frame(width: barWidth, height: 2 + CGFloat(level) * max(0, geometry.size.height - 2))
                         .frame(maxWidth: .infinity)
                 }
             }
             .frame(maxWidth: .infinity, maxHeight: .infinity)
         }
-        .padding(.horizontal, 16)
-        .padding(.vertical, 8)
         .animation(.linear(duration: 0.05), value: levels)
     }
 }
