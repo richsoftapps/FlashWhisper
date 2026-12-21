@@ -3,6 +3,7 @@
 //  FlashWhisper
 //
 
+import Accelerate
 import AVFoundation
 import Foundation
 
@@ -78,19 +79,59 @@ nonisolated enum ImportedAudioStore {
             guard (try? file.read(into: buffer)) != nil, buffer.frameLength > 0,
                   let channel = buffer.floatChannelData?[0] else { break }
             // The first channel is enough for speech.
-            for frame in 0..<Int(buffer.frameLength) {
-                let bar = min((position + frame) * waveformBarCount / length, waveformBarCount - 1)
-                peaks[bar] = max(peaks[bar], abs(channel[frame]))
-            }
+            addPeaks(of: channel, count: Int(buffer.frameLength), at: position, of: length, to: &peaks)
             position += Int(buffer.frameLength)
         }
         guard !Task.isCancelled else { return Data() }
+        let data = waveformData(peaks)
+        try? data.write(to: kept, options: .atomic)
+        return data
+    }
+
+    /// Keeps the waveform of the audio at `url`, worked out from samples of
+    /// it that are in memory anyway. An import has just decoded the whole
+    /// file for the model; drawing from that costs a few milliseconds, where
+    /// decoding the file again when it is first opened costs seconds.
+    static func keepWaveform(of samples: [Float], forAudioAt url: URL) {
+        let kept = waveformURL(for: url)
+        guard !samples.isEmpty, !FileManager.default.fileExists(atPath: kept.path(percentEncoded: false)) else { return }
+        var peaks = [Float](repeating: 0, count: waveformBarCount)
+        samples.withUnsafeBufferPointer { buffer in
+            guard let base = buffer.baseAddress else { return }
+            addPeaks(of: base, count: buffer.count, at: 0, of: buffer.count, to: &peaks)
+        }
+        // The import can have been removed meanwhile, and its audio with it.
+        guard FileManager.default.fileExists(atPath: url.path(percentEncoded: false)) else { return }
+        try? waveformData(peaks).write(to: kept, options: .atomic)
+    }
+
+    /// Raises `peaks` to the loudest of `count` samples, which start at
+    /// `position` in audio that is `length` samples long. One call to the
+    /// vector library per bar, not one comparison per sample: an hour of
+    /// audio is a hundred million samples, which a loop takes seconds over
+    /// in a build that is not optimized.
+    private static func addPeaks(
+        of samples: UnsafePointer<Float>, count: Int, at position: Int, of length: Int, to peaks: inout [Float]
+    ) {
+        let bars = peaks.count
+        var index = 0
+        while index < count {
+            let bar = min((position + index) * bars / length, bars - 1)
+            // Where the next bar starts, counted from `position`.
+            let nextBar = ((bar + 1) * length + bars - 1) / bars - position
+            let end = bar == bars - 1 ? count : min(count, max(nextBar, index + 1))
+            var peak: Float = 0
+            vDSP_maxmgv(samples + index, 1, &peak, vDSP_Length(end - index))
+            peaks[bar] = max(peaks[bar], peak)
+            index = end
+        }
+    }
+
+    private static func waveformData(_ peaks: [Float]) -> Data {
         // Near silence stays low instead of being blown up.
         let loudest = max(peaks.max() ?? 0, 0.05)
         // Speech is mostly quiet; the square root keeps it visible.
-        let data = Data(peaks.map { UInt8((min($0 / loudest, 1).squareRoot() * 255).rounded()) })
-        try? data.write(to: kept, options: .atomic)
-        return data
+        return Data(peaks.map { UInt8((min($0 / loudest, 1).squareRoot() * 255).rounded()) })
     }
 
     private static func waveformURL(for audio: URL) -> URL {

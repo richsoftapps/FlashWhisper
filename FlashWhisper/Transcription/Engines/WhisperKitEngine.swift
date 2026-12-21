@@ -107,6 +107,14 @@ private actor WhisperKitTranscriber: Transcriber {
         )
         onProgress(TranscriptionUpdate(fraction: 0, text: ""))
 
+        // Left at WhisperKit's defaults for speed, on purpose. Measured on
+        // an M4 Pro with ten minutes of speech (WhisperKit 1.1.1, 2026-12):
+        // about 24 times real time as it is, with the Neural Engine running
+        // both the encoder and the decoder. Splitting the audio at pauses
+        // and decoding the pieces at once (`chunkingStrategy = .vad`, 4 or
+        // 16 workers) came to the same, because the Neural Engine takes
+        // them one at a time. The GPU for either part was slower (8 to 14
+        // times), and the uncompressed model was no faster.
         var decoding = DecodingOptions()
         decoding.language = options.language
         decoding.detectLanguage = options.language == nil
