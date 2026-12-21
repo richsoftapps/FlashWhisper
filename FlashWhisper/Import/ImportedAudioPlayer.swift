@@ -6,7 +6,7 @@
 import AVFoundation
 import Observation
 
-/// Plays the kept audio of one imported file.
+/// Plays one saved recording at a time.
 @Observable
 final class ImportedAudioPlayer {
     static let rates: [Float] = [0.5, 0.75, 1, 1.25, 1.5, 1.75, 2]
@@ -24,8 +24,9 @@ final class ImportedAudioPlayer {
     /// before the first one. Changes only when playback crosses a marker, so
     /// views that read it are not redrawn on every tick.
     private(set) var activeMarker: Int?
-    /// Whether a file is loaded.
-    private(set) var isLoaded = false
+    /// Only the row for this recording should show Pause.
+    private(set) var url: URL?
+    var isLoaded: Bool { url != nil }
 
     /// Start times to follow with `activeMarker`, in ascending order.
     @ObservationIgnored var markers: [TimeInterval] = [] {
@@ -33,7 +34,6 @@ final class ImportedAudioPlayer {
     }
 
     @ObservationIgnored private var player: AVPlayer?
-    @ObservationIgnored private var url: URL?
     @ObservationIgnored private var timeObserver: Any?
     @ObservationIgnored private var endObserver: (any NSObjectProtocol)?
     /// Seeks the player has not finished. While there are any, its reported
@@ -60,20 +60,22 @@ final class ImportedAudioPlayer {
         let player = AVPlayer(playerItem: item)
         timeObserver = player.addPeriodicTimeObserver(
             forInterval: CMTime(value: 1, timescale: 10), queue: .main
-        ) { [weak self] time in
+        ) { [weak self, weak player] time in
             MainActor.assumeIsolated {
-                self?.playerMoved(to: time.seconds)
+                guard let self, let player, self.player === player else { return }
+                self.playerMoved(to: time.seconds)
             }
         }
         endObserver = NotificationCenter.default.addObserver(
             forName: AVPlayerItem.didPlayToEndTimeNotification, object: item, queue: .main
-        ) { [weak self] _ in
+        ) { [weak self, weak player] _ in
             MainActor.assumeIsolated {
-                self?.isPlaying = false
+                guard let self, let player, self.player === player else { return }
+                self.isPlaying = false
+                self.setTime(self.duration)
             }
         }
         self.player = player
-        isLoaded = true
     }
 
     /// Stops playback and lets go of the file.
@@ -91,8 +93,8 @@ final class ImportedAudioPlayer {
         url = nil
         pendingSeeks = 0
         seekTarget = nil
+        pauseTime = nil
         isPlaying = false
-        isLoaded = false
         duration = 0
         setTime(0)
     }

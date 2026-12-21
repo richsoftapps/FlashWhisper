@@ -91,8 +91,7 @@ struct ImportedFileRow: View {
 
     var body: some View {
         HStack(alignment: .bottom, spacing: 12) {
-            // The row opens the detail screen; the copy button sits beside
-            // that area, not inside it, so it keeps its own clicks.
+            // Keep the playback and copy buttons outside the detail link.
             Button(action: onOpen) {
                 VStack(alignment: .leading, spacing: 8) {
                     Text(verbatim: file.title)
@@ -157,6 +156,11 @@ struct ImportedFileRow: View {
             }
             .buttonStyle(.plain)
 
+            RecordingPlayButton(
+                url: ImportedAudioStore.url(forFileNamed: file.audioFileName),
+                duration: file.duration,
+                isHovered: isHovered
+            )
             if !file.transcript.isEmpty {
                 CopyButton(text: copyText)
             }
@@ -187,8 +191,6 @@ struct ImportedFileRow: View {
     }
 }
 
-/// Copies a transcript to the clipboard straight from a list row, and shows a
-/// checkmark for a moment to confirm it.
 /// The kind of a recording in its row: a small icon close to its name.
 struct RecordingKindLabelStyle: LabelStyle {
     func makeBody(configuration: Configuration) -> some View {
@@ -201,6 +203,50 @@ struct RecordingKindLabelStyle: LabelStyle {
     }
 }
 
+/// Plays a recording directly from its history row, including ones without text.
+struct RecordingPlayButton: View {
+    let url: URL?
+    let duration: TimeInterval
+    let isHovered: Bool
+
+    @Environment(ImportedAudioPlayer.self) private var player
+    @State private var missingURL: URL?
+
+    var body: some View {
+        if let url, missingURL != url {
+            let playing = isHovered && player.url == url && player.isPlaying
+            Button {
+                guard checkFile(url) else { return }
+                player.load(url, duration: duration)
+                player.togglePlayback()
+            } label: {
+                Image(systemName: playing ? "pause.fill" : "play.fill")
+                    .font(.callout)
+                    .foregroundStyle(playing ? AnyShapeStyle(Color.accentColor) : AnyShapeStyle(.secondary))
+                    .frame(width: 22, height: 22)
+                    .contentShape(Rectangle())
+            }
+            .buttonStyle(.plain)
+            .help(playing ? "Pause" : "Play")
+            .accessibilityLabel(playing ? "Pause" : "Play")
+            // Keep the text and Copy button in place when the pointer enters.
+            .opacity(isHovered ? 1 : 0)
+            .allowsHitTesting(isHovered)
+            .disabled(!isHovered)
+            .onAppear { _ = checkFile(url) }
+        }
+    }
+
+    // Retention can remove a meeting's audio while its filename stays in history.
+    private func checkFile(_ url: URL) -> Bool {
+        if FileManager.default.fileExists(atPath: url.path(percentEncoded: false)) { return true }
+        if player.url == url { player.unload() }
+        missingURL = url
+        return false
+    }
+}
+
+/// Copies the transcript and briefly shows a checkmark.
 struct CopyButton: View {
     /// The text to copy, read only when the button is clicked.
     var text: () -> String

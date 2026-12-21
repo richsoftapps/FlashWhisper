@@ -187,6 +187,8 @@ private struct HomeHistory: View {
 
     @Environment(\.modelContext) private var modelContext
     @Environment(SpeakerAnalysisController.self) private var speakers
+    /// All rows share one player. Scrolling a row away doesn't stop the audio.
+    @State private var player = ImportedAudioPlayer()
     @Query(sort: \Dictation.createdAt, order: .reverse) private var dictations: [Dictation]
     @Query(sort: \ImportedFile.importedAt, order: .reverse) private var files: [ImportedFile]
     /// Both kinds in one list.
@@ -210,6 +212,9 @@ private struct HomeHistory: View {
                             DictationRow(dictation: dictation) {
                                 onOpenDictation(dictation)
                             } onDelete: {
+                                if player.url == DictationAudioStore.url(forFileNamed: dictation.audioFileName) {
+                                    player.unload()
+                                }
                                 speakers.cancel(dictation)
                                 dictation.delete()
                             }
@@ -217,6 +222,9 @@ private struct HomeHistory: View {
                             ImportedFileRow(file: file) {
                                 onOpen(file.stableID)
                             } onDelete: {
+                                if player.url == ImportedAudioStore.url(forFileNamed: file.audioFileName) {
+                                    player.unload()
+                                }
                                 speakers.cancel(file)
                                 ImportedAudioStore.delete(fileNamed: file.audioFileName)
                                 modelContext.delete(file)
@@ -231,6 +239,8 @@ private struct HomeHistory: View {
                     .frame(maxWidth: .infinity)
                     .padding(.top, 10)
             }
+            .environment(player)
+            .onDisappear { player.unload() }
         }
     }
 }

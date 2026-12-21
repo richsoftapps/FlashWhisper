@@ -108,8 +108,7 @@ struct DictationRow: View {
 
     var body: some View {
         HStack(alignment: .bottom, spacing: 12) {
-            // The row opens the detail screen; the copy button sits beside
-            // that area, not inside it, so it keeps its own clicks.
+            // Keep the playback and copy buttons outside the detail link.
             Button(action: onOpen) {
                 VStack(alignment: .leading, spacing: 8) {
                     if dictation.text.isEmpty {
@@ -130,6 +129,11 @@ struct DictationRow: View {
             }
             .buttonStyle(.plain)
 
+            RecordingPlayButton(
+                url: DictationAudioStore.url(forFileNamed: dictation.audioFileName),
+                duration: dictation.duration,
+                isHovered: isHovered
+            )
             if !dictation.text.isEmpty {
                 CopyButton { dictation.textWithSpeakers }
             }
