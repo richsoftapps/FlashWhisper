@@ -175,6 +175,7 @@ final class SpeechModelManager {
             } catch {
                 // Clear the partial download either way, so a retry starts clean.
                 try? await engine.delete(model)
+                if !Task.isCancelled { ErrorLog.record(error, in: "Model download") }
                 result = Task.isCancelled ? .notInstalled : .failed(message: error.localizedDescription)
             }
             guard let self else { return }
@@ -416,13 +417,14 @@ final class SpeechModelManager {
             let transcriber = try await task.value
             // Another model may have been chosen while this one was loading.
             if loaded?.task == task {
-                loadState = .loaded
                 // Next in line, so that it does not compete with this load.
                 Task { await SpeakerDiarizer.shared.preload() }
+                loadState = .loaded
             }
             return transcriber
         } catch {
             if loaded?.task == task {
+                ErrorLog.record(error, in: "Model load")
                 loaded = nil
                 loadState = .failed(message: error.localizedDescription)
             }

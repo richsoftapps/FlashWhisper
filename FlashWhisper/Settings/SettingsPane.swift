@@ -13,11 +13,10 @@ enum SettingsPane: Identifiable {
     case shortcuts
     case application
     case models
-    case advanced
 
     var id: Self { self }
 
-    /// Sidebar sections, top to bottom. `advanced` is shown separately below them.
+    /// Sidebar sections, top to bottom.
     static let groups: [[SettingsPane]] = [
         [.dictation, .meetings],
         [.appearance, .sound, .shortcuts],
@@ -33,7 +32,6 @@ enum SettingsPane: Identifiable {
         case .shortcuts: "Shortcuts"
         case .application: "Application"
         case .models: "Models"
-        case .advanced: "Advanced"
         }
     }
 
@@ -46,7 +44,6 @@ enum SettingsPane: Identifiable {
         case .shortcuts: "keyboard.fill"
         case .application: "macwindow"
         case .models: "cpu"
-        case .advanced: "slider.horizontal.3"
         }
     }
 }

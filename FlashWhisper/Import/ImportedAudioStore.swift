@@ -19,6 +19,14 @@ nonisolated enum ImportedAudioStore {
         name.isEmpty ? nil : directory.appending(path: name)
     }
 
+    /// Location of a stored file that is still on disk. The audio of an old
+    /// meeting can be gone while its name stays: see `RecordingCleaner`.
+    static func existingURL(forFileNamed name: String) -> URL? {
+        guard let url = url(forFileNamed: name),
+              FileManager.default.fileExists(atPath: url.path(percentEncoded: false)) else { return nil }
+        return url
+    }
+
     /// Keeps the audio of `source`: a video's audio track is extracted to M4A,
     /// an audio file is copied unchanged.
     /// - Returns: The stored file's name inside `directory`.

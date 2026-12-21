@@ -110,7 +110,7 @@ struct ImportDetailView: View {
                     .disabled(job.state == .pausing)
                 }
             } else if let file {
-                let audioURL = ImportedAudioStore.url(forFileNamed: file.audioFileName)
+                let audioURL = ImportedAudioStore.existingURL(forFileNamed: file.audioFileName)
                 if audioURL != nil {
                     Button {
                         isRetranscribing = true
@@ -198,7 +198,8 @@ struct ImportDetailView: View {
                     }
                     // Speakers are told apart from the kept audio, per timed segment.
                     // Not while paused: resuming replaces the segments' speakers.
-                    if !segments.isEmpty, !file.audioFileName.isEmpty, file.pausedAt == nil {
+                    if !segments.isEmpty, file.pausedAt == nil,
+                       ImportedAudioStore.existingURL(forFileNamed: file.audioFileName) != nil {
                         SpeakerStatusCard(recording: file, speakerCount: speakerCount, editing: actions)
                     }
                     // A file imported before segments were kept has only its text.
