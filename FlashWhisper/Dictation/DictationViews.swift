@@ -44,7 +44,7 @@ struct DictateTile: View {
             case (let shortcut, false)?: "Press \(shortcut.label) and speak"
             case nil: "Set a shortcut in Settings"
             }
-        case .recording: "Listening… Click to finish"
+        case .recording: "Click to finish"
         case .transcribing: "Transcribing…"
         }
     }
