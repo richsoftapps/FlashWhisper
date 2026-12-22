@@ -19,14 +19,7 @@ struct LanguagePicker: View {
     var body: some View {
         let resolved = Self.resolved(selection, for: model)
         Menu {
-            // At the top: the end of a hundred languages is out of sight.
-            Button { editsFavorites = true } label: {
-                Label("Edit Favorites…", systemImage: "star")
-            }
-            Divider()
-            LanguageOptions(model: model, selection: $selection)
-                .pickerStyle(.inline)
-                .labelsHidden()
+            LanguageOptions(model: model, selection: $selection) { editsFavorites = true }
         } label: {
             Self.title(of: resolved)
         }
@@ -71,37 +64,62 @@ private struct FavoriteLanguagesEditor: ViewModifier {
     }
 }
 
-/// The `Picker` of a model's languages, for a menu: inline in one of its own,
-/// or as a submenu.
+/// The languages of a model as the items of a menu, the one in use checked.
+///
+/// Toggles rather than a `Picker`, which cannot have a button between its
+/// options.
 struct LanguageOptions: View {
     let model: SpeechModel?
     /// A BCP-47 code, or empty for auto-detect.
     @Binding var selection: String
+    /// Opens the favorites editor. `nil` leaves the item out, where there is
+    /// no window to show the editor in.
+    var onEditFavorites: (() -> Void)?
 
     @AppStorage(SettingsKey.favoriteLanguages) private var favorites = Favorites()
 
     var body: some View {
-        Picker("Language", selection: Binding { LanguagePicker.resolved(selection, for: model) } set: { selection = $0 }) {
-            Text("Auto-detect").tag("")
-            let groups = groups
-            if !groups.favorites.isEmpty {
-                Section("Favorites") { options(groups.favorites) }
+        let groups = groups
+        option("")
+        if !groups.favorites.isEmpty {
+            Section("Favorites") {
+                options(groups.favorites)
+                editButton
             }
-            if !groups.preferred.isEmpty {
-                Section("Languages of This Mac") { options(groups.preferred) }
+        } else if onEditFavorites != nil {
+            Section { editButton }
+        }
+        if !groups.preferred.isEmpty {
+            Section("Languages of This Mac") { options(groups.preferred) }
+        }
+        if !groups.others.isEmpty {
+            if groups.favorites.isEmpty, groups.preferred.isEmpty {
+                Section { options(groups.others) }
+            } else {
+                Section("Other Languages") { options(groups.others) }
             }
-            if !groups.others.isEmpty {
-                if groups.favorites.isEmpty, groups.preferred.isEmpty {
-                    Section { options(groups.others) }
-                } else {
-                    Section("Other Languages") { options(groups.others) }
-                }
+        }
+    }
+
+    /// Right under the favorites: the end of a hundred languages is out of sight.
+    @ViewBuilder
+    private var editButton: some View {
+        if let onEditFavorites {
+            Button(action: onEditFavorites) {
+                Label("Edit Favorites…", systemImage: "star")
             }
         }
     }
 
     private func options(_ languages: [SpokenLanguage]) -> some View {
-        ForEach(languages) { Text(verbatim: $0.name).tag($0.code) }
+        ForEach(languages) { option($0.code) }
+    }
+
+    private func option(_ code: String) -> some View {
+        // Choosing the one in use again keeps it.
+        Toggle(isOn: Binding { LanguagePicker.resolved(selection, for: model) == code } set: { _ in selection = code }) {
+            LanguagePicker.title(of: code)
+        }
     }
 
     /// Every language of the model, each in one group only.

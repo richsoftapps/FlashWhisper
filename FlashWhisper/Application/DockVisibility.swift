@@ -63,8 +63,10 @@ struct MenuBarContent: View {
                 Picker("Model", selection: Bindable(speechModels).selectedModelID) {
                     ModelPickerOptions(models: installed)
                 }
-                LanguageOptions(model: speechModels.selectedModel, selection: $language)
-                    .disabled(speechModels.selectedModel == nil)
+                Menu("Language") {
+                    LanguageOptions(model: speechModels.selectedModel, selection: $language)
+                }
+                .disabled(speechModels.selectedModel == nil)
             }
         }
         Divider()

@@ -107,14 +107,7 @@ private struct LanguageMenu: View {
         let model = models.selectedModel
         let value = LanguagePicker.title(of: LanguagePicker.resolved(language, for: model))
         SidebarMenu(value: value) {
-            // At the top: the end of a hundred languages is out of sight.
-            Button { editsFavorites = true } label: {
-                Label("Edit Favorites…", systemImage: "star")
-            }
-            Divider()
-            LanguageOptions(model: model, selection: $language)
-                .pickerStyle(.inline)
-                .labelsHidden()
+            LanguageOptions(model: model, selection: $language) { editsFavorites = true }
         } icon: {
             Image(systemName: "globe")
                 .font(.system(size: 12, weight: .medium))
