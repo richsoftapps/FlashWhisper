@@ -80,7 +80,7 @@ struct ImportJobRow: View {
 }
 
 /// A finished import, laid out like a dictation's row so the two read as one
-/// list: its title, or the start of its text if it has none of its own, then
+/// list: its title, unless that is only the date, the start of its text, then
 /// what kind it is and how long.
 struct ImportedFileRow: View {
     let file: ImportedFile
@@ -104,15 +104,12 @@ struct ImportedFileRow: View {
                 Text(file.pausedAt == nil ? "No voice found in recording" : "Transcription paused")
                     .italic()
                     .foregroundStyle(.secondary)
-            } else if isNamedByDate {
+            } else {
+                // Under a title of its own the text comes second.
                 Text(RecordingSnippet.make(file.transcript, matching: searchTerm))
                     .lineLimit(2)
+                    .foregroundStyle(isNamedByDate ? .primary : .secondary)
                     .multilineTextAlignment(.leading)
-            } else if !searchTerm.isEmpty, file.transcript.localizedCaseInsensitiveContains(searchTerm) {
-                // Under a title only to show why a search found it.
-                Text(RecordingSnippet.make(file.transcript, matching: searchTerm))
-                    .foregroundStyle(.secondary)
-                    .lineLimit(1)
             }
             meta(isNamedByDate: isNamedByDate)
         } actions: { isHovered in
