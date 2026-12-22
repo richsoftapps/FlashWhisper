@@ -93,9 +93,7 @@ struct RetranscribeSheet: View {
         } else {
             // Choosing one here puts it in use everywhere, as in Settings.
             Picker("Model", selection: Binding { models.selectedModelID } set: { models.selectedModelID = $0 }) {
-                ForEach(installedModels) { model in
-                    ModelMenuLabel(model: model).tag(Optional(model.id))
-                }
+                ModelPickerOptions(models: installedModels)
             }
             .labelsHidden()
             .fixedSize()
@@ -111,8 +109,6 @@ struct RetranscribeSheet: View {
 
     private var languagePicker: some View {
         LanguagePicker(model: selectedModel, selection: $storedLanguage)
-            .labelsHidden()
-            .fixedSize()
     }
 
     private var languageNote: Text {

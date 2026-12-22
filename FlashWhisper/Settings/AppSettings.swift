@@ -17,6 +17,9 @@ enum SettingsKey {
     nonisolated static func cohereTranscriptMode(for modelID: SpeechModel.ID) -> String {
         "cohereTranscriptMode.\(modelID)"
     }
+    /// `Favorites` of model ids and of BCP-47 language codes.
+    static let favoriteModels = "favoriteModels"
+    static let favoriteLanguages = "favoriteLanguages"
     static let lastDestination = "lastDestination"
     static let importTranscriptLayout = "importTranscriptLayout"
     static let playbackRate = "playbackRate"

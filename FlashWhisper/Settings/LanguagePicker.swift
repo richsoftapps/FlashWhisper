@@ -6,29 +6,55 @@
 import SwiftUI
 
 /// Chooses the spoken language for a model, or lets the model detect it.
-/// The languages the Mac is set to come first: they are the likeliest.
+/// Favorites come first, then the languages the Mac is set to: they are the
+/// likeliest of the rest.
 struct LanguagePicker: View {
     /// The model that will transcribe; its languages are the ones offered.
     let model: SpeechModel?
     /// A BCP-47 code, or empty for auto-detect.
     @Binding var selection: String
 
+    @AppStorage(SettingsKey.favoriteLanguages) private var favorites = Favorites()
+    @State private var editsFavorites = false
+
     var body: some View {
-        Picker("Language", selection: Binding { Self.resolved(selection, for: model) } set: { selection = $0 }) {
-            Text("Auto-detect").tag("")
-            let preferred = preferredLanguages
-            if !preferred.isEmpty {
-                Divider()
-                ForEach(preferred, id: \.code) { language in
-                    Text(verbatim: language.name).tag(language.code)
+        let resolved = Self.resolved(selection, for: model)
+        Menu {
+            Picker("Language", selection: Binding { resolved } set: { selection = $0 }) {
+                Text("Auto-detect").tag("")
+                let groups = groups
+                if !groups.favorites.isEmpty {
+                    Section("Favorites") { options(groups.favorites) }
+                }
+                if !groups.preferred.isEmpty {
+                    Section("Languages of This Mac") { options(groups.preferred) }
+                }
+                if !groups.others.isEmpty {
+                    if groups.favorites.isEmpty, groups.preferred.isEmpty {
+                        Section { options(groups.others) }
+                    } else {
+                        Section("Other Languages") { options(groups.others) }
+                    }
                 }
             }
+            .pickerStyle(.inline)
+            .labelsHidden()
             Divider()
-            ForEach(languages.filter { language in !preferred.contains { $0.code == language.code } }, id: \.code) {
-                Text(verbatim: $0.name).tag($0.code)
+            Button("Edit Favorites…") { editsFavorites = true }
+        } label: {
+            if resolved.isEmpty {
+                Text("Auto-detect")
+            } else {
+                Text(verbatim: SpokenLanguage(code: resolved).name)
             }
         }
+        .fixedSize()
         .disabled(model == nil)
+        .accessibilityLabel("Language")
+        .accessibilityValue(resolved.isEmpty ? Text("Auto-detect") : Text(verbatim: SpokenLanguage(code: resolved).name))
+        .appPopover(isPresented: $editsFavorites) {
+            FavoriteLanguagesEditor(languages: SpokenLanguage.all(of: model), favorites: $favorites)
+        }
     }
 
     /// The stored choice, or auto-detect if the model does not know it.
@@ -36,18 +62,49 @@ struct LanguagePicker: View {
         model?.selectableLanguages.contains(stored) == true ? stored : ""
     }
 
-    /// Languages of the model, by their name in the Mac's language.
-    private var languages: [(code: String, name: String)] {
+    private func options(_ languages: [SpokenLanguage]) -> some View {
+        ForEach(languages) { Text(verbatim: $0.name).tag($0.code) }
+    }
+
+    /// Every language of the model, each in one group only.
+    private var groups: (favorites: [SpokenLanguage], preferred: [SpokenLanguage], others: [SpokenLanguage]) {
+        let (starred, rest) = favorites.split(SpokenLanguage.all(of: model), id: \.code)
+        var seen = Set<String>()
+        let preferred = Locale.preferredLanguages
+            .compactMap { Locale(identifier: $0).language.languageCode?.identifier }
+            .filter { seen.insert($0).inserted }
+            .compactMap { code in rest.first { $0.code == code } }
+        return (starred, preferred, rest.filter { !preferred.contains($0) })
+    }
+}
+
+/// A language a model can transcribe.
+struct SpokenLanguage: Identifiable, Hashable {
+    /// BCP-47.
+    let code: String
+    /// In the Mac's language.
+    let name: String
+
+    var id: String { code }
+
+    init(code: String) {
+        self.code = code
+        name = Locale.current.localizedString(forLanguageCode: code) ?? code
+    }
+
+    /// The languages of `model`, by name.
+    static func all(of model: SpeechModel?) -> [SpokenLanguage] {
         (model?.selectableLanguages ?? [])
-            .map { (code: $0, name: Locale.current.localizedString(forLanguageCode: $0) ?? $0) }
+            .map { SpokenLanguage(code: $0) }
             .sorted { $0.name.localizedStandardCompare($1.name) == .orderedAscending }
     }
 
-    private var preferredLanguages: [(code: String, name: String)] {
-        var seen = Set<String>()
-        let codes = Locale.preferredLanguages
-            .compactMap { Locale(identifier: $0).language.languageCode?.identifier }
-            .filter { seen.insert($0).inserted }
-        return codes.compactMap { code in languages.first { $0.code == code } }
+    /// Also finds a language by its own name for itself, or its code.
+    func matches(_ search: String) -> Bool {
+        let search = search.trimmingCharacters(in: .whitespaces)
+        guard !search.isEmpty else { return true }
+        let ownName = Locale(identifier: code).localizedString(forLanguageCode: code) ?? ""
+        return name.localizedStandardContains(search) || ownName.localizedStandardContains(search)
+            || code.caseInsensitiveCompare(search) == .orderedSame
     }
 }

@@ -6,11 +6,13 @@
 import CohereNanoKit
 import SwiftUI
 
-/// Lists every speech model: download, pick the one to use, delete.
+/// Lists every speech model: download, pick the one to use, star, delete.
+/// The order stays the same, so that a star does not move the row under it.
 struct ModelsSettingsView: View {
     var onShowLicenses: () -> Void
 
     @Environment(SpeechModelManager.self) private var manager
+    @AppStorage(SettingsKey.favoriteModels) private var favorites = Favorites()
     @State private var deleteError: String?
 
     var body: some View {
@@ -24,6 +26,7 @@ struct ModelsSettingsView: View {
                         model: model,
                         state: manager.installState(of: model),
                         isSelected: manager.selectedModelID == model.id,
+                        isFavorite: $favorites[model.id],
                         loadState: manager.loadState,
                         onDownload: { manager.download(model) },
                         onCancel: { manager.cancelDownload(of: model) },
@@ -84,6 +87,7 @@ private struct ModelRow: View {
     let model: SpeechModel
     let state: SpeechModelManager.InstallState
     let isSelected: Bool
+    @Binding var isFavorite: Bool
     /// State of the selected model in memory; only read for the selected row.
     let loadState: SpeechModelManager.LoadState
     var onDownload: () -> Void
@@ -94,6 +98,7 @@ private struct ModelRow: View {
 
     private static let iconSize: CGFloat = 28
     private static let iconSpacing: CGFloat = 12
+    private static let starSize: CGFloat = 20
 
     private var isInUse: Bool { state == .installed && isSelected }
 
@@ -104,7 +109,7 @@ private struct ModelRow: View {
             // the controls on the right line up from row to row.
             if isInUse, model.engineID == CohereEngine.engineID {
                 CohereTranscriptModePicker(model: model)
-                    .padding(.leading, Self.iconSize + Self.iconSpacing)
+                    .padding(.leading, Self.starSize + Self.iconSize + Self.iconSpacing * 2)
             }
         }
         .padding(.horizontal, 16)
@@ -113,6 +118,7 @@ private struct ModelRow: View {
 
     private var summaryLine: some View {
         HStack(spacing: Self.iconSpacing) {
+            FavoriteButton(name: model.name, isFavorite: $isFavorite)
             EngineIcon(engineID: model.engineID, size: Self.iconSize)
             VStack(alignment: .leading, spacing: 2) {
                 Text(verbatim: model.name)

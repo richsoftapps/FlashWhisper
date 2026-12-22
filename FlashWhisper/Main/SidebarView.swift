@@ -176,9 +176,7 @@ private struct CurrentModelRow: View {
             if !installedModels.isEmpty {
                 // Choosing one here puts it in use everywhere, as in Settings.
                 Picker("Transcription Model", selection: Binding { models.selectedModelID } set: { models.selectedModelID = $0 }) {
-                    ForEach(installedModels) { model in
-                        ModelMenuLabel(model: model).tag(Optional(model.id))
-                    }
+                    ModelPickerOptions(models: installedModels)
                 }
                 .pickerStyle(.inline)
                 .labelsHidden()

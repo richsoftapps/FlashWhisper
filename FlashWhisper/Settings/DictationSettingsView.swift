@@ -20,7 +20,7 @@ struct DictationSettingsView: View {
             DictationSettingsCard {
                 DictationSettingsRow(
                     title: "Transcription Model",
-                    help: "The model that turns speech into text, for dictation and imported files. Download more in Models."
+                    help: "The model that turns speech into text, for dictation and imported files. Download more in Models, and star the ones you switch between to have them first in the menu."
                 ) {
                     modelPicker
                 }
@@ -32,8 +32,6 @@ struct DictationSettingsView: View {
                     help: "The language you speak. With Auto-detect the model works it out, which can go wrong in a short dictation."
                 ) {
                     LanguagePicker(model: selectedModel, selection: $language)
-                        .labelsHidden()
-                        .fixedSize()
                 }
             }
 
@@ -76,9 +74,7 @@ struct DictationSettingsView: View {
                     Text("None").tag(models.selectedModelID)
                     Divider()
                 }
-                ForEach(installedModels) { model in
-                    ModelMenuLabel(model: model).tag(Optional(model.id))
-                }
+                ModelPickerOptions(models: installedModels)
             }
             .labelsHidden()
             .fixedSize()
