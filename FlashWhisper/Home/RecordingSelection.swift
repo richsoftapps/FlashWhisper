@@ -156,7 +156,7 @@ private struct SelectableRecordings: ViewModifier {
     let entries: [RecordingEntry]
     @Bindable var selection: RecordingSelection
 
-    @Environment(\.modelContext) private var modelContext
+    @Environment(FileImportController.self) private var importer
     @Environment(SpeakerAnalysisController.self) private var speakers
     @Environment(ImportedAudioPlayer.self) private var player
 
@@ -173,7 +173,7 @@ private struct SelectableRecordings: ViewModifier {
                     let deleted = selection.selected
                     selection.end()
                     for entry in deleted {
-                        entry.delete(from: modelContext, player: player, speakers: speakers)
+                        entry.delete(player: player, speakers: speakers, importer: importer)
                     }
                 }
             } message: {

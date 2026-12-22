@@ -1,0 +1,68 @@
+//
+//  SavedTranscript.swift
+//  FlashWhisper
+//
+
+import Foundation
+import SwiftData
+
+/// A transcript that can be read, corrected, exported or transcribed again
+/// in place. Each kind of recording keeps its own audio and history entry.
+protocol SavedTranscript: SpeakerRecording {
+    var title: String { get set }
+    var recordedAt: Date { get }
+    var duration: TimeInterval { get }
+    var audioFileName: String { get }
+    var transcript: String { get set }
+    var transcriptionModelNames: [String]? { get set }
+    var transcriptionSeconds: TimeInterval { get set }
+    var pausedAt: TimeInterval? { get set }
+    var pausedLanguage: String? { get set }
+    func delete()
+}
+
+extension SavedTranscript {
+    var existingAudioURL: URL? {
+        guard let url = speakerAudioURL, FileManager.default.fileExists(atPath: url.path(percentEncoded: false)) else {
+            return nil
+        }
+        return url
+    }
+
+    var textWithSpeakers: String {
+        let segments = segments
+        guard segments.contains(where: { $0.speaker != nil }) else { return transcript }
+        return SpeakerStyle.labeledTranscript(of: segments, names: speakerNames)
+    }
+}
+
+extension ImportedFile: SavedTranscript {
+    var recordedAt: Date { importedAt }
+
+    func delete() {
+        ImportedAudioStore.delete(fileNamed: audioFileName)
+        modelContext?.delete(self)
+    }
+}
+
+extension Dictation: SavedTranscript {
+    var title: String {
+        get { customTitle ?? String(localized: "Dictation") }
+        set { customTitle = newValue }
+    }
+
+    var recordedAt: Date { createdAt }
+
+    var transcript: String {
+        get { text }
+        set { text = newValue }
+    }
+
+    var transcriptionModelNames: [String]? {
+        get { transcriptionModelName.map { [$0] + (additionalModelNames ?? []) } }
+        set {
+            transcriptionModelName = newValue?.first
+            additionalModelNames = newValue.flatMap { $0.count > 1 ? Array($0.dropFirst()) : nil }
+        }
+    }
+}

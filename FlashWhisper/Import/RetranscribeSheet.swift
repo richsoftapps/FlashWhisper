@@ -5,10 +5,10 @@
 
 import SwiftUI
 
-/// Asks how to transcribe an imported file again: with which model, and in
+/// Asks how to transcribe a saved recording again: with which model, and in
 /// which language or with the language detected.
 struct RetranscribeSheet: View {
-    let file: ImportedFile
+    let title: String
     /// Starts the work with the chosen language, `nil` for auto-detect.
     var onStart: (String?) -> Void
 
@@ -26,7 +26,7 @@ struct RetranscribeSheet: View {
                 VStack(alignment: .leading, spacing: 2) {
                     Text("Transcribe Again")
                         .font(.headline)
-                    Text(verbatim: file.title)
+                    Text(verbatim: title)
                         .font(.callout)
                         .foregroundStyle(.secondary)
                         .lineLimit(1)

@@ -121,9 +121,10 @@ final class RecordingCleaner {
         guard let cutoff = Calendar.current.date(byAdding: .day, value: -Self.daysWithoutText, to: now) else { return }
         let context = modelContainer.mainContext
         do {
+            let busy = busyRecordings
             let old = try context.fetch(FetchDescriptor<Dictation>(
-                predicate: #Predicate { $0.text == "" && $0.createdAt < cutoff }
-            ))
+                predicate: #Predicate { $0.text == "" && $0.createdAt < cutoff && $0.pausedAt == nil }
+            )).filter { !busy.contains($0.persistentModelID) }
             guard !old.isEmpty else { return }
             let audioFileNames = old.map(\.audioFileName)
             old.forEach(context.delete)
@@ -134,12 +135,16 @@ final class RecordingCleaner {
         }
     }
 
+    private var busyRecordings: Set<PersistentIdentifier> {
+        Set(importer.jobs.compactMap { $0.replacement?.persistentModelID })
+    }
+
     private func expired(for retention: RecordingRetention) -> (dictations: [Dictation], meetings: [ImportedFile]) {
         guard let cutoff = retention.cutoff() else { return ([], []) }
         let context = modelContainer.mainContext
 
         let dictations = (try? context.fetch(FetchDescriptor<Dictation>(
-            predicate: #Predicate { $0.createdAt < cutoff && $0.audioFileName != "" }
+            predicate: #Predicate { $0.createdAt < cutoff && $0.audioFileName != "" && $0.pausedAt == nil }
         ))) ?? []
 
         let prefix = ImportedAudioStore.meetingPrefix
@@ -148,13 +153,13 @@ final class RecordingCleaner {
             predicate: #Predicate { $0.importedAt < cutoff && $0.pausedAt == nil && $0.audioFileName.starts(with: prefix) }
         ))) ?? []
 
-        let busy = Set(importer.jobs.map(\.id))
+        let busy = busyRecordings
         return (
-            dictations.filter { speakers.phase(for: $0)?.isRunning != true },
+            dictations.filter { !busy.contains($0.persistentModelID) && speakers.phase(for: $0)?.isRunning != true },
             meetings.filter { meeting in
                 ImportedAudioStore.existingURL(forFileNamed: meeting.audioFileName) != nil
                     // Not while it is being transcribed again or its speakers worked out.
-                    && !(meeting.importID.map(busy.contains) ?? false)
+                    && !busy.contains(meeting.persistentModelID)
                     && speakers.phase(for: meeting)?.isRunning != true
             }
         )

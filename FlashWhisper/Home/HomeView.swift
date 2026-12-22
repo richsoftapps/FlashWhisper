@@ -70,7 +70,7 @@ struct HomeView: View {
 
             ScrollView {
                 VStack(alignment: .leading, spacing: 20) {
-                    HomeImportJobs { opened = .file($0) }
+                    HomeImportJobs { opened = $0 }
                     HomeHistory(
                         search: search, filter: $filter, selectedDay: $selectedDay, today: today,
                         selection: selection
@@ -118,7 +118,7 @@ struct HomeView: View {
 
 /// Imports that are waiting, running or failed. Shows nothing without any.
 private struct HomeImportJobs: View {
-    var onOpen: (UUID) -> Void
+    var onOpen: (OpenedRecording) -> Void
 
     @Environment(FileImportController.self) private var importer
 
@@ -128,7 +128,11 @@ private struct HomeImportJobs: View {
             VStack(spacing: 10) {
                 ForEach(jobs) { job in
                     ImportJobRow(job: job) {
-                        onOpen(job.id)
+                        if let dictation = job.replacement as? Dictation {
+                            onOpen(.dictation(dictation))
+                        } else {
+                            onOpen(.file(job.id))
+                        }
                     } onPause: {
                         importer.pause(job.id)
                     } onRetry: {
