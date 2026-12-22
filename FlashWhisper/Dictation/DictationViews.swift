@@ -3,6 +3,7 @@
 //  FlashWhisper
 //
 
+import SwiftData
 import SwiftUI
 
 /// How to dictate, and what is happening while a dictation runs. It is not a
@@ -80,7 +81,6 @@ struct DictationNotices: View {
         if let error = dictation.lastError {
             Notice(text: LocalizedStringKey(error), symbolName: "xmark.octagon.fill", tint: .red)
         }
-        if dictation.lastTextIsOnClipboard {
         if let microphone = dictation.silentMicrophone {
             Notice(
                 text: "No sound came from \(microphone). Check that it is not muted, or choose another microphone.",
@@ -94,6 +94,7 @@ struct DictationNotices: View {
                 .fixedSize()
             }
         }
+        if dictation.lastTextIsOnClipboard {
             Notice(
                 text: "The text was copied instead of inserted, because FlashWhisper does not have Accessibility access. Press ⌘V to paste it.",
                 symbolName: "doc.on.clipboard", tint: .orange
@@ -112,7 +113,7 @@ struct DictationRow: View {
     @Environment(\.recordingSearchTerm) private var searchTerm
 
     var body: some View {
-        RecordingRow(date: dictation.createdAt, onOpen: onOpen) {
+        RecordingRow(id: dictation.persistentModelID, date: dictation.createdAt, onOpen: onOpen) {
             if dictation.text.isEmpty {
                 Text("No voice found in recording")
                     .italic()

@@ -18,6 +18,7 @@ struct HomeView: View {
     // Kept here so that they are the same after a detail screen closes.
     @State private var opened: OpenedRecording?
     @State private var search = ""
+    @State private var selection = RecordingSelection()
     @State private var filter = RecordingFilter.all
     /// Whether the list has moved under the header.
     @State private var isScrolled = false
@@ -36,13 +37,13 @@ struct HomeView: View {
                 list
             }
         }
-        // The window can stay open past midnight.
         // One without text can be cleaned up while it is open.
         .onReceive(NotificationCenter.default.publisher(for: ModelContext.didSave)) { _ in
             if case .dictation(let dictation) = opened, dictation.isDeleted || dictation.modelContext == nil {
                 opened = nil
             }
         }
+        // The window can stay open past midnight.
         .onReceive(NotificationCenter.default.publisher(for: .NSCalendarDayChanged).receive(on: RunLoop.main)) { _ in
             today = Calendar.current.startOfDay(for: .now)
         }
@@ -51,14 +52,18 @@ struct HomeView: View {
     private var list: some View {
         VStack(spacing: 0) {
             // Stays in place, so search and the calendar are always in reach.
-            PageHeader(title: "Home") {
-                // How to dictate, which is what the app is mostly for and is
-                // done from other apps, so it is not among the buttons.
-                DictationHint()
-            } actions: {
-                HomeActions()
-                optionsMenu
-                SearchField(prompt: "Search recordings", text: $search)
+            if selection.isActive {
+                SelectionHeader(selection: selection)
+            } else {
+                PageHeader(title: "Home") {
+                    // How to dictate, which is what the app is mostly for and is
+                    // done from other apps, so it is not among the buttons.
+                    DictationHint()
+                } actions: {
+                    HomeActions()
+                    optionsMenu
+                    SearchField(prompt: "Search recordings", text: $search)
+                }
             }
 
             Divider().opacity(isScrolled ? 1 : 0).zIndex(1)
@@ -67,7 +72,8 @@ struct HomeView: View {
                 VStack(alignment: .leading, spacing: 20) {
                     HomeImportJobs { opened = .file($0) }
                     HomeHistory(
-                        search: search, filter: $filter, selectedDay: $selectedDay, today: today
+                        search: search, filter: $filter, selectedDay: $selectedDay, today: today,
+                        selection: selection
                     ) { opened = $0 }
                 }
                 .padding(.horizontal, 28)
@@ -91,6 +97,9 @@ struct HomeView: View {
             Button("Choose a Day…") { showsCalendar = true }
             Divider()
             Toggle("Show Recordings Without Speech", isOn: $showsSilent)
+            Divider()
+            Button("Select Recordings") { selection.begin() }
+                .disabled(selection.entries.isEmpty)
         } label: {
             Image(systemName: "line.3.horizontal.decrease")
                 .headerIcon()

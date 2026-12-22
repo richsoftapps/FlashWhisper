@@ -45,6 +45,33 @@ enum RecordingEntry: Identifiable {
         }
     }
 
+    /// What Copy puts on the clipboard, with the names of the speakers.
+    var copyText: String {
+        switch self {
+        case .dictation(let dictation): dictation.textWithSpeakers
+        case .file(let file): file.transcript.isEmpty ? "" : ImportDetailView.fullText(of: file, segments: file.segments)
+        }
+    }
+
+    /// Deletes the recording with its audio, after stopping what uses it.
+    func delete(from context: ModelContext, player: ImportedAudioPlayer, speakers: SpeakerAnalysisController) {
+        switch self {
+        case .dictation(let dictation):
+            if player.url == DictationAudioStore.url(forFileNamed: dictation.audioFileName) {
+                player.unload()
+            }
+            speakers.cancel(dictation)
+            dictation.delete()
+        case .file(let file):
+            if player.url == ImportedAudioStore.url(forFileNamed: file.audioFileName) {
+                player.unload()
+            }
+            speakers.cancel(file)
+            ImportedAudioStore.delete(fileNamed: file.audioFileName)
+            context.delete(file)
+        }
+    }
+
     /// Both kinds in one list.
     static func newestFirst(_ dictations: [Dictation], _ files: [ImportedFile]) -> [RecordingEntry] {
         (dictations.map(Self.dictation) + files.map(Self.file)).sorted { $0.date > $1.date }
@@ -101,6 +128,7 @@ struct RecordingEntryList: View {
     @Environment(\.modelContext) private var modelContext
     @Environment(SpeakerAnalysisController.self) private var speakers
     @Environment(ImportedAudioPlayer.self) private var player
+    @Environment(RecordingSelection.self) private var selection: RecordingSelection?
     /// Waits for the user to confirm: a deleted recording cannot be brought back.
     @State private var deleting: RecordingEntry?
 
@@ -114,6 +142,7 @@ struct RecordingEntryList: View {
                         Divider()
                             .opacity(0.7)
                             .padding(.leading, RecordingRowMetrics.textInset)
+                            .padding(.leading, selection?.isActive == true ? RecordingRowMetrics.checkmarkWidth : 0)
                             .padding(.trailing, RecordingRowMetrics.inset)
                     }
                     row(for: entry)
@@ -127,27 +156,11 @@ struct RecordingEntryList: View {
             isPresented: Binding { deleting != nil } set: { if !$0 { deleting = nil } },
             presenting: deleting
         ) { entry in
-            Button("Delete", role: .destructive) { delete(entry) }
+            Button("Delete", role: .destructive) {
+                entry.delete(from: modelContext, player: player, speakers: speakers)
+            }
         } message: { _ in
             Text("Its text and audio are deleted. This can't be undone.")
-        }
-    }
-
-    private func delete(_ entry: RecordingEntry) {
-        switch entry {
-        case .dictation(let dictation):
-            if player.url == DictationAudioStore.url(forFileNamed: dictation.audioFileName) {
-                player.unload()
-            }
-            speakers.cancel(dictation)
-            dictation.delete()
-        case .file(let file):
-            if player.url == ImportedAudioStore.url(forFileNamed: file.audioFileName) {
-                player.unload()
-            }
-            speakers.cancel(file)
-            ImportedAudioStore.delete(fileNamed: file.audioFileName)
-            modelContext.delete(file)
         }
     }
 

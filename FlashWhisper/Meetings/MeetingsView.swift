@@ -14,6 +14,7 @@ struct MeetingsView: View {
     /// The open meeting: the id of its import job, which its saved file keeps.
     @State private var openID: UUID?
     @State private var search = ""
+    @State private var selection = RecordingSelection()
 
     var body: some View {
         if let openID {
@@ -22,10 +23,14 @@ struct MeetingsView: View {
             }
         } else {
             VStack(spacing: 0) {
-                PageHeader(title: "Meetings") {
-                    Text("Who said what, written down")
-                } actions: {
-                    SearchField(prompt: "Search meetings", text: $search)
+                if selection.isActive {
+                    SelectionHeader(selection: selection)
+                } else {
+                    PageHeader(title: "Meetings") {
+                        Text("Who said what, written down")
+                    } actions: {
+                        SearchField(prompt: "Search meetings", text: $search)
+                    }
                 }
                 ScrollView {
                     VStack(alignment: .leading, spacing: 20) {
@@ -48,7 +53,7 @@ struct MeetingsView: View {
                             }
                         }
 
-                        MeetingHistory(search: search) { openID = $0 }
+                        MeetingHistory(search: search, selection: selection) { openID = $0 }
                     }
                     .padding(.horizontal, 28)
                     .padding(.top, 20)
@@ -402,14 +407,16 @@ private struct MeetingWaveform: View {
 /// Meetings recorded before, newest first, a day at a time.
 private struct MeetingHistory: View {
     let search: String
+    let selection: RecordingSelection
     var onOpen: (UUID) -> Void
 
     /// All rows share one player.
     @State private var player = ImportedAudioPlayer()
     @Query private var files: [ImportedFile]
 
-    init(search: String, onOpen: @escaping (UUID) -> Void) {
+    init(search: String, selection: RecordingSelection, onOpen: @escaping (UUID) -> Void) {
         self.search = search
+        self.selection = selection
         self.onOpen = onOpen
         let prefix = ImportedAudioStore.meetingPrefix
         _files = Query(
@@ -465,6 +472,7 @@ private struct MeetingHistory: View {
                     }
                 }
             }
+            .selectable(days.flatMap(\.files).map(RecordingEntry.file), with: selection)
             .environment(player)
             .environment(\.recordingSearchTerm, search.trimmingCharacters(in: .whitespaces))
             .onChange(of: search) { player.unload() }

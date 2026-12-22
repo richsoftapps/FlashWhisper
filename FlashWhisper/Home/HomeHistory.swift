@@ -14,6 +14,7 @@ struct HomeHistory: View {
     /// The start of the only day to list, or `nil` for every day.
     @Binding var selectedDay: Date?
     let today: Date
+    let selection: RecordingSelection
     var onOpen: (OpenedRecording) -> Void
 
     @AppStorage(SettingsKey.showsSilentRecordings) private var showsSilent = false
@@ -78,10 +79,11 @@ struct HomeHistory: View {
                         .buttonStyle(.link)
                 }
                 .font(.caption)
-                .frame(maxWidth: .infinity)
                 .help("Dictations without speech are deleted after \(RecordingCleaner.daysWithoutText) days.")
+                .frame(maxWidth: .infinity)
             }
         }
+        .selectable(shown, with: selection)
         .environment(player)
         // The list that comes may not have the row that is playing.
         .onChange(of: selectedDay) { player.unload() }

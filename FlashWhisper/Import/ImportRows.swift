@@ -3,6 +3,7 @@
 //  FlashWhisper
 //
 
+import SwiftData
 import SwiftUI
 
 // MARK: - Rows
@@ -91,7 +92,7 @@ struct ImportedFileRow: View {
 
     var body: some View {
         let isNamedByDate = file.isNamedByDate
-        RecordingRow(date: file.importedAt, onOpen: onOpen) {
+        RecordingRow(id: file.persistentModelID, date: file.importedAt, onOpen: onOpen) {
             // "Meeting, Dec 22, 2026 at 4:18 PM" only repeats the rest of
             // the row, so the text stands in for it.
             if !isNamedByDate {
@@ -107,8 +108,8 @@ struct ImportedFileRow: View {
             } else {
                 // Under a title of its own the text comes second.
                 Text(RecordingSnippet.make(file.transcript, matching: searchTerm))
-                    .lineLimit(2)
                     .foregroundStyle(isNamedByDate ? .primary : .secondary)
+                    .lineLimit(2)
                     .multilineTextAlignment(.leading)
             }
             meta(isNamedByDate: isNamedByDate)
