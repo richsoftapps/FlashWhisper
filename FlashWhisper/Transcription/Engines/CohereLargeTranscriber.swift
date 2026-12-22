@@ -88,6 +88,7 @@ private actor CohereLargeTranscriber: Transcriber {
         let samples = try audio.modelSamples()
         let seconds = Double(samples.count) / AudioSource.modelSampleRate
         let language = try resolvedLanguage(options.language, audioSeconds: seconds)
+        let mode = model.cohereTranscriptMode
         onProgress(TranscriptionUpdate(fraction: 0, text: ""))
 
         // Windows go through the decoder four at a time, cut as they were
@@ -101,7 +102,7 @@ private actor CohereLargeTranscriber: Transcriber {
             let audible = group.filter { !CohereAudio.isSilent(samples[$0]) }
             if !audible.isEmpty {
                 let results = try await runtime.transcribeWindows(
-                    audible.map { Array(samples[$0]) }, language: language, mode: .verbatim
+                    audible.map { Array(samples[$0]) }, language: language, mode: mode
                 )
                 for (range, result) in zip(audible, results) {
                     let windowText = result.text.trimmingCharacters(in: .whitespacesAndNewlines)
