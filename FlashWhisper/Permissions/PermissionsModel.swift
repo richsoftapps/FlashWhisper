@@ -31,6 +31,7 @@ final class PermissionsModel {
     /// Permissions the user has been sent to System Settings for.
     @ObservationIgnored private var sentToSettings: Set<AppPermission> = []
     @ObservationIgnored private var lastRequest = Date.distantPast
+    @ObservationIgnored private let accessibilityGuide = AccessibilityGuide()
 
     init() {
         refresh()
@@ -138,8 +139,9 @@ final class PermissionsModel {
 
     func openSettings(for permission: AppPermission) {
         lastRequest = .now
+        guard NSWorkspace.shared.open(permission.settingsURL) else { return }
         sentToSettings.insert(permission)
-        NSWorkspace.shared.open(permission.settingsURL)
+        if permission == .accessibility { accessibilityGuide.show() }
     }
 
     /// Makes the system forget what it has on record for this permission,
