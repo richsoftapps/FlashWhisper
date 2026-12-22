@@ -1,0 +1,40 @@
+//
+//  RecordingSnippet.swift
+//  FlashWhisper
+//
+
+import SwiftUI
+
+extension EnvironmentValues {
+    /// What a list of recordings is being searched for, or nothing.
+    @Entry var recordingSearchTerm = ""
+}
+
+/// The few lines of a recording that its row shows.
+enum RecordingSnippet {
+    /// The start of `text`. While searching it starts shortly before the
+    /// first match, which is marked, so that the row shows why it was found.
+    static func make(_ text: String, matching term: String) -> AttributedString {
+        guard !term.isEmpty, let match = text.range(of: term, options: .caseInsensitive, locale: .current) else {
+            // A few lines are shown; an hour of text is not laid out for them.
+            return AttributedString(String(text.prefix(300)))
+        }
+        var start = text.index(match.lowerBound, offsetBy: -40, limitedBy: text.startIndex) ?? text.startIndex
+        if start != text.startIndex {
+            // From a whole word.
+            let lead = text[start..<match.lowerBound]
+            if let space = lead.firstIndex(where: \.isWhitespace) { start = text.index(after: space) }
+        }
+        var snippet = AttributedString((start == text.startIndex ? "" : "…") + line(text[start..<match.lowerBound]))
+        var found = AttributedString(line(text[match]))
+        found.backgroundColor = .yellow.opacity(0.4)
+        snippet += found
+        snippet += AttributedString(line(text[match.upperBound...].prefix(260)))
+        return snippet
+    }
+
+    /// A line break before the match would push it out of the row.
+    private static func line(_ text: Substring) -> String {
+        text.replacingOccurrences(of: "\n", with: " ")
+    }
+}

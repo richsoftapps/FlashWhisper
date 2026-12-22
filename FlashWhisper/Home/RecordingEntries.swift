@@ -163,7 +163,7 @@ struct RecordingLink<Content: View>: View {
         Button(action: action) {
             HStack(alignment: .firstTextBaseline, spacing: RecordingLinkMetrics.spacing) {
                 Text(date, format: .dateTime.hour().minute())
-                    .font(.callout)
+                    .font(.subheadline)
                     .monospacedDigit()
                     .foregroundStyle(.secondary)
                     .lineLimit(1)

@@ -99,6 +99,7 @@ struct DictationRow: View {
     var onOpen: () -> Void
     var onDelete: () -> Void
 
+    @Environment(\.recordingSearchTerm) private var searchTerm
     @State private var isHovered = false
 
     var body: some View {
@@ -112,7 +113,7 @@ struct DictationRow: View {
                             .foregroundStyle(.secondary)
                     } else {
                         // A long dictation is read on its own screen.
-                        Text(verbatim: String(dictation.text.prefix(300)))
+                        Text(RecordingSnippet.make(dictation.text, matching: searchTerm))
                             .lineLimit(2)
                             .multilineTextAlignment(.leading)
                     }
@@ -180,7 +181,8 @@ struct DictationMeta: View {
                 )
             }
         }
-        .font(.callout)
+        // In a row it is under the text, and a step smaller.
+        .font(showsDate ? .callout : .subheadline)
         .foregroundStyle(.secondary)
         .lineLimit(1)
     }

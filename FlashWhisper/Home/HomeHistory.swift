@@ -29,24 +29,34 @@ struct HomeHistory: View {
         }
         let shown = showsSilent ? found : found.filter(\.hasSpeech)
 
-        VStack(alignment: .leading, spacing: 18) {
-            if selectedDay != nil {
-                Button("Show All Days", systemImage: "chevron.left") { selectedDay = nil }
-                    .controlSize(.small)
+        VStack(alignment: .leading, spacing: 14) {
+            if let selectedDay {
+                // What narrows the list, and the way back.
+                Button { self.selectedDay = nil } label: {
+                    HStack(spacing: 6) {
+                        Image(systemName: "calendar")
+                        Text(selectedDay, format: .dateTime.weekday(.wide).month().day())
+                        Image(systemName: "xmark.circle.fill")
+                            .foregroundStyle(.secondary)
+                    }
+                    .font(.callout)
+                    .padding(.horizontal, 10)
+                    .padding(.vertical, 5)
+                    .background(Color.accentColor.opacity(0.14), in: Capsule())
+                    .contentShape(Capsule())
+                }
+                .buttonStyle(.plain)
+                .help("Show all days")
+                .accessibilityLabel("Show All Days")
             }
 
             if shown.isEmpty {
-                VStack(alignment: .leading, spacing: 8) {
-                    if let selectedDay {
-                        Text(verbatim: HomeDayTitle.text(for: selectedDay, today: today))
-                            .font(.callout.weight(.semibold))
-                    }
-                    Text(emptyText(for: term))
-                        .font(.callout)
-                }
-                .foregroundStyle(.secondary)
+                empty(for: term)
+                    .frame(maxWidth: .infinity)
+                    .padding(.vertical, 36)
             } else {
-                LazyVStack(alignment: .leading, spacing: 18) {
+                // The day stays at the top while its recordings scroll by.
+                LazyVStack(alignment: .leading, spacing: 0, pinnedViews: [.sectionHeaders]) {
                     ForEach(Self.days(of: shown), id: \.day) { day in
                         HomeDaySection(
                             title: HomeDayTitle.text(for: day.day, today: today),
@@ -56,6 +66,7 @@ struct HomeHistory: View {
                         )
                     }
                 }
+                .environment(\.recordingSearchTerm, term)
             }
 
             if shown.count < found.count {
@@ -87,10 +98,20 @@ struct HomeHistory: View {
         return days
     }
 
-    private func emptyText(for term: String) -> LocalizedStringKey {
-        if !term.isEmpty { return "No recordings match “\(term)”." }
-        if selectedDay != nil { return "No recordings on this day." }
-        return "Your dictations and imported files will appear here."
+    @ViewBuilder
+    private func empty(for term: String) -> some View {
+        if !term.isEmpty {
+            ContentUnavailableView.search(text: term)
+        } else if selectedDay != nil {
+            ContentUnavailableView(
+                "No Recordings", systemImage: "calendar", description: Text("Nothing was recorded on this day.")
+            )
+        } else {
+            ContentUnavailableView(
+                "No Recordings Yet", systemImage: "waveform",
+                description: Text("Dictate in any app, record here, or drop an audio or video file on the window.")
+            )
+        }
     }
 }
 
@@ -122,7 +143,19 @@ private struct HomeDaySection: View {
     var body: some View {
         // Not for the sake of one or two more.
         let isLong = isShortened && entries.count > Self.shortCount + 2
-        VStack(alignment: .leading, spacing: 8) {
+        Section {
+            VStack(spacing: 8) {
+                RecordingEntryList(
+                    entries: isLong && !isExpanded ? Array(entries.prefix(Self.shortCount)) : entries, onOpen: onOpen
+                )
+
+                if isLong {
+                    Button(isExpanded ? "Show Less" : "Show All \(entries.count)") { isExpanded.toggle() }
+                        .controlSize(.small)
+                }
+            }
+            .padding(.bottom, 14)
+        } header: {
             HStack {
                 Text(verbatim: title)
                     .font(.callout.weight(.semibold))
@@ -134,16 +167,9 @@ private struct HomeDaySection: View {
             }
             .foregroundStyle(.secondary)
             .padding(.horizontal, 4)
-
-            RecordingEntryList(
-                entries: isLong && !isExpanded ? Array(entries.prefix(Self.shortCount)) : entries, onOpen: onOpen
-            )
-
-            if isLong {
-                Button(isExpanded ? "Show Less" : "Show All \(entries.count)") { isExpanded.toggle() }
-                    .controlSize(.small)
-                    .frame(maxWidth: .infinity)
-            }
+            .padding(.vertical, 6)
+            // Rows pass under it while it is pinned.
+            .background(Color.contentBackground)
         }
     }
 }

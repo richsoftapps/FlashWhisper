@@ -87,6 +87,7 @@ struct ImportedFileRow: View {
     var onOpen: () -> Void
     var onDelete: () -> Void
 
+    @Environment(\.recordingSearchTerm) private var searchTerm
     @State private var isHovered = false
 
     var body: some View {
@@ -107,8 +108,7 @@ struct ImportedFileRow: View {
                             .italic()
                             .foregroundStyle(.secondary)
                     } else {
-                        // A few lines are shown; an hour of text is not laid out for them.
-                        Text(verbatim: String(file.transcript.prefix(300)))
+                        Text(RecordingSnippet.make(file.transcript, matching: searchTerm))
                             .lineLimit(2)
                             .multilineTextAlignment(.leading)
                     }
@@ -147,7 +147,7 @@ struct ImportedFileRow: View {
                             }
                         }
                     }
-                    .font(.callout)
+                    .font(.subheadline)
                     .foregroundStyle(.secondary)
                     .lineLimit(1)
                 }

@@ -5,10 +5,13 @@
 
 import SwiftUI
 
-/// The search field at the top of a page.
+/// The search field at the top of a page. ⌘F puts the cursor in it, and esc
+/// empties it.
 struct SearchField: View {
     let prompt: LocalizedStringKey
     @Binding var text: String
+
+    @FocusState private var isFocused: Bool
 
     var body: some View {
         HStack(spacing: 6) {
@@ -16,6 +19,11 @@ struct SearchField: View {
                 .foregroundStyle(.secondary)
             TextField(prompt, text: $text)
                 .textFieldStyle(.plain)
+                .focused($isFocused)
+                .onExitCommand {
+                    text = ""
+                    isFocused = false
+                }
             if !text.isEmpty {
                 Button {
                     text = ""
@@ -32,5 +40,21 @@ struct SearchField: View {
         .padding(.vertical, 5)
         .frame(width: 200)
         .background(.primary.opacity(0.06), in: Capsule())
+        .overlay {
+            Capsule().strokeBorder(Color.accentColor.opacity(isFocused ? 0.6 : 0), lineWidth: 2)
+        }
+        .help("Search (⌘F). Press esc to clear.")
+        // The first field of a page would get the cursor by itself.
+        .onAppear {
+            DispatchQueue.main.async { isFocused = false }
+        }
+        .background {
+            // Not seen: gives the page ⌘F.
+            Button("Find") { isFocused = true }
+                .keyboardShortcut("f", modifiers: .command)
+                .opacity(0)
+                .allowsHitTesting(false)
+                .accessibilityHidden(true)
+        }
     }
 }

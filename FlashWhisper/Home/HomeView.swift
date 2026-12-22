@@ -18,6 +18,9 @@ struct HomeView: View {
     // Kept here so that they are the same after a detail screen closes.
     @State private var opened: OpenedRecording?
     @State private var search = ""
+    /// Whether the list has moved under the header.
+    @State private var isScrolled = false
+    @State private var scrollBarWidth: CGFloat = 0
     @State private var selectedDay: Date?
     @State private var today = Calendar.current.startOfDay(for: .now)
     @AppStorage(SettingsKey.showsSilentRecordings) private var showsSilent = false
@@ -39,25 +42,47 @@ struct HomeView: View {
     }
 
     private var list: some View {
-        ScrollView {
-            VStack(alignment: .leading, spacing: 20) {
-                HStack(spacing: 8) {
-                    Text("Home")
-                        .font(.title2.weight(.semibold))
-                    Spacer(minLength: 12)
-                    SearchField(prompt: "Search recordings", text: $search)
-                    CalendarButton(selectedDay: $selectedDay, today: today)
-                    optionsMenu
-                }
-
-                HomeActions()
-
-                HomeImportJobs { opened = .file($0) }
-                HomeHistory(search: search, selectedDay: $selectedDay, today: today) { opened = $0 }
+        VStack(spacing: 0) {
+            // Stays in place, so search and the calendar are always in reach.
+            HStack(spacing: 8) {
+                Text("Home")
+                    .font(.title2.weight(.semibold))
+                Spacer(minLength: 12)
+                SearchField(prompt: "Search recordings", text: $search)
+                CalendarButton(selectedDay: $selectedDay, today: today)
+                optionsMenu
             }
-            .padding(28)
-            .frame(maxWidth: 720, alignment: .leading)
+            .padding(.horizontal, 28)
+            .padding(.top, 28)
+            .padding(.bottom, 14)
+            .frame(maxWidth: 720)
             .frame(maxWidth: .infinity)
+            // In line with the list, which a scroll bar that is always shown makes narrower.
+            .padding(.trailing, scrollBarWidth)
+
+            Divider().opacity(isScrolled ? 1 : 0)
+
+            ScrollView {
+                VStack(alignment: .leading, spacing: 20) {
+                    HomeActions()
+
+                    HomeImportJobs { opened = .file($0) }
+                    HomeHistory(search: search, selectedDay: $selectedDay, today: today) { opened = $0 }
+                }
+                .padding(.horizontal, 28)
+                .padding(.top, 6)
+                .padding(.bottom, 28)
+                .frame(maxWidth: 720, alignment: .leading)
+                .frame(maxWidth: .infinity)
+            }
+            .onScrollGeometryChange(for: Bool.self) { $0.contentOffset.y > 1 } action: { _, scrolled in
+                isScrolled = scrolled
+            }
+            .onScrollGeometryChange(for: CGFloat.self) {
+                max(0, $0.containerSize.width - $0.contentSize.width)
+            } action: { _, width in
+                scrollBarWidth = width
+            }
         }
     }
 

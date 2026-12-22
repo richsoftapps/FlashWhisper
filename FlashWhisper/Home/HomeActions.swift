@@ -41,21 +41,19 @@ private struct RecordButton: View {
         } label: {
             switch recording.phase {
             case .idle, .starting:
-                Label {
-                    Text("Record")
-                } icon: {
-                    Image(systemName: "record.circle").foregroundStyle(.red)
-                }
+                Label("Record", systemImage: "record.circle")
             case .recording:
                 HStack(spacing: 6) {
                     Image(systemName: "stop.fill")
                     RecordingTime(recording: recording)
                 }
-                .foregroundStyle(.red)
             case .saving:
                 Text("Saving…")
             }
         }
+        // The one thing to start from here stands out from the rest.
+        .buttonStyle(.borderedProminent)
+        .tint(.red)
         .disabled(recording.isBusy)
         .help(help)
         .accessibilityLabel(recording.isRecording ? "Stop Recording" : "Record")
