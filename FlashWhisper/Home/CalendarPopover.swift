@@ -6,33 +6,9 @@
 import SwiftData
 import SwiftUI
 
-/// The button that opens a calendar to list only one day's recordings.
-struct CalendarButton: View {
-    @Binding var selectedDay: Date?
-    let today: Date
-
-    @State private var isShown = false
-
-    var body: some View {
-        Button { isShown.toggle() } label: {
-            Image(systemName: "calendar")
-                .foregroundStyle(selectedDay == nil ? AnyShapeStyle(.secondary) : AnyShapeStyle(.tint))
-                .frame(width: 26, height: 26)
-                .background(.primary.opacity(0.06), in: Circle())
-                .contentShape(Circle())
-        }
-        .buttonStyle(.plain)
-        .help("Choose a day")
-        .accessibilityLabel("Choose a day")
-        .popover(isPresented: $isShown, arrowEdge: .bottom) {
-            CalendarPopover(selectedDay: $selectedDay, today: today) { isShown = false }
-        }
-    }
-}
-
 /// A month at a time, with a dot on each day that has recordings. A click
 /// chooses a day and closes it; the arrow keys choose without closing.
-private struct CalendarPopover: View {
+struct CalendarPopover: View {
     @Binding var selectedDay: Date?
     let today: Date
     var onClose: () -> Void

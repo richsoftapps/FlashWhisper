@@ -93,34 +93,28 @@ struct DictationNotices: View {
 }
 
 /// One past dictation: the start of its text, the app it went into and
-/// how long it is, after the time. Clicking it opens the whole dictation.
+/// how long it is. Clicking it opens the whole dictation.
 struct DictationRow: View {
     let dictation: Dictation
     var onOpen: () -> Void
     var onDelete: () -> Void
 
     @Environment(\.recordingSearchTerm) private var searchTerm
-    @State private var isHovered = false
 
     var body: some View {
-        HStack(spacing: 12) {
-            // Keep the playback and copy buttons outside the detail link.
-            RecordingLink(date: dictation.createdAt, action: onOpen) {
-                VStack(alignment: .leading, spacing: 4) {
-                    if dictation.text.isEmpty {
-                        Text("No voice found in recording")
-                            .italic()
-                            .foregroundStyle(.secondary)
-                    } else {
-                        // A long dictation is read on its own screen.
-                        Text(RecordingSnippet.make(dictation.text, matching: searchTerm))
-                            .lineLimit(2)
-                            .multilineTextAlignment(.leading)
-                    }
-                    DictationMeta(dictation: dictation, showsDate: false)
-                }
+        RecordingRow(date: dictation.createdAt, onOpen: onOpen) {
+            if dictation.text.isEmpty {
+                Text("No voice found in recording")
+                    .italic()
+                    .foregroundStyle(.secondary)
+            } else {
+                // A long dictation is read on its own screen.
+                Text(RecordingSnippet.make(dictation.text, matching: searchTerm))
+                    .lineLimit(2)
+                    .multilineTextAlignment(.leading)
             }
-
+            DictationMeta(dictation: dictation, showsDate: false)
+        } actions: { isHovered in
             RecordingPlayButton(
                 url: DictationAudioStore.url(forFileNamed: dictation.audioFileName),
                 duration: dictation.duration,
@@ -130,22 +124,22 @@ struct DictationRow: View {
                 CopyButton { dictation.textWithSpeakers }
                     .shownOnHover(isHovered)
             }
+        } menuItems: {
+            menuItems
         }
-        .padding(.horizontal, 16)
-        .padding(.vertical, 10)
-        .background(.primary.opacity(isHovered ? 0.04 : 0))
-        .onHover { isHovered = $0 }
-        .contextMenu {
-            Button("Open", action: onOpen)
-            if !dictation.text.isEmpty {
-                Button("Copy") {
-                    NSPasteboard.general.clearContents()
-                    NSPasteboard.general.setString(dictation.textWithSpeakers, forType: .string)
-                }
+    }
+
+    @ViewBuilder
+    private var menuItems: some View {
+        Button("Open", action: onOpen)
+        if !dictation.text.isEmpty {
+            Button("Copy") {
+                NSPasteboard.general.clearContents()
+                NSPasteboard.general.setString(dictation.textWithSpeakers, forType: .string)
             }
-            Divider()
-            Button("Delete", role: .destructive, action: onDelete)
         }
+        Divider()
+        Button("Delete…", role: .destructive, action: onDelete)
     }
 }
 

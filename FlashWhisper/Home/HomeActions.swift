@@ -5,27 +5,36 @@
 
 import SwiftUI
 
-/// The strip at the top of Home: how to dictate, which is done from other
-/// apps, and the buttons for what is done from here.
+/// The buttons at the end of Home's header, for what is done from here. The
+/// main one is last, where a Mac toolbar has it.
 struct HomeActions: View {
     @Environment(AppNavigation.self) private var navigation
 
     var body: some View {
         HStack(spacing: 8) {
-            DictationHint()
-            Spacer(minLength: 12)
-            RecordButton()
             Button { navigation.importFiles() } label: {
-                Label("Import", systemImage: "square.and.arrow.down")
+                Image(systemName: "square.and.arrow.down")
+                    .headerIcon()
             }
+            .buttonStyle(.plain)
             .help("Import audio or video files (⌘O). You can also drop them on the window.")
+            .accessibilityLabel("Import")
+            RecordButton()
+                .controlSize(.large)
         }
-        .controlSize(.large)
         .lineLimit(1)
-        .padding(.leading, 16)
-        .padding(.trailing, 12)
-        .padding(.vertical, 10)
-        .cardBackground()
+        .fixedSize()
+    }
+}
+
+extension View {
+    /// The round, faintly filled look of an icon button in a page's header,
+    /// as tall as the search field next to it.
+    func headerIcon() -> some View {
+        foregroundStyle(.secondary)
+            .frame(width: SearchField.height, height: SearchField.height)
+            .background(.primary.opacity(0.06), in: Circle())
+            .contentShape(Circle())
     }
 }
 

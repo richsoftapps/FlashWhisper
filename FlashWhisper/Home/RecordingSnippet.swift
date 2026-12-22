@@ -33,6 +33,16 @@ enum RecordingSnippet {
         return snippet
     }
 
+    /// All of `title`, with the first match marked.
+    static func title(_ title: String, matching term: String) -> AttributedString {
+        guard !term.isEmpty, let match = title.range(of: term, options: .caseInsensitive, locale: .current) else {
+            return AttributedString(title)
+        }
+        var found = AttributedString(title[match])
+        found.backgroundColor = .yellow.opacity(0.4)
+        return AttributedString(title[..<match.lowerBound]) + found + AttributedString(title[match.upperBound...])
+    }
+
     /// A line break before the match would push it out of the row.
     private static func line(_ text: Substring) -> String {
         text.replacingOccurrences(of: "\n", with: " ")

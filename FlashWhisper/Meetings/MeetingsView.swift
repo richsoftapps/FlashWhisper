@@ -402,8 +402,8 @@ private struct MeetingHistory: View {
     let search: String
     var onOpen: (UUID) -> Void
 
-    @Environment(\.modelContext) private var modelContext
-    @Environment(SpeakerAnalysisController.self) private var speakers
+    /// All rows share one player.
+    @State private var player = ImportedAudioPlayer()
     @Query private var files: [ImportedFile]
 
     init(search: String, onOpen: @escaping (UUID) -> Void) {
@@ -453,31 +453,20 @@ private struct MeetingHistory: View {
                     .foregroundStyle(.secondary)
                     .padding(.vertical, 8)
             }
-            LazyVStack(alignment: .leading, spacing: 18) {
+            LazyVStack(alignment: .leading, spacing: 28) {
                 ForEach(days, id: \.day) { day in
                     VStack(alignment: .leading, spacing: 8) {
-                        Text(verbatim: Self.heading(for: day.day))
-                            .font(.callout.weight(.semibold))
-                            .foregroundStyle(.secondary)
-                            .padding(.leading, 4)
-                        VStack(spacing: 0) {
-                            ForEach(day.files) { file in
-                                if file.persistentModelID != day.files.first?.persistentModelID {
-                                    Divider().padding(.leading, 86)
-                                }
-                                MeetingRow(file: file) {
-                                    onOpen(file.stableID)
-                                } onDelete: {
-                                    speakers.cancel(file)
-                                    ImportedAudioStore.delete(fileNamed: file.audioFileName)
-                                    modelContext.delete(file)
-                                }
-                            }
+                        RecordingDayTitle(title: Self.heading(for: day.day))
+                        RecordingEntryList(entries: day.files.map(RecordingEntry.file)) { opened in
+                            if case .file(let id) = opened { onOpen(id) }
                         }
-                        .cardBackground()
                     }
                 }
             }
+            .environment(player)
+            .environment(\.recordingSearchTerm, search.trimmingCharacters(in: .whitespaces))
+            .onChange(of: search) { player.unload() }
+            .onDisappear { player.unload() }
         }
     }
 
@@ -486,83 +475,6 @@ private struct MeetingHistory: View {
         if Calendar.current.isDateInToday(day) { return String(localized: "Today") }
         if Calendar.current.isDateInYesterday(day) { return String(localized: "Yesterday") }
         return day.formatted(.dateTime.weekday(.wide).month(.wide).day())
-    }
-}
-
-/// One meeting: when, what it was called, how long, and how many spoke.
-private struct MeetingRow: View {
-    let file: ImportedFile
-    var onOpen: () -> Void
-    var onDelete: () -> Void
-
-    @State private var isHovered = false
-
-    var body: some View {
-        Button(action: onOpen) {
-            HStack(alignment: .firstTextBaseline, spacing: 12) {
-                Text(file.importedAt, format: .dateTime.hour().minute())
-                    .font(.callout)
-                    .monospacedDigit()
-                    .foregroundStyle(.secondary)
-                    .frame(width: 58, alignment: .leading)
-                VStack(alignment: .leading, spacing: 4) {
-                    Text(verbatim: file.title)
-                        .fontWeight(.semibold)
-                        .lineLimit(1)
-                    if file.transcript.isEmpty {
-                        Text(file.pausedAt == nil ? "No voice found in recording" : "Transcription paused")
-                            .italic()
-                            .foregroundStyle(.secondary)
-                    } else {
-                        // One line is shown; an hour of text is not laid out for it.
-                        Text(verbatim: String(file.transcript.prefix(200)))
-                            .lineLimit(1)
-                            .foregroundStyle(.secondary)
-                    }
-                    HStack(spacing: 6) {
-                        Label {
-                            Text(
-                                Duration.seconds(file.duration.rounded()),
-                                format: .units(allowed: [.hours, .minutes, .seconds], width: .narrow, maximumUnitCount: 2)
-                            )
-                        } icon: {
-                            Image(systemName: "clock")
-                        }
-                        let speakerCount = Set(file.segments.compactMap(\.speaker)).count
-                        if speakerCount > 0 {
-                            Text(verbatim: "·").foregroundStyle(.tertiary)
-                            Label("\(speakerCount) speakers", systemImage: "person.2")
-                        }
-                    }
-                    .font(.caption)
-                    .foregroundStyle(.secondary)
-                    .labelStyle(.titleAndIcon)
-                }
-                Spacer(minLength: 8)
-                Image(systemName: "chevron.right")
-                    .font(.caption.weight(.semibold))
-                    .foregroundStyle(.tertiary)
-                    .opacity(isHovered ? 1 : 0)
-            }
-            .padding(.horizontal, 16)
-            .padding(.vertical, 12)
-            .frame(maxWidth: .infinity, alignment: .leading)
-            .background(.primary.opacity(isHovered ? 0.04 : 0))
-            .contentShape(Rectangle())
-        }
-        .buttonStyle(.plain)
-        .onHover { isHovered = $0 }
-        .contextMenu {
-            Button("Open", action: onOpen)
-            if !file.transcript.isEmpty {
-                Button("Copy Transcript") {
-                    NSPasteboard.general.clearContents()
-                    NSPasteboard.general.setString(file.transcript, forType: .string)
-                }
-            }
-            Divider()
-            Button("Delete", role: .destructive, action: onDelete)
-        }
     }
 }
 

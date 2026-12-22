@@ -93,7 +93,7 @@ private struct FileDetail: View {
 }
 
 /// Rows for dictations and imported files, which play, open and delete them,
-/// in one card. They share the player in the environment.
+/// one under the other. They share the player in the environment.
 struct RecordingEntryList: View {
     let entries: [RecordingEntry]
     var onOpen: (OpenedRecording) -> Void
@@ -101,6 +101,8 @@ struct RecordingEntryList: View {
     @Environment(\.modelContext) private var modelContext
     @Environment(SpeakerAnalysisController.self) private var speakers
     @Environment(ImportedAudioPlayer.self) private var player
+    /// Waits for the user to confirm: a deleted recording cannot be brought back.
+    @State private var deleting: RecordingEntry?
 
     var body: some View {
         let firstID = entries.first?.id
@@ -109,14 +111,44 @@ struct RecordingEntryList: View {
                 VStack(spacing: 0) {
                     if entry.id != firstID {
                         // From where the text begins.
-                        Divider().padding(.leading, 16 + RecordingLinkMetrics.timeWidth + RecordingLinkMetrics.spacing)
+                        Divider()
+                            .opacity(0.7)
+                            .padding(.leading, RecordingRowMetrics.textInset)
+                            .padding(.trailing, RecordingRowMetrics.inset)
                     }
                     row(for: entry)
                 }
             }
         }
-        .clipShape(RoundedRectangle(cornerRadius: 14))
-        .cardBackground()
+        // The text is in line with the page; the highlight reaches past it.
+        .padding(.horizontal, -RecordingRowMetrics.inset)
+        .confirmationDialog(
+            "Delete this recording?",
+            isPresented: Binding { deleting != nil } set: { if !$0 { deleting = nil } },
+            presenting: deleting
+        ) { entry in
+            Button("Delete", role: .destructive) { delete(entry) }
+        } message: { _ in
+            Text("Its text and audio are deleted. This can't be undone.")
+        }
+    }
+
+    private func delete(_ entry: RecordingEntry) {
+        switch entry {
+        case .dictation(let dictation):
+            if player.url == DictationAudioStore.url(forFileNamed: dictation.audioFileName) {
+                player.unload()
+            }
+            speakers.cancel(dictation)
+            dictation.delete()
+        case .file(let file):
+            if player.url == ImportedAudioStore.url(forFileNamed: file.audioFileName) {
+                player.unload()
+            }
+            speakers.cancel(file)
+            ImportedAudioStore.delete(fileNamed: file.audioFileName)
+            modelContext.delete(file)
+        }
     }
 
     @ViewBuilder
@@ -126,56 +158,15 @@ struct RecordingEntryList: View {
             DictationRow(dictation: dictation) {
                 onOpen(.dictation(dictation))
             } onDelete: {
-                if player.url == DictationAudioStore.url(forFileNamed: dictation.audioFileName) {
-                    player.unload()
-                }
-                speakers.cancel(dictation)
-                dictation.delete()
+                deleting = entry
             }
         case .file(let file):
             ImportedFileRow(file: file) {
                 onOpen(.file(file.stableID))
             } onDelete: {
-                if player.url == ImportedAudioStore.url(forFileNamed: file.audioFileName) {
-                    player.unload()
-                }
-                speakers.cancel(file)
-                ImportedAudioStore.delete(fileNamed: file.audioFileName)
-                modelContext.delete(file)
+                deleting = entry
             }
         }
-    }
-}
-
-enum RecordingLinkMetrics {
-    static let timeWidth: CGFloat = 60
-    static let spacing: CGFloat = 12
-}
-
-/// The part of a row that opens the recording: the time it was made, and next
-/// to it what the row says.
-struct RecordingLink<Content: View>: View {
-    let date: Date
-    var action: () -> Void
-    @ViewBuilder var content: Content
-
-    var body: some View {
-        Button(action: action) {
-            HStack(alignment: .firstTextBaseline, spacing: RecordingLinkMetrics.spacing) {
-                Text(date, format: .dateTime.hour().minute())
-                    .font(.subheadline)
-                    .monospacedDigit()
-                    .foregroundStyle(.secondary)
-                    .lineLimit(1)
-                    .minimumScaleFactor(0.8)
-                    .frame(width: RecordingLinkMetrics.timeWidth, alignment: .leading)
-                content
-                    .font(.body)
-                    .frame(maxWidth: .infinity, alignment: .leading)
-            }
-            .contentShape(Rectangle())
-        }
-        .buttonStyle(.plain)
     }
 }
 

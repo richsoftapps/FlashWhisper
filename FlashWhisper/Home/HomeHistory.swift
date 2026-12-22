@@ -10,6 +10,7 @@ import SwiftUI
 /// all of them, those of one day, or those a search finds.
 struct HomeHistory: View {
     let search: String
+    @Binding var filter: RecordingFilter
     /// The start of the only day to list, or `nil` for every day.
     @Binding var selectedDay: Date?
     let today: Date
@@ -27,27 +28,26 @@ struct HomeHistory: View {
             (selectedDay == nil || Calendar.current.startOfDay(for: entry.date) == selectedDay)
                 && (term.isEmpty || entry.matches(term))
         }
-        let shown = showsSilent ? found : found.filter(\.hasSpeech)
+        let listed = showsSilent ? found : found.filter(\.hasSpeech)
+        let shown = listed.filter(filter.includes)
+        let hiddenCount = found.count(where: filter.includes) - shown.count
 
         VStack(alignment: .leading, spacing: 14) {
-            if let selectedDay {
-                // What narrows the list, and the way back.
-                Button { self.selectedDay = nil } label: {
-                    HStack(spacing: 6) {
-                        Image(systemName: "calendar")
-                        Text(selectedDay, format: .dateTime.weekday(.wide).month().day())
-                        Image(systemName: "xmark.circle.fill")
-                            .foregroundStyle(.secondary)
+            // What narrows the list, and the way back.
+            if selectedDay != nil || filter != .all {
+                HStack(spacing: 8) {
+                    if let selectedDay {
+                        chip(
+                            Text(selectedDay, format: .dateTime.weekday(.wide).month().day()),
+                            symbolName: "calendar", help: "Show all days"
+                        ) { self.selectedDay = nil }
                     }
-                    .font(.callout)
-                    .padding(.horizontal, 10)
-                    .padding(.vertical, 5)
-                    .background(Color.accentColor.opacity(0.14), in: Capsule())
-                    .contentShape(Capsule())
+                    if filter != .all {
+                        chip(
+                            Text(filter.title), symbolName: "line.3.horizontal.decrease", help: "Show all kinds"
+                        ) { filter = .all }
+                    }
                 }
-                .buttonStyle(.plain)
-                .help("Show all days")
-                .accessibilityLabel("Show All Days")
             }
 
             if shown.isEmpty {
@@ -61,7 +61,6 @@ struct HomeHistory: View {
                         HomeDaySection(
                             title: HomeDayTitle.text(for: day.day, today: today),
                             entries: day.entries,
-                            isShortened: selectedDay == nil && term.isEmpty,
                             onOpen: onOpen
                         )
                     }
@@ -69,9 +68,11 @@ struct HomeHistory: View {
                 .environment(\.recordingSearchTerm, term)
             }
 
-            if shown.count < found.count {
+            if hiddenCount > 0 {
                 HStack(spacing: 6) {
-                    Text("\(found.count - shown.count) recordings without speech are hidden.")
+                    Text(hiddenCount == 1
+                        ? "1 recording without speech is hidden."
+                        : "\(hiddenCount) recordings without speech are hidden.")
                         .foregroundStyle(.secondary)
                     Button("Show") { showsSilent = true }
                         .buttonStyle(.link)
@@ -84,7 +85,29 @@ struct HomeHistory: View {
         // The list that comes may not have the row that is playing.
         .onChange(of: selectedDay) { player.unload() }
         .onChange(of: search) { player.unload() }
+        .onChange(of: filter) { player.unload() }
         .onDisappear { player.unload() }
+    }
+
+    private func chip(
+        _ title: Text, symbolName: String, help: LocalizedStringKey, onRemove: @escaping () -> Void
+    ) -> some View {
+        Button(action: onRemove) {
+            HStack(spacing: 6) {
+                Image(systemName: symbolName)
+                title
+                Image(systemName: "xmark.circle.fill")
+                    .foregroundStyle(.secondary)
+            }
+            .font(.callout)
+            .padding(.horizontal, 10)
+            .padding(.vertical, 5)
+            .background(Color.accentColor.opacity(0.14), in: Capsule())
+            .contentShape(Capsule())
+        }
+        .buttonStyle(.plain)
+        .help(help)
+        .accessibilityLabel(help)
     }
 
     private static func days(of entries: [RecordingEntry]) -> [(day: Date, entries: [RecordingEntry])] {
@@ -102,15 +125,25 @@ struct HomeHistory: View {
     private func empty(for term: String) -> some View {
         if !term.isEmpty {
             ContentUnavailableView.search(text: term)
+        } else if filter != .all {
+            ContentUnavailableView {
+                Label("Nothing of This Kind", systemImage: "line.3.horizontal.decrease.circle")
+            } actions: {
+                Button("Show All") { filter = .all }
+            }
         } else if selectedDay != nil {
             ContentUnavailableView(
                 "No Recordings", systemImage: "calendar", description: Text("Nothing was recorded on this day.")
             )
         } else {
-            ContentUnavailableView(
-                "No Recordings Yet", systemImage: "waveform",
-                description: Text("Dictate in any app, record here, or drop an audio or video file on the window.")
-            )
+            ContentUnavailableView {
+                Label("No Recordings Yet", systemImage: "waveform")
+            } description: {
+                Text("Dictate in any app, record here, or drop an audio or video file on the window.")
+            } actions: {
+                // Once there are recordings, the user knows how.
+                DictationHint()
+            }
         }
     }
 }
@@ -127,49 +160,21 @@ private enum HomeDayTitle {
     }
 }
 
-/// One day: the newest few, and the rest on request, so that a busy day does
-/// not hide the days before it.
+/// One day's recordings, under its title.
 private struct HomeDaySection: View {
     let title: String
     let entries: [RecordingEntry]
-    /// Whether a long day starts with only the newest few.
-    let isShortened: Bool
     var onOpen: (OpenedRecording) -> Void
 
-    @State private var isExpanded = false
-
-    private static let shortCount = 5
-
     var body: some View {
-        // Not for the sake of one or two more.
-        let isLong = isShortened && entries.count > Self.shortCount + 2
         Section {
-            VStack(spacing: 8) {
-                RecordingEntryList(
-                    entries: isLong && !isExpanded ? Array(entries.prefix(Self.shortCount)) : entries, onOpen: onOpen
-                )
-
-                if isLong {
-                    Button(isExpanded ? "Show Less" : "Show All \(entries.count)") { isExpanded.toggle() }
-                        .controlSize(.small)
-                }
-            }
-            .padding(.bottom, 14)
+            RecordingEntryList(entries: entries, onOpen: onOpen)
+                .padding(.bottom, 22)
         } header: {
-            HStack {
-                Text(verbatim: title)
-                    .font(.callout.weight(.semibold))
-                Spacer(minLength: 12)
-                Text(verbatim: "\(entries.count)")
-                    .font(.caption)
-                    .monospacedDigit()
-                    .accessibilityLabel("\(entries.count) recordings")
-            }
-            .foregroundStyle(.secondary)
-            .padding(.horizontal, 4)
-            .padding(.vertical, 6)
-            // Rows pass under it while it is pinned.
-            .background(Color.contentBackground)
+            RecordingDayTitle(title: title)
+                .padding(.vertical, 6)
+                // Rows pass under it while it is pinned.
+                .background(Color.contentBackground.padding(.horizontal, -RecordingRowMetrics.inset))
         }
     }
 }

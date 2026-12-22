@@ -18,10 +18,12 @@ struct HomeView: View {
     // Kept here so that they are the same after a detail screen closes.
     @State private var opened: OpenedRecording?
     @State private var search = ""
+    @State private var filter = RecordingFilter.all
     /// Whether the list has moved under the header.
     @State private var isScrolled = false
     @State private var scrollBarWidth: CGFloat = 0
     @State private var selectedDay: Date?
+    @State private var showsCalendar = false
     @State private var today = Calendar.current.startOfDay(for: .now)
     @AppStorage(SettingsKey.showsSilentRecordings) private var showsSilent = false
 
@@ -49,8 +51,8 @@ struct HomeView: View {
                     .font(.title2.weight(.semibold))
                 Spacer(minLength: 12)
                 SearchField(prompt: "Search recordings", text: $search)
-                CalendarButton(selectedDay: $selectedDay, today: today)
                 optionsMenu
+                HomeActions()
             }
             .padding(.horizontal, 28)
             .padding(.top, 28)
@@ -64,10 +66,10 @@ struct HomeView: View {
 
             ScrollView {
                 VStack(alignment: .leading, spacing: 20) {
-                    HomeActions()
-
                     HomeImportJobs { opened = .file($0) }
-                    HomeHistory(search: search, selectedDay: $selectedDay, today: today) { opened = $0 }
+                    HomeHistory(
+                        search: search, filter: $filter, selectedDay: $selectedDay, today: today
+                    ) { opened = $0 }
                 }
                 .padding(.horizontal, 28)
                 .padding(.top, 6)
@@ -88,20 +90,26 @@ struct HomeView: View {
 
     private var optionsMenu: some View {
         Menu {
+            Picker("Show", selection: $filter) {
+                ForEach(RecordingFilter.allCases) { Text($0.title).tag($0) }
+            }
+            .pickerStyle(.inline)
+            Button("Choose a Day…") { showsCalendar = true }
+            Divider()
             Toggle("Show Recordings Without Speech", isOn: $showsSilent)
         } label: {
-            Image(systemName: "ellipsis")
-                .foregroundStyle(.secondary)
-                .frame(width: 26, height: 26)
-                .background(.primary.opacity(0.06), in: Circle())
-                .contentShape(Circle())
+            Image(systemName: "line.3.horizontal.decrease")
+                .headerIcon()
         }
         .menuStyle(.button)
         .buttonStyle(.plain)
         .menuIndicator(.hidden)
         .fixedSize()
-        .help("List options")
+        .help("Choose what to list")
         .accessibilityLabel("List options")
+        .popover(isPresented: $showsCalendar, arrowEdge: .bottom) {
+            CalendarPopover(selectedDay: $selectedDay, today: today) { showsCalendar = false }
+        }
     }
 }
 
