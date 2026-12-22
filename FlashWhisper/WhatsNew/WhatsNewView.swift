@@ -51,8 +51,8 @@ extension Release {
                     detail: "Choose from Cohere Transcribe 2, Cohere Transcribe 2 Nano and Whisper Large V3 Turbo. Your audio stays on your Mac."
                 ),
                 Change(
-                    title: "Vocabulary",
-                    detail: "Replace words that come out wrong with the text you want."
+                    title: "Dictionary",
+                    detail: "Save the spelling of names and phrases and correct words that are often misheard."
                 ),
                 Change(
                     title: "Search and calendar",

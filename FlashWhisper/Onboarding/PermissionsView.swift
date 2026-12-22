@@ -53,7 +53,7 @@ struct PermissionsView: View {
                 Text("Continue")
                     .frame(maxWidth: .infinity)
             }
-            .buttonStyle(PermissionButtonStyle(isPrimary: model.requiredPermissionsGranted, isLarge: true))
+            .buttonStyle(OnboardingButtonStyle(isPrimary: model.requiredPermissionsGranted, isLarge: true))
             .keyboardShortcut(.defaultAction)
             .disabled(!model.requiredPermissionsGranted)
             .padding(.top, 24)
@@ -143,7 +143,7 @@ private struct PermissionRow: View {
                     }
                 }
             }
-            .buttonStyle(PermissionButtonStyle(isPrimary: isNext))
+            .buttonStyle(OnboardingButtonStyle(isPrimary: isNext))
         }
     }
 
@@ -166,24 +166,6 @@ private struct PermissionRow: View {
         } message: {
             Text("Use this if FlashWhisper is already enabled in System Settings. You’ll need to allow access again.")
         }
-    }
-}
-
-private struct PermissionButtonStyle: ButtonStyle {
-    let isPrimary: Bool
-    var isLarge = false
-
-    @Environment(\.isEnabled) private var isEnabled
-
-    func makeBody(configuration: Configuration) -> some View {
-        configuration.label
-            .font(.system(size: isLarge ? 14 : 12, weight: .semibold))
-            .foregroundStyle(isPrimary ? .black : .white)
-            .padding(.horizontal, isLarge ? 20 : 13)
-            .frame(minWidth: 68, minHeight: isLarge ? 44 : 30)
-            .background(.white.opacity(isPrimary ? 1 : 0.12), in: Capsule())
-            .contentShape(Capsule())
-            .opacity(isEnabled ? (configuration.isPressed ? 0.75 : 1) : 0.45)
     }
 }
 

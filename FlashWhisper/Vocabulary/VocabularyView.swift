@@ -7,131 +7,106 @@ import SwiftData
 import SwiftUI
 import UniformTypeIdentifiers
 
-/// The Vocabulary page: text replacements for transcripts.
+/// The dictionary lists the spelling the user wants in their transcripts.
+/// Older plain words without a replacement remain inactive.
 struct VocabularyView: View {
     @Environment(\.modelContext) private var modelContext
-    /// Leaves out plain words from earlier versions, which had no replacement.
     @Query(filter: #Predicate<VocabularyWord> { $0.replacement != "" }, sort: \VocabularyWord.createdAt, order: .reverse)
     private var words: [VocabularyWord]
 
-    @State private var input = ""
-    /// Set while the field is asking what to replace this term with.
-    @State private var termToReplace: String?
+    @State private var search = ""
+    @State private var draft: DictionaryDraft?
     @State private var showsImporter = false
     @State private var importError: String?
-    @FocusState private var isInputFocused: Bool
-
-    private var trimmedInput: String {
-        input.trimmingCharacters(in: .whitespacesAndNewlines)
-    }
 
     var body: some View {
-        VStack(alignment: .leading, spacing: 0) {
-            header
-            inputField
-                .padding(.horizontal, 28)
-                .padding(.top, 18)
+        VStack(spacing: 0) {
+            PageHeader(title: "Dictionary") {
+                Text(words.count == 1 ? "1 entry" : "\(words.count) entries")
+            } actions: {
+                BarGroup {
+                    Button { showsImporter = true } label: {
+                        Image(systemName: "square.and.arrow.down")
+                    }
+                    .barTip("Import from a text file", detail: "One “heard as -> correct spelling” per line.")
+                }
+                SearchField(prompt: "Search dictionary", text: $search)
+                Button { draft = DictionaryDraft() } label: {
+                    Label("Add word", systemImage: "plus")
+                }
+                .buttonStyle(.borderedProminent)
+                .fixedSize()
+                .keyboardShortcut("n", modifiers: .command)
+                .help("Add a word or phrase (⌘N)")
+            }
+
             if let importError {
                 Text(verbatim: importError)
                     .font(.callout)
                     .foregroundStyle(.red)
-                    .padding(.horizontal, 44)
-                    .padding(.top, 8)
+                    .padding(.horizontal, 28)
+                    .padding(.vertical, 8)
             }
-            ScrollView {
-                LazyVStack(alignment: .leading, spacing: 0) {
-                    ForEach(words) { word in
-                        VocabularyRow(word: word) { modelContext.delete(word) }
-                    }
+
+            let entries = VocabularyWord.entries(in: words, matching: search)
+            if words.isEmpty {
+                ContentUnavailableView {
+                    Label("Your dictionary is empty", systemImage: "book.closed")
+                } description: {
+                    Text("Add names and phrases to keep their spelling consistent in every transcript.")
+                        .frame(maxWidth: 320)
                 }
-                .padding(.horizontal, 28)
-                .padding(.vertical, 10)
+                .frame(maxHeight: .infinity)
+                .padding(.bottom, WindowBar.height)
+            } else if entries.isEmpty {
+                ContentUnavailableView.search(text: search)
+                    .frame(maxHeight: .infinity)
+            } else {
+                ScrollView {
+                    LazyVStack(spacing: 0) {
+                        HStack(spacing: 16) {
+                            Text("Word or phrase").frame(maxWidth: .infinity, alignment: .leading)
+                            Text("Heard as").frame(maxWidth: .infinity, alignment: .leading)
+                            Color.clear.frame(width: 24, height: 1)
+                        }
+                        .font(.subheadline.weight(.medium))
+                        .foregroundStyle(.secondary)
+                        .padding(.horizontal, 14)
+                        .padding(.bottom, 10)
+                        .accessibilityAddTraits(.isHeader)
+                        Divider()
+                        ForEach(entries) { word in
+                            DictionaryRow(word: word) {
+                                draft = DictionaryDraft(word)
+                            } onDelete: {
+                                modelContext.delete(word)
+                            }
+                        }
+                    }
+                    .padding(.horizontal, 28)
+                    .padding(.vertical, 20)
+                    .frame(maxWidth: 720)
+                    .frame(maxWidth: .infinity)
+                }
             }
         }
-        .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .topLeading)
-        .onAppear { isInputFocused = true }
+        .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .top)
+        .sheet(item: $draft) { draft in
+            DictionaryEditor(draft: draft, words: words) { rule in
+                save(term: rule.term, replacement: rule.replacement, existing: draft.word)
+                importError = nil
+                search = ""
+            }
+        }
         .fileImporter(isPresented: $showsImporter, allowedContentTypes: [.plainText, .commaSeparatedText]) { result in
             importWords(from: result)
         }
     }
 
-    private var header: some View {
-        PageHeader(title: "Vocabulary") {
-            Text("Replaces text after transcription")
-        } actions: {
-            BarGroup {
-                Button {
-                    showsImporter = true
-                } label: {
-                    Image(systemName: "square.and.arrow.down")
-                }
-                .barTip("Import from a text file", detail: "One “from -> to” per line.")
-            }
-        }
-    }
-
-    private var inputField: some View {
-        HStack(spacing: 14) {
-            if let termToReplace {
-                Text(verbatim: termToReplace)
-                    .lineLimit(1)
-                Image(systemName: "arrow.right")
-                    .font(.system(size: 11, weight: .semibold))
-                    .foregroundStyle(.secondary)
-            }
-            TextField(termToReplace == nil ? "Text to replace" : "Replace with…", text: $input)
-                .textFieldStyle(.plain)
-                .focused($isInputFocused)
-                .onSubmit(submit)
-                .onExitCommand(perform: cancelReplacement)
-
-            if termToReplace == nil {
-                ShortcutButton(title: "Replace with…", keys: ["return"], action: submit)
-                    .disabled(trimmedInput.isEmpty)
-            } else {
-                ShortcutButton(title: "Add replacement", keys: ["return"], action: submit)
-                    .disabled(trimmedInput.isEmpty)
-                ShortcutButton(title: "Cancel", keys: ["escape"], action: cancelReplacement)
-            }
-        }
-        .font(.system(size: 14))
-        .padding(.horizontal, 16)
-        .frame(height: 38)
-        .background(.primary.opacity(0.03), in: RoundedRectangle(cornerRadius: 10))
-        .overlay {
-            RoundedRectangle(cornerRadius: 10).strokeBorder(.primary.opacity(0.14))
-        }
-    }
-
-    // MARK: Actions
-
-    private func submit() {
-        guard !trimmedInput.isEmpty else { return }
-        if let termToReplace {
-            add(term: termToReplace, replacement: trimmedInput)
-            self.termToReplace = nil
-        } else {
-            termToReplace = trimmedInput
-        }
-        input = ""
-        isInputFocused = true
-    }
-
-    private func cancelReplacement() {
-        guard let termToReplace else { return }
-        input = termToReplace
-        self.termToReplace = nil
-    }
-
-    private func add(term: String, replacement: String) {
-        let key = VocabularyReplacer.key(for: term)
-        let existing = words.first { VocabularyReplacer.key(for: $0.term) == key }
-        save(term: term, replacement: replacement, existing: existing)
-    }
-
     @discardableResult
     private func save(term: String, replacement: String, existing: VocabularyWord?) -> VocabularyWord {
         if let existing {
+            existing.term = term
             existing.replacement = replacement
             return existing
         }
@@ -148,9 +123,10 @@ struct VocabularyView: View {
             defer { if hasAccess { url.stopAccessingSecurityScopedResource() } }
             let rules = VocabularyReplacer.parse(try String(contentsOf: url, encoding: .utf8))
             guard !rules.isEmpty else {
-                importError = String(localized: "No replacements found. Write one “from -> to” per line.")
+                importError = String(localized: "No entries found. Write one “heard as -> correct spelling” per line.")
                 return
             }
+            search = ""
             // Match the first (newest) entry, including ones added earlier in this file.
             var entries = Dictionary(
                 words.lazy.map { (VocabularyReplacer.key(for: $0.term), $0) },
@@ -160,78 +136,159 @@ struct VocabularyView: View {
                 let key = VocabularyReplacer.key(for: rule.term)
                 entries[key] = save(term: rule.term, replacement: rule.replacement, existing: entries[key])
             }
+        } catch let error as CocoaError where error.code == .userCancelled {
+            return
         } catch {
             importError = error.localizedDescription
         }
     }
 }
 
-/// A text button followed by the keys that trigger it.
-private struct ShortcutButton: View {
-    let title: LocalizedStringKey
-    /// SF Symbol names of the keys.
-    let keys: [String]
-    let action: () -> Void
+/// Without an alternate form, the same case-insensitive replacement rule
+/// restores the spelling of the word itself (for example "openai" → "OpenAI").
+private struct DictionaryDraft: Identifiable {
+    let id = UUID()
+    let word: VocabularyWord?
+    var spelling: String
+    var heardAs: String
 
-    var body: some View {
-        Button(action: action) {
-            HStack(spacing: 6) {
-                Text(title)
-                    .font(.system(size: 12))
-                HStack(spacing: 2) {
-                    ForEach(keys, id: \.self) { key in
-                        Image(systemName: key)
-                            .font(.system(size: 9, weight: .semibold))
-                            .frame(width: 18, height: 18)
-                            .background(.primary.opacity(0.1), in: RoundedRectangle(cornerRadius: 4))
-                    }
-                }
-            }
-            .foregroundStyle(.secondary)
-            .contentShape(Rectangle())
-        }
-        .buttonStyle(.plain)
+    init(_ word: VocabularyWord? = nil) {
+        self.word = word
+        spelling = word?.replacement ?? ""
+        heardAs = word?.alternateSpelling ?? ""
+    }
+
+    var rule: VocabularyReplacer.Rule? {
+        let spelling = spelling.trimmingCharacters(in: .whitespacesAndNewlines)
+        guard !spelling.isEmpty else { return nil }
+        let term = heardAs.trimmingCharacters(in: .whitespacesAndNewlines)
+        return .init(term: term.isEmpty ? spelling : term, replacement: spelling)
+    }
+
+    func conflict(in words: [VocabularyWord]) -> VocabularyWord? {
+        guard let rule else { return nil }
+        let key = VocabularyReplacer.key(for: rule.term)
+        return words.first { $0 !== word && VocabularyReplacer.key(for: $0.term) == key }
     }
 }
 
-private struct VocabularyRow: View {
+private extension VocabularyWord {
+    var alternateSpelling: String? { term == replacement ? nil : term }
+
+    static func entries(in words: [VocabularyWord], matching search: String) -> [VocabularyWord] {
+        let query = search.trimmingCharacters(in: .whitespacesAndNewlines)
+        return words.filter {
+            query.isEmpty || $0.replacement.localizedStandardContains(query) || $0.term.localizedStandardContains(query)
+        }.sorted {
+            let order = $0.replacement.localizedStandardCompare($1.replacement)
+            return order == .orderedSame
+                ? $0.term.localizedStandardCompare($1.term) == .orderedAscending
+                : order == .orderedAscending
+        }
+    }
+}
+
+private struct DictionaryEditor: View {
+    @State var draft: DictionaryDraft
+    let words: [VocabularyWord]
+    var onSave: (VocabularyReplacer.Rule) -> Void
+
+    @Environment(\.dismiss) private var dismiss
+    @FocusState private var spellingFocused: Bool
+
+    var body: some View {
+        let conflict = draft.conflict(in: words)
+        VStack(alignment: .leading, spacing: 18) {
+            Text(draft.word == nil ? "Add word" : "Edit word")
+                .font(.title2.weight(.semibold))
+            VStack(alignment: .leading, spacing: 6) {
+                Text("Word or phrase").font(.headline)
+                TextField("FlashWhisper", text: $draft.spelling)
+                    .accessibilityLabel("Word or phrase")
+                    .focused($spellingFocused)
+            }
+            VStack(alignment: .leading, spacing: 6) {
+                Text("Heard as (optional)").font(.headline)
+                TextField("flash whisper", text: $draft.heardAs)
+                    .accessibilityLabel("Heard as")
+                if let conflict {
+                    Text("“\(conflict.term)” is already used for “\(conflict.replacement)”.")
+                        .foregroundStyle(.red)
+                        .font(.callout)
+                } else {
+                    Text("Enter the text to replace, or leave blank to correct capitalization only.")
+                        .font(.callout)
+                        .foregroundStyle(.secondary)
+                }
+            }
+            HStack {
+                Spacer()
+                Button("Cancel") { dismiss() }
+                    .keyboardShortcut(.cancelAction)
+                Button(draft.word == nil ? "Add" : "Save") {
+                    guard let rule = draft.rule, conflict == nil else { return }
+                    onSave(rule)
+                    dismiss()
+                }
+                .keyboardShortcut(.defaultAction)
+                .disabled(draft.rule == nil || conflict != nil)
+            }
+        }
+        .controlSize(.large)
+        .textFieldStyle(.roundedBorder)
+        .padding(24)
+        .frame(width: 400)
+        .onAppear { spellingFocused = true }
+    }
+}
+
+private struct DictionaryRow: View {
     let word: VocabularyWord
+    var onEdit: () -> Void
     var onDelete: () -> Void
 
     @State private var isHovered = false
 
     var body: some View {
-        HStack(spacing: 8) {
-            Text(verbatim: word.term)
-                .lineLimit(1)
-                .frame(width: 150, alignment: .leading)
-            Image(systemName: "arrow.right")
-                .font(.system(size: 9, weight: .bold))
-                .frame(width: 18, height: 18)
-                .background(.primary.opacity(0.14), in: RoundedRectangle(cornerRadius: 4))
-                .accessibilityLabel("is replaced with")
-            Text(verbatim: word.replacement)
-                .lineLimit(1)
-            Spacer(minLength: 8)
-            Button(action: onDelete) {
-                Image(systemName: "xmark")
-                    .font(.system(size: 10, weight: .semibold))
-                    .foregroundStyle(.secondary)
-                    .frame(width: 20, height: 20)
-                    .contentShape(Rectangle())
+        HStack(spacing: 16) {
+            Button(action: onEdit) {
+                HStack(spacing: 16) {
+                    Text(verbatim: word.replacement)
+                        .fontWeight(.medium)
+                        .frame(maxWidth: .infinity, alignment: .leading)
+                    Text(verbatim: word.alternateSpelling ?? "—")
+                        .foregroundStyle(.secondary)
+                        .frame(maxWidth: .infinity, alignment: .leading)
+                }
+                .multilineTextAlignment(.leading)
+                .padding(.vertical, 14)
+                .contentShape(Rectangle())
             }
             .buttonStyle(.plain)
-            .opacity(isHovered ? 1 : 0)
-            .help("Delete")
-            .accessibilityLabel("Delete")
+            .accessibilityHint("Edit word")
+            Menu {
+                actions
+            } label: {
+                Image(systemName: "ellipsis")
+                    .frame(width: 24, height: 24)
+                    .contentShape(Rectangle())
+            }
+            .menuStyle(.button)
+            .menuIndicator(.hidden)
+            .buttonStyle(.plain)
+            .foregroundStyle(.secondary)
+            .accessibilityLabel("Actions for \(word.replacement)")
         }
-        .font(.system(size: 14))
-        .padding(.horizontal, 16)
-        .frame(height: 34)
-        .background(.primary.opacity(isHovered ? 0.05 : 0), in: RoundedRectangle(cornerRadius: 8))
+        .padding(.horizontal, 14)
+        .background(.primary.opacity(isHovered ? 0.05 : 0), in: RoundedRectangle(cornerRadius: 10))
         .onHover { isHovered = $0 }
-        .contextMenu {
-            Button("Delete", role: .destructive, action: onDelete)
-        }
+        .contextMenu { actions }
+    }
+
+    @ViewBuilder
+    private var actions: some View {
+        Button("Edit…", action: onEdit)
+        Divider()
+        Button("Delete", role: .destructive, action: onDelete)
     }
 }

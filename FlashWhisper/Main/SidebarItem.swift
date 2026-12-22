@@ -27,7 +27,7 @@ enum SidebarItem: String, CaseIterable, Identifiable {
         switch self {
         case .home: "Home"
         case .meetings: "Meetings"
-        case .vocabulary: "Vocabulary"
+        case .vocabulary: "Dictionary"
         case .help: "Help"
         case .whatsNew: "What's New"
         }

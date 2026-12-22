@@ -3,6 +3,7 @@
 //  FlashWhisper
 //
 
+import Accelerate
 import SwiftUI
 
 /// Onboarding step: say something and see it move, or choose another microphone.
@@ -12,12 +13,14 @@ struct MicrophoneTestView: View {
     @AppStorage(SettingsKey.microphoneUID) private var microphoneUID = ""
     @State private var test = MicrophoneTest()
     @State private var isChoosing = false
+    @State private var retry = 0
 
     var body: some View {
         let microphones = ConnectedMicrophones.shared
         OnboardingTestPage(
-            title: Text("Say a few words.\nThe waveform should move as you speak."),
-            waiting: Text("Waiting for sound…"),
+            title: Text("Test your microphone"),
+            instruction: Text("Say a few words and watch the waveform move.\nNothing is saved."),
+            waiting: test.statusLabel,
             skipTitle: "Skip mic test",
             isDone: test.hasHeardVoice,
             onContinue: onContinue
@@ -46,21 +49,21 @@ struct MicrophoneTestView: View {
             }
             .animation(.spring(duration: 0.4, bounce: 0.4), value: test.hasHeardVoice)
 
-            Text("Nothing heard yet. Try another microphone, or turn up its input volume in Sound settings.")
-                .font(.caption)
-                .foregroundStyle(.white.opacity(0.6))
-                .multilineTextAlignment(.center)
-                .fixedSize(horizontal: false, vertical: true)
-                .frame(maxWidth: 340)
-                .padding(.top, 14)
-                // Keeps its place while hidden, so that nothing jumps.
-                .opacity(test.isTakingLong ? 1 : 0)
-                .accessibilityHidden(!test.isTakingLong)
-                .animation(.easeInOut(duration: 0.3), value: test.isTakingLong)
+            HStack(spacing: 6) {
+                if let hint = test.hint {
+                    Text(hint)
+                        .foregroundStyle(.white.opacity(0.72))
+                    Button("Try again") { retry += 1 }
+                        .buttonStyle(.link)
+                        .fixedSize()
+                }
+            }
+            .font(.callout)
+            .multilineTextAlignment(.center)
+            .frame(height: 32)
+            .padding(.top, 8)
         }
-        // Starts over with another microphone: it is that one that has to work.
-        // The system's can change too, and the chosen one come unplugged.
-        .task(id: [microphoneUID, microphones.defaultName ?? ""] + microphones.all.map(\.uid)) {
+        .task(id: [microphoneUID, microphones.defaultName ?? "", String(retry)] + microphones.all.map(\.uid)) {
             await test.run(microphoneUID: microphoneUID)
         }
     }
@@ -161,71 +164,129 @@ private struct ChooserRow: View {
     }
 }
 
-/// Listens until it is stopped, and tells a voice from the noise of the room.
+/// Start the selected microphone off the main thread. Only RMS levels leave
+/// the input callback, never the audio itself.
+private actor TestMicrophoneInput {
+    private var queue: MicrophoneInputQueue?
+
+    func start(uid: String, receive: @escaping @Sendable (Float, TimeInterval) -> Void) throws {
+        guard let device = AudioDevices.device(withUID: uid) ?? AudioDevices.defaultDevice(.input),
+              let deviceUID = AudioDevices.uid(of: device) else {
+            throw MicrophoneRecorder.RecorderError.noInputDevice
+        }
+        let rate = AudioDevices.sampleRate(of: device) ?? 16_000
+        guard rate.isFinite, rate > 0 else { throw MicrophoneRecorder.RecorderError.noInputDevice }
+        queue = try MicrophoneInputQueue(uid: deviceUID, sampleRate: rate) { frames in
+            guard let base = frames.baseAddress, !frames.isEmpty else { return true }
+            var rms: Float = 0
+            vDSP_rmsqv(base, 1, &rms, vDSP_Length(frames.count))
+            receive(rms, Double(frames.count) / rate)
+            return true
+        }
+    }
+
+    func stop() { queue = nil }
+}
+
+/// Count actual sound from the first buffer. A delayed start or a missing
+/// callback must not turn a single click into a successful test.
+struct MicrophoneTestSignal {
+    private var floor: Float = -64
+    private var audibleTime: TimeInterval = 0
+    private(set) var level: Float = 0
+    var heard: Bool { audibleTime >= 0.16 }
+
+    mutating func receive(rms: Float, duration: TimeInterval) {
+        let db = 20 * log10(max(rms, 1e-6))
+        let target = min(1, max(0, (db + 65) / 55))
+        level = max(target, level * 0.8)
+        if db > max(-55, floor + 7) {
+            audibleTime += duration
+        } else if !heard {
+            audibleTime = max(0, audibleTime - duration * 0.5)
+        }
+        // Follow quieter input quickly. Never calibrate away the first word.
+        floor = max(-65, min(db, floor + 0.05 * (db - floor)))
+    }
+}
+
 @Observable
 final class MicrophoneTest {
-    /// Recent loudness above the room's from 0 to 1, newest first.
     private(set) var levels = [Float](repeating: 0, count: MirroredWaveform.reach)
     private(set) var hasHeardVoice = false
-    /// Nothing was heard for long enough to suggest what to do about it.
-    private(set) var isTakingLong = false
+    private(set) var hint: LocalizedStringKey?
+    private var isListening = false
+    @ObservationIgnored private var signal = MicrophoneTestSignal()
+    @ObservationIgnored private var session: UUID?
+    @ObservationIgnored private var lastInput: ContinuousClock.Instant?
 
-    @ObservationIgnored private let monitor = MicrophoneLevelMonitor()
+    var statusLabel: Text {
+        if hint != nil && !isListening { return Text("No microphone input") }
+        return isListening ? Text("Listening…") : Text("Starting microphone…")
+    }
 
-    private static let frame = Duration.milliseconds(25)
-    /// A microphone's first sound can be a click, or silence that is not the room's.
-    private static let settlingTime = Duration.milliseconds(500)
-    private static let patience = Duration.seconds(8)
-    /// How far above the room a voice is: a fifth of the meter is 10 dB.
-    private static let voiceMargin: Float = 0.2
-    /// How long it has to be heard in all: longer than a knock on the desk.
-    private static let voiceTime = Duration.milliseconds(400)
-
-    /// Listens to the microphone, or to the system's if that one is not
-    /// connected, until the task is cancelled.
     func run(microphoneUID: String) async {
+        guard !Task.isCancelled else { return }
+        let input = TestMicrophoneInput()
         levels = levels.map { _ in 0 }
         hasHeardVoice = false
-        isTakingLong = false
-        // Lets the step slide in first: starting a microphone, a Bluetooth
-        // one above all, holds up the main thread.
-        try? await Task.sleep(for: .milliseconds(450))
-        guard !Task.isCancelled else { return }
+        hint = nil
+        isListening = false
 
-        monitor.start(device: AudioDevices.device(withUID: microphoneUID) ?? AudioDevices.defaultDevice(.input))
-        defer { monitor.stop() }
-
-        let start = ContinuousClock.now
-        var room: Float = 0
-        var shown: Float = 0
-        var voice = Duration.zero
-        while !Task.isCancelled {
-            let level = monitor.level
-            let elapsed = ContinuousClock.now - start
-            if elapsed < Self.settlingTime {
-                room = level
-            } else {
-                // The quietest it has been, forgotten slowly.
-                room = min(level, room + (level - room) * 0.003)
-                if !hasHeardVoice {
-                    if level - room > Self.voiceMargin { voice += Self.frame }
-                    if voice >= Self.voiceTime {
-                        hasHeardVoice = true
-                        isTakingLong = false
-                    } else if !isTakingLong, elapsed > Self.patience {
-                        isTakingLong = true
+        // A device can still be changing format immediately after permission
+        // is granted. Retry once if it fails to open or delivers only zeros.
+        for attempt in 0...1 {
+            guard !Task.isCancelled else { return }
+            guard MicrophoneAccess.isGranted else {
+                hint = "Allow microphone access in System Settings."
+                return
+            }
+            let id = UUID()
+            session = id
+            signal = MicrophoneTestSignal()
+            lastInput = nil
+            do {
+                try await input.start(uid: microphoneUID) { [weak self] rms, duration in
+                    Task { @MainActor [weak self] in
+                        guard let self, self.session == id else { return }
+                        self.receive(rms: rms, duration: duration)
                     }
                 }
+                let start = ContinuousClock.now
+                while !Task.isCancelled, session == id {
+                    try await Task.sleep(for: .milliseconds(150))
+                    let now = ContinuousClock.now
+                    if now - (lastInput ?? start) > .milliseconds(1200) { break }
+                    if !hasHeardVoice, hint == nil, now - start >= .seconds(5) {
+                        hint = "Speak closer or choose another microphone."
+                    }
+                }
+            } catch is CancellationError {
+                // Stop only this attempt, never the newly selected microphone.
+            } catch {
+                ErrorLog.record(error, in: "Microphone test")
             }
-            let target = min(max((level - room - 0.06) / 0.5, 0), 1)
-            shown += (target - shown) * 0.45
-            // Silence is a still line: nothing to redraw.
-            if shown > 0.005 || levels.contains(where: { $0 > 0 }) {
-                levels.removeLast()
-                levels.insert(shown > 0.005 ? shown : 0, at: 0)
-            }
-            try? await Task.sleep(for: Self.frame)
+            if session == id { session = nil }
+            await input.stop()
+            guard !Task.isCancelled, !hasHeardVoice else { return }
+            isListening = false
+            if attempt == 0 { try? await Task.sleep(for: .milliseconds(200)) }
         }
+        hint = "Check the input volume or choose another microphone."
+    }
+
+    private func receive(rms: Float, duration: TimeInterval) {
+        if rms > 0 || lastInput != nil {
+            lastInput = .now
+            if !isListening { isListening = true }
+        }
+        signal.receive(rms: rms, duration: duration)
+        if !hasHeardVoice, signal.heard {
+            hasHeardVoice = true
+            hint = nil
+        }
+        levels.removeLast()
+        levels.insert(signal.level, at: 0)
     }
 }
 

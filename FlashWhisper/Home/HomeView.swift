@@ -56,9 +56,7 @@ struct HomeView: View {
                 SelectionHeader(selection: selection)
             } else {
                 PageHeader(title: "Home") {
-                    // How to dictate, which is what the app is mostly for and is
-                    // done from other apps, so it is not among the buttons.
-                    DictationHint()
+                    EmptyView()
                 } actions: {
                     HomeActions { optionsMenu }
                     SearchField(prompt: "Search recordings", text: $search)
@@ -69,6 +67,9 @@ struct HomeView: View {
 
             ScrollView {
                 VStack(alignment: .leading, spacing: 20) {
+                    DictationBanner(
+                        showsHint: !selection.isActive && search.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty
+                    )
                     HomeImportJobs { opened = $0 }
                     HomeHistory(
                         search: search, filter: $filter, selectedDay: $selectedDay, today: today,

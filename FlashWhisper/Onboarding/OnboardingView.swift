@@ -110,7 +110,7 @@ private struct WelcomeView: View {
             Spacer()
 
             Button("Get Started", action: onGetStarted)
-                .buttonStyle(OnboardingButtonStyle())
+                .buttonStyle(OnboardingButtonStyle(isPrimary: true, isLarge: true))
                 .keyboardShortcut(.defaultAction)
                 .padding(.bottom, 64)
         }
@@ -138,25 +138,20 @@ struct OnboardingBackground: View {
 }
 
 struct OnboardingButtonStyle: ButtonStyle {
-    var isCompact = false
+    let isPrimary: Bool
+    var isLarge = false
 
     @Environment(\.isEnabled) private var isEnabled
 
     func makeBody(configuration: Configuration) -> some View {
         configuration.label
-            .font(isCompact ? .caption.weight(.medium) : .callout.weight(.medium))
-            .foregroundStyle(.white.opacity(isEnabled ? 0.95 : 0.4))
-            .padding(.horizontal, isCompact ? 10 : 18)
-            .padding(.vertical, isCompact ? 5 : 8)
-            .background(
-                .white.opacity(configuration.isPressed ? 0.24 : 0.14),
-                in: RoundedRectangle(cornerRadius: isCompact ? 7 : 9)
-            )
-            .overlay {
-                RoundedRectangle(cornerRadius: isCompact ? 7 : 9)
-                    .strokeBorder(.white.opacity(0.08))
-            }
-            .contentShape(Rectangle())
+            .font(.system(size: isLarge ? 14 : 12, weight: .semibold))
+            .foregroundStyle(isPrimary ? .black : .white)
+            .padding(.horizontal, isLarge ? 20 : 13)
+            .frame(minWidth: 68, minHeight: isLarge ? 44 : 30)
+            .background(.white.opacity(isPrimary ? 1 : 0.12), in: Capsule())
+            .contentShape(Capsule())
+            .opacity(isEnabled ? (configuration.isPressed ? 0.75 : 1) : 0.45)
     }
 }
 

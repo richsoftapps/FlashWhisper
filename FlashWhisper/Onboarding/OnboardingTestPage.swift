@@ -5,12 +5,10 @@
 
 import SwiftUI
 
-/// The layout of a step in which something is tried out: what to do, the
-/// thing itself, and a button that waits until it has worked. It can always
-/// be skipped, so that nobody is stuck here.
+/// Keep the instructions, result and next action together while testing.
 struct OnboardingTestPage<Content: View>: View {
     let title: Text
-    /// On the button until `isDone`.
+    let instruction: Text
     let waiting: Text
     let skipTitle: LocalizedStringKey
     let isDone: Bool
@@ -19,53 +17,51 @@ struct OnboardingTestPage<Content: View>: View {
 
     var body: some View {
         VStack(spacing: 0) {
-            Spacer()
-
             title
-                .font(.system(size: 15, weight: .semibold))
-                .foregroundStyle(.white.opacity(0.92))
+                .font(.system(size: 26, weight: .semibold))
+                .accessibilityAddTraits(.isHeader)
+            instruction
+                .font(.system(size: 14))
+                .foregroundStyle(.white.opacity(0.72))
                 .multilineTextAlignment(.center)
-                .lineSpacing(3)
-                .contentTransition(.opacity)
-                .padding(.bottom, 20)
+                .lineSpacing(2)
+                .frame(maxWidth: 360, minHeight: 40)
+                .padding(.top, 8)
+                .padding(.bottom, 22)
 
             content
 
-            Spacer()
-
-            VStack(spacing: 12) {
-                Button(action: onContinue) {
-                    ZStack {
-                        if isDone {
-                            Text("Continue").transition(.blurReplace)
-                        } else {
-                            waiting
-                                .contentTransition(.opacity)
-                                .transition(.blurReplace)
-                        }
+            Group {
+                if isDone {
+                    Button(action: onContinue) {
+                        Text("Continue").frame(maxWidth: .infinity)
                     }
-                    .frame(minWidth: 110)
+                    .buttonStyle(OnboardingButtonStyle(isPrimary: true, isLarge: true))
+                    .keyboardShortcut(.defaultAction)
+                } else {
+                    waiting
+                        .font(.system(size: 14, weight: .semibold))
+                        .contentTransition(.opacity)
+                        .frame(maxWidth: .infinity, minHeight: 44)
+                        .background(.white.opacity(0.08), in: Capsule())
                 }
-                .buttonStyle(OnboardingButtonStyle())
-                .keyboardShortcut(.defaultAction)
-                .disabled(!isDone)
-
-                // Keeps its place when hidden, so that the button stays put.
-                Button(action: onContinue) {
-                    Text(skipTitle)
-                        .font(.caption)
-                        .foregroundStyle(.white.opacity(0.5))
-                        .contentShape(Rectangle())
-                }
-                .buttonStyle(.plain)
-                .opacity(isDone ? 0 : 1)
-                .disabled(isDone)
-                .accessibilityHidden(isDone)
             }
-            .animation(.smooth(duration: 0.3), value: isDone)
-            .padding(.bottom, 32)
+            .padding(.top, 20)
+
+            Button(action: onContinue) {
+                Text(skipTitle)
+                    .font(.callout)
+                    .foregroundStyle(.white.opacity(0.65))
+                    .padding(.vertical, 10)
+                    .contentShape(Rectangle())
+            }
+            .buttonStyle(.plain)
+            .opacity(isDone ? 0 : 1)
+            .disabled(isDone)
+            .accessibilityHidden(isDone)
         }
-        .padding(.horizontal, 28)
+        .foregroundStyle(.white)
+        .frame(width: 440)
         .onChange(of: isDone) { _, isDone in
             if isDone {
                 AccessibilityNotification.Announcement(String(localized: "It works. You can continue.")).post()

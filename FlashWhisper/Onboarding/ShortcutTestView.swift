@@ -5,7 +5,7 @@
 
 import SwiftUI
 
-/// Onboarding step: hold the push-to-talk shortcut once, or choose another.
+/// Onboarding step: practice the push-to-talk shortcut three times, or choose another.
 /// Nothing is recorded.
 struct ShortcutTestView: View {
     var onContinue: () -> Void
@@ -22,11 +22,14 @@ struct ShortcutTestView: View {
 
     var body: some View {
         OnboardingTestPage(
-            title: title, waiting: waiting, skipTitle: "Skip shortcut test",
-            isDone: press.wasHeld && !isCapturing, onContinue: onContinue
+            title: Text("Test your shortcut"), instruction: instruction,
+            waiting: waiting, skipTitle: "Skip shortcut test",
+            isDone: press.isComplete && !isCapturing, onContinue: onContinue
         ) {
+            progress
+                .padding(.bottom, 16)
             KeyboardView(
-                shortcut: shortcut, isPressed: press.isDown, isInviting: !press.wasHeld && !isCapturing
+                shortcut: shortcut, isPressed: press.isDown, isInviting: !press.isComplete && !isCapturing
             )
 
             VStack(spacing: 10) {
@@ -54,6 +57,7 @@ struct ShortcutTestView: View {
             press.stop()
             stopCapturing()
         }
+        .onChange(of: shortcut) { press.reset() }
         .onChange(of: store.capturingAction) { _, action in
             guard action == .pushToTalk else {
                 capture.end()
@@ -78,22 +82,33 @@ struct ShortcutTestView: View {
         }
     }
 
-    private var title: Text {
-        if let shortcut {
-            Text("\(shortcut.label) is your dictation shortcut.\nPress and hold it.")
-        } else {
-            Text("You have no dictation shortcut.\nChoose a key to hold while you talk.")
-        }
+    private var instruction: Text {
+        guard let shortcut else { return Text("Choose a shortcut to hold while you dictate.") }
+        return Text("Hold \(shortcut.label) until you see “Release”, then let go.\nDo this \(ShortcutPress.requiredCount) times. Nothing is recorded.")
     }
 
     private var waiting: Text {
-        if press.wasTooShort {
-            Text("Hold it a little longer…")
-        } else if let shortcut, !isCapturing {
-            Text("Waiting for \(shortcut.label)…")
-        } else {
-            Text("Waiting for a shortcut…")
+        guard let shortcut, !isCapturing else { return Text("Waiting for a shortcut…") }
+        if press.canRelease { return Text("Release \(shortcut.label)") }
+        if press.isDown { return Text("Keep holding \(shortcut.label)…") }
+        if press.wasTooShort { return Text("Too quick. Hold \(shortcut.label) a little longer.") }
+        return press.count == 0 ? Text("Press and hold \(shortcut.label)") : Text("Hold \(shortcut.label) again")
+    }
+
+    private var progress: some View {
+        HStack(spacing: 8) {
+            ForEach(0..<ShortcutPress.requiredCount, id: \.self) { index in
+                Capsule()
+                    .fill(index < press.count ? Color.mint : .white.opacity(0.16))
+                    .frame(width: 34, height: 5)
+            }
+            Text("\(press.count) / \(ShortcutPress.requiredCount)")
+                .font(.system(size: 13, weight: .semibold).monospacedDigit())
+                .padding(.leading, 4)
         }
+        .accessibilityElement()
+        .accessibilityLabel("Shortcut test")
+        .accessibilityValue("\(press.count) of \(ShortcutPress.requiredCount) completed")
     }
 
     /// What there is to know about the shortcut chosen, if anything.
@@ -127,8 +142,10 @@ struct ShortcutTestView: View {
 @Observable
 final class ShortcutPress {
     private(set) var isDown = false
-    /// It has been held for long enough once.
-    private(set) var wasHeld = false
+    static let requiredCount = 3
+    private(set) var count = 0
+    var isComplete: Bool { count == Self.requiredCount }
+    private(set) var canRelease = false
     /// It was let go of too soon the last time.
     private(set) var wasTooShort = false
 
@@ -157,7 +174,7 @@ final class ShortcutPress {
     /// Forgets what was pressed, for another shortcut.
     func reset() {
         release()
-        wasHeld = false
+        count = 0
         wasTooShort = false
     }
 
@@ -165,6 +182,7 @@ final class ShortcutPress {
         holding?.cancel()
         holding = nil
         isDown = false
+        canRelease = false
     }
 
     /// - Returns: `true` to keep the event from the window, which would beep.
@@ -175,7 +193,14 @@ final class ShortcutPress {
         case (.modifier(let target), .flagsChanged):
             // On its own, as when dictating.
             let pressed = Shortcut.pressedModifierKeys(in: UInt64(event.modifierFlags.rawValue))
-            if pressed == [target] { down() } else { up() }
+            if key != target || !pressed.isSubset(of: [target]) {
+                // A chord or a second modifier cancels this attempt.
+                release()
+            } else if pressed.contains(target) {
+                down()
+            } else {
+                up()
+            }
             return false
         case (.modifier, .keyDown):
             // Used with another key, so it was a modifier after all.
@@ -184,6 +209,9 @@ final class ShortcutPress {
         case (.key(let target, let needed), .keyDown) where key == target && modifiers == needed:
             if !event.isARepeat { down() }
             return true
+        case (.key, .keyDown):
+            release()
+            return false
         case (.key(let target, _), .keyUp) where key == target && isDown:
             up()
             return true
@@ -197,20 +225,25 @@ final class ShortcutPress {
     }
 
     private func down() {
-        guard !isDown else { return }
+        guard !isDown, !isComplete else { return }
+        wasTooShort = false
         isDown = true
         holding = Task { [weak self] in
             try? await Task.sleep(for: Self.holdTime)
             guard !Task.isCancelled, let self else { return }
-            wasHeld = true
-            wasTooShort = false
+            canRelease = true
         }
     }
 
     private func up() {
         guard isDown else { return }
+        let valid = canRelease
         release()
-        if !wasHeld { wasTooShort = true }
+        if valid {
+            count += 1
+        } else {
+            wasTooShort = true
+        }
     }
 }
 

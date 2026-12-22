@@ -6,57 +6,96 @@
 import SwiftData
 import SwiftUI
 
-/// How to dictate, and what is happening while a dictation runs. It is not a
-/// button that starts one: the text goes into the app in front, which would be
-/// this one. Clicking the shortcut opens the shortcuts in Settings.
-struct DictationHint: View {
+/// Clicking the idle banner opens Settings. Dictation itself starts from
+/// the shortcut so the app receiving the text stays in front.
+struct DictationBanner: View {
+    let showsHint: Bool
+
     @Environment(DictationController.self) private var dictation
     @Environment(AppNavigation.self) private var navigation
     @State private var shortcuts = ShortcutStore.shared
+    @State private var isHovered = false
 
     var body: some View {
         switch dictation.phase {
+        case .idle where !showsHint:
+            EmptyView()
         case .idle:
             Button { navigation.openSettings(.shortcuts) } label: {
-                Group {
-                    if let primary = shortcuts.primary {
-                        let key = primary.shortcut.label
-                        Text(primary.isHeld ? "Hold \(key) to dictate" : "Press \(key) to dictate")
-                    } else {
-                        Text("Set a shortcut to dictate")
+                banner(symbol: "mic.fill") {
+                    VStack(alignment: .leading, spacing: 4) {
+                        if let primary = shortcuts.primary {
+                            HStack(spacing: 6) {
+                                Text(primary.isHeld ? "Hold" : "Press")
+                                ShortcutKeycaps(shortcut: primary.shortcut)
+                                Text("to dictate")
+                            }
+                            .font(.headline)
+                            .accessibilityElement()
+                            .accessibilityLabel(primary.isHeld
+                                ? Text("Hold \(primary.shortcut.label) to dictate")
+                                : Text("Press \(primary.shortcut.label) to dictate"))
+                            Text(primary.isHeld
+                                ? "Works in any app. Release to insert the text."
+                                : "Works in any app. Press again to insert the text.")
+                                .font(.subheadline)
+                                .foregroundStyle(.secondary)
+                        } else {
+                            Text("Set a shortcut to dictate").font(.headline)
+                            Text("Choose a shortcut to use in any app.")
+                                .font(.subheadline)
+                                .foregroundStyle(.secondary)
+                        }
                     }
+                    Spacer(minLength: 4)
+                    Image(systemName: "chevron.right")
+                        .font(.caption.weight(.semibold))
+                        .foregroundStyle(.secondary)
+                        .accessibilityHidden(true)
                 }
-                .contentShape(Rectangle())
             }
             .buttonStyle(.plain)
-            .help(help)
+            .help("Change the dictation shortcut")
+            .onHover { isHovered = $0 }
         case .recording:
-            HStack(spacing: 10) {
+            banner(symbol: dictation.noMicrophoneSignal ? "mic.slash.fill" : "mic.fill") {
                 if dictation.noMicrophoneSignal {
-                    Label("No microphone signal", systemImage: "mic.slash")
+                    Text("No microphone signal").font(.headline)
                 } else {
+                    Text("Dictating…").font(.headline)
                     Waveform(levels: dictation.levels, color: .accentColor)
                         .frame(width: 72, height: 18)
-                    Text("Dictating…")
                 }
+                Spacer()
                 Button("Finish") { dictation.finish() }
-                    .controlSize(.small)
             }
-            .frame(height: 20)
         case .transcribing:
-            HStack(spacing: 6) {
-                ProgressView().controlSize(.mini)
-                Text("Transcribing…")
+            banner(symbol: "waveform") {
+                Text("Transcribing…").font(.headline)
+                Spacer()
+                ProgressView().controlSize(.small)
             }
         }
     }
 
-    private var help: LocalizedStringKey {
-        switch shortcuts.primary {
-        case (_, true)?: "Works in any app. Release it to insert the text at the cursor. Click to change the shortcut."
-        case (_, false)?: "Works in any app. Press it again to insert the text at the cursor. Click to change the shortcut."
-        case nil: "No shortcut starts a dictation. Click to set one."
+    private func banner(symbol: String, @ViewBuilder content: () -> some View) -> some View {
+        HStack(spacing: 14) {
+            Image(systemName: symbol)
+                .font(.system(size: 20, weight: .medium))
+                .foregroundStyle(Color.accentColor)
+                .frame(width: 42, height: 42)
+                .background(Color.accentColor.opacity(0.12), in: RoundedRectangle(cornerRadius: 11))
+                .accessibilityHidden(true)
+            content()
         }
+        .padding(.horizontal, 16)
+        .padding(.vertical, 12)
+        .frame(maxWidth: .infinity, minHeight: 74)
+        .background(
+            Color.accentColor.opacity(isHovered && dictation.phase == .idle ? 0.13 : 0.08),
+            in: RoundedRectangle(cornerRadius: 14)
+        )
+        .contentShape(Rectangle())
     }
 }
 
