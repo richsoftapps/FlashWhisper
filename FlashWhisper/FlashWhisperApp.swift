@@ -64,6 +64,9 @@ struct FlashWhisperApp: App {
                 OnboardingView {
                     hasCompletedOnboarding = true
                 }
+                // Trying the shortcut there must not start a dictation. They
+                // are only on already when onboarding is shown again.
+                .onAppear { dictation.stopMonitoring() }
             }
         }
         .environment(speechModels)

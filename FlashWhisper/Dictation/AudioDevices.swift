@@ -15,6 +15,8 @@ nonisolated enum AudioDevices {
         let name: String
         /// How it is connected, like "Built-in" or "USB". Empty if unknown.
         var type = ""
+        /// An SF Symbol of what it looks like.
+        var symbolName = "microphone"
 
         var id: String { uid }
     }
@@ -34,7 +36,22 @@ nonisolated enum AudioDevices {
     static func microphones() -> [Microphone] {
         allDevices().compactMap { device in
             guard hasStreams(device, .input), let uid = string(device, kAudioDevicePropertyDeviceUID) else { return nil }
-            return Microphone(uid: uid, name: string(device, kAudioObjectPropertyName) ?? uid, type: type(of: device))
+            let name = string(device, kAudioObjectPropertyName) ?? uid
+            return Microphone(
+                uid: uid, name: name, type: type(of: device), symbolName: symbolName(of: device, named: name)
+            )
+        }
+    }
+
+    private static func symbolName(of device: AudioDeviceID, named name: String) -> String {
+        let transport: UInt32? = value(device, kAudioDevicePropertyTransportType, initial: 0)
+        return switch transport {
+        case kAudioDeviceTransportTypeBuiltIn: name.contains("MacBook") ? "laptopcomputer" : "desktopcomputer"
+        case kAudioDeviceTransportTypeBluetooth, kAudioDeviceTransportTypeBluetoothLE: "headphones"
+        case kAudioDeviceTransportTypeHDMI, kAudioDeviceTransportTypeDisplayPort: "display"
+        case kAudioDeviceTransportTypeContinuityCaptureWired, kAudioDeviceTransportTypeContinuityCaptureWireless: "iphone"
+        case kAudioDeviceTransportTypeVirtual, kAudioDeviceTransportTypeAggregate: "waveform"
+        default: "microphone"
         }
     }
 
