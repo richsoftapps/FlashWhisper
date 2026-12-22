@@ -9,6 +9,8 @@ import SwiftUI
 struct SettingsView: View {
     @Environment(\.dismiss) private var dismiss
     @State private var pane: SettingsPane
+    /// Whether the Models pane has opened its licenses page.
+    @State private var showsModelLicenses = false
 
     init(initialPane: SettingsPane = .appearance) {
         _pane = State(initialValue: initialPane)
@@ -32,7 +34,10 @@ struct SettingsView: View {
 
             ForEach(SettingsPane.groups, id: \.self) { group in
                 ForEach(group) { item in
-                    SettingsSidebarRow(pane: item, isSelected: pane == item) { pane = item }
+                    SettingsSidebarRow(pane: item, isSelected: pane == item) {
+                        pane = item
+                        showsModelLicenses = false
+                    }
                 }
                 Spacer().frame(height: 12)
             }
@@ -86,7 +91,11 @@ struct SettingsView: View {
                     case .permissions:
                         PermissionsSettingsView()
                     case .models:
-                        ModelsSettingsView()
+                        if showsModelLicenses {
+                            ModelLicensesView { showsModelLicenses = false }
+                        } else {
+                            ModelsSettingsView { showsModelLicenses = true }
+                        }
                     }
                 }
                 .padding(.horizontal, 28)
