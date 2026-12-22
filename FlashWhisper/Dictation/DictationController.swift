@@ -112,6 +112,8 @@ final class DictationController {
         SoundEffects.shared.play(.start)
         setPhase(.recording)
         startMeter()
+        // It may have left memory while unused: load it while the user talks.
+        speechModels.preloadSelectedModel()
     }
 
     private func cancelRecording() {

@@ -14,6 +14,8 @@ enum SettingsKey {
     static let accessibilityRequested = "accessibilityRequested"
     static let recordingWindowStyle = "recordingWindowStyle"
     static let selectedSpeechModel = "selectedSpeechModel"
+    /// A `ModelIdleTime`: when a model that is not used leaves memory.
+    static let modelIdleTime = "modelIdleTime"
     nonisolated static func cohereTranscriptMode(for modelID: SpeechModel.ID) -> String {
         "cohereTranscriptMode.\(modelID)"
     }
@@ -68,6 +70,28 @@ enum SettingsDefault {
     static let autocapitalizeInsert = true
     static let meetingLiveTranscript = true
     static let showInDock = true
+}
+
+/// How long a model may sit unused before its memory is given back.
+enum ModelIdleTime: Int, CaseIterable, Identifiable {
+    case never = 0
+    case fiveMinutes = 5
+    case twentyMinutes = 20
+    case oneHour = 60
+
+    var id: Self { self }
+
+    var title: LocalizedStringKey {
+        switch self {
+        case .never: "Always"
+        case .fiveMinutes: "5 Minutes"
+        case .twentyMinutes: "20 Minutes"
+        case .oneHour: "1 Hour"
+        }
+    }
+
+    /// `nil` to keep it for good.
+    var duration: Duration? { self == .never ? nil : .seconds(rawValue * 60) }
 }
 
 /// What happens when an app starts a call.

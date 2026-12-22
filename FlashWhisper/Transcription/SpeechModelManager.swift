@@ -117,11 +117,19 @@ final class SpeechModelManager {
     @ObservationIgnored private var transcriptionCount = 0
     @ObservationIgnored private var idleWaiters: [CheckedContinuation<Void, Never>] = []
 
+    /// How long a model may go unused before it leaves memory, or `nil` for
+    /// as long as it likes.
+    @ObservationIgnored var idleDuration: Duration? {
+        didSet { if idleDuration != oldValue { scheduleIdleRelease() } }
+    }
+    @ObservationIgnored private var idleTask: Task<Void, Never>?
+
     init(engines: [any TranscriptionEngine], defaults: UserDefaults = .standard) {
         self.engines = Dictionary(engines.map { ($0.id, $0) }, uniquingKeysWith: { first, _ in first })
         self.models = engines.flatMap(\.models)
         self.defaults = defaults
         self.selectedModelID = defaults.string(forKey: SettingsKey.selectedSpeechModel)
+        idleDuration = ModelIdleTime(rawValue: defaults.integer(forKey: SettingsKey.modelIdleTime))?.duration
     }
 
     var selectedModel: SpeechModel? {
@@ -259,6 +267,7 @@ final class SpeechModelManager {
 
             // From here to the end the model must stay in memory.
             transcriptionCount += 1
+            idleTask?.cancel()
             running[model.id, default: 0] += 1
             defer { transcriptionEnded(on: model.id) }
             onModel(transcriber.model)
@@ -283,6 +292,7 @@ final class SpeechModelManager {
         if transcriptionCount == 0 {
             idleWaiters.forEach { $0.resume() }
             idleWaiters = []
+            scheduleIdleRelease()
         }
     }
 
@@ -299,13 +309,36 @@ final class SpeechModelManager {
     ///
     /// A loaded model stays in memory until another one is chosen or it is
     /// deleted, so every transcription after the load starts at once. One
-    /// marked `staysLoaded` stays even then, until it is deleted.
+    /// marked `staysLoaded` stays even then, until it is deleted. With an
+    /// `idleDuration`, models go once unused for that long; call this when a
+    /// recording starts, to have the model back by the time it ends.
     func preloadSelectedModel() {
         guard let model = selectedModel else { return }
+        scheduleIdleRelease()
         Task {
             // A failure is kept in `loadState`, and `transcribe` tries again.
             _ = try? await transcriber(for: model)
         }
+    }
+
+    /// Starts counting anew the time in which no model is used.
+    private func scheduleIdleRelease() {
+        idleTask?.cancel()
+        guard let idleDuration, transcriptionCount == 0 else { return }
+        idleTask = Task { [weak self] in
+            guard (try? await Task.sleep(for: idleDuration)) != nil else { return }
+            await self?.releaseIdleModels()
+        }
+    }
+
+    /// Takes every model out of memory, also those kept for going back to.
+    private func releaseIdleModels() async {
+        // A load is under way for someone; its end starts the count again.
+        guard transcriptionCount == 0, loadState != .loading else { return }
+        for id in Array(resident.keys) { await evict(id) }
+        // Put to use while the others were leaving.
+        guard !Task.isCancelled, transcriptionCount == 0, loadState == .loaded else { return }
+        await unloadModel()
     }
 
     /// Frees the memory of the loaded model. The next `transcribe` loads it again.
@@ -421,6 +454,7 @@ final class SpeechModelManager {
             // Another model may have been chosen while this one was loading.
             if loaded?.task == task {
                 loadState = .loaded
+                scheduleIdleRelease()
             }
             return transcriber
         } catch {

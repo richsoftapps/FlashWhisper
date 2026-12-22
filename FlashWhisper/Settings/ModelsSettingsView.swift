@@ -13,6 +13,7 @@ struct ModelsSettingsView: View {
 
     @Environment(SpeechModelManager.self) private var manager
     @AppStorage(SettingsKey.favoriteModels) private var favorites = Favorites()
+    @AppStorage(SettingsKey.modelIdleTime) private var idleTime = ModelIdleTime.never
     @State private var editsFavorites = false
     /// A model waiting for the user to agree to delete it.
     @State private var pendingDelete: SpeechModel?
@@ -57,6 +58,20 @@ struct ModelsSettingsView: View {
             }
             .cardBackground()
 
+            SettingsSection(title: "Memory") {
+                SettingsRow(
+                    title: "Keep models ready for",
+                    help: "A model in memory transcribes at once, but takes up memory. After this long without use it is let go, and loads again when you start a dictation."
+                ) {
+                    Picker("Keep models ready for", selection: $idleTime) {
+                        ForEach(ModelIdleTime.allCases) { Text($0.title).tag($0) }
+                    }
+                    .labelsHidden()
+                    .fixedSize()
+                }
+            }
+            .padding(.top, 12)
+
             Button("Model Licenses", action: onShowLicenses)
                 .buttonStyle(.link)
                 .font(.caption)
@@ -70,6 +85,7 @@ struct ModelsSettingsView: View {
             }
         }
         .task { await manager.refresh() }
+        .onChange(of: idleTime) { _, time in manager.idleDuration = time.duration }
         .confirmationDialog(
             pendingDelete.map { Text("Delete \($0.name)?") } ?? Text(verbatim: ""),
             isPresented: Binding { pendingDelete != nil } set: { if !$0 { pendingDelete = nil } },
