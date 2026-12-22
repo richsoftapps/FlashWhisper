@@ -12,6 +12,8 @@ struct TranscriptDetailView: View {
     let job: FileImportController.Job?
     /// A saved recording stays available while a new transcript is being made.
     let recording: (any SavedTranscript)?
+    /// Says which page Back leads to.
+    var backTip: LocalizedStringKey = "Back to Home"
     var onBack: () -> Void
 
     private static let liveTextID = "live-text"
@@ -65,7 +67,7 @@ struct TranscriptDetailView: View {
                     Image(systemName: "chevron.left")
                 }
                 .keyboardShortcut(.cancelAction)
-                .barTip("Back to Home", keys: "esc")
+                .barTip(backTip, keys: "esc")
             }
             Spacer()
             if let job {

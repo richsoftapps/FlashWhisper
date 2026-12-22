@@ -8,6 +8,8 @@ import SwiftUI
 extension EnvironmentValues {
     /// What a list of recordings is being searched for, or nothing.
     @Entry var recordingSearchTerm = ""
+    /// Whether every row is a meeting, so that none needs to say it is one.
+    @Entry var listsOnlyMeetings = false
 }
 
 /// The few lines of a recording that its row shows.
