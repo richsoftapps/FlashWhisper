@@ -211,6 +211,10 @@ private actor ParakeetTranscriber: Transcriber {
             return language
         }
         let samples = try audio.modelSamples()
+        // Loads the vocabulary model the first time. The first report comes
+        // after that: the time a transcription takes counts from there.
+        let boosting = await boostingSession(for: options.vocabulary)
+        try Task.checkCancellation()
         onProgress(TranscriptionUpdate(fraction: 0, text: ""))
 
         var text = ""
@@ -230,7 +234,7 @@ private actor ParakeetTranscriber: Transcriber {
                 var pieceText = result.text.trimmingCharacters(in: .whitespacesAndNewlines)
                 let tokens = result.tokenTimings ?? []
                 var words = Self.wordTimings(from: tokens)
-                if let boosting = await boostingSession(for: options.vocabulary),
+                if let boosting,
                    boosting.hasCTCRescoringCandidates(text: pieceText, tokenTimings: tokens),
                    let found = await boosting.rescore(text: pieceText, tokenTimings: tokens, audioSamples: piece),
                    found.wasModified {
