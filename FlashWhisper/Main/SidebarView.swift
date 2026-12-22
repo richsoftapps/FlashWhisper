@@ -8,7 +8,7 @@ import SwiftUI
 struct SidebarView: View {
     let isMeetingRecording: Bool
 
-    private static let width: CGFloat = 200
+    static let width: CGFloat = 200
 
     @Environment(AppNavigation.self) private var navigation
 
@@ -41,6 +41,9 @@ struct SidebarView: View {
         .padding(.bottom, 16)
         .frame(width: Self.width)
         .frame(maxHeight: .infinity)
+        .background(alignment: .top) {
+            WindowDragArea().frame(height: WindowBar.height)
+        }
         .background(Color.sidebarBackground)
         .overlay(alignment: .trailing) {
             Rectangle().fill(.primary.opacity(0.08)).frame(width: 1)
@@ -93,6 +96,8 @@ struct SidebarView: View {
 }
 
 struct SidebarToggle: View {
+    static let size = SearchField.height
+
     let isMeetingRecording: Bool
 
     @Environment(AppNavigation.self) private var navigation
@@ -104,11 +109,7 @@ struct SidebarToggle: View {
             navigation.isSidebarVisible.toggle()
         } label: {
             Image(systemName: "sidebar.left")
-                .font(.system(size: 14, weight: .medium))
-                .foregroundStyle(isHovered ? .primary : .secondary)
-                .frame(width: 30, height: 24)
-                .background(.primary.opacity(isHovered ? 0.07 : 0), in: RoundedRectangle(cornerRadius: 6))
-                .contentShape(Rectangle())
+                .headerIcon(isHovered: isHovered)
                 .overlay(alignment: .topTrailing) {
                     if showsRecording {
                         RecordingDot()

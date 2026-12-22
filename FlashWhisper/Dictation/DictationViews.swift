@@ -17,16 +17,14 @@ struct DictationHint: View {
         switch dictation.phase {
         case .idle:
             Button { navigation.openSettings(.shortcuts) } label: {
-                HStack(spacing: 6) {
+                Group {
                     if let primary = shortcuts.primary {
-                        Text(primary.isHeld ? "Hold" : "Press")
-                        ShortcutKeycaps(shortcut: primary.shortcut)
-                        Text("to dictate")
+                        let key = primary.shortcut.label
+                        Text(primary.isHeld ? "Hold \(key) to dictate" : "Press \(key) to dictate")
                     } else {
                         Text("Set a shortcut to dictate")
                     }
                 }
-                .font(.callout)
                 .contentShape(Rectangle())
             }
             .buttonStyle(.plain)
@@ -37,19 +35,18 @@ struct DictationHint: View {
                     Label("No microphone signal", systemImage: "mic.slash")
                 } else {
                     Waveform(levels: dictation.levels, color: .accentColor)
-                        .frame(width: 72, height: 22)
+                        .frame(width: 72, height: 18)
                     Text("Dictating…")
                 }
                 Button("Finish") { dictation.finish() }
                     .controlSize(.small)
             }
-            .font(.callout)
+            .frame(height: 20)
         case .transcribing:
-            HStack(spacing: 8) {
-                ProgressView().controlSize(.small)
+            HStack(spacing: 6) {
+                ProgressView().controlSize(.mini)
                 Text("Transcribing…")
             }
-            .font(.callout)
         }
     }
 

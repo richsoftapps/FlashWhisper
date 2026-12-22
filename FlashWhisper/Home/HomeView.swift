@@ -21,7 +21,6 @@ struct HomeView: View {
     @State private var filter = RecordingFilter.all
     /// Whether the list has moved under the header.
     @State private var isScrolled = false
-    @State private var scrollBarWidth: CGFloat = 0
     @State private var selectedDay: Date?
     @State private var showsCalendar = false
     @State private var today = Calendar.current.startOfDay(for: .now)
@@ -46,30 +45,17 @@ struct HomeView: View {
     private var list: some View {
         VStack(spacing: 0) {
             // Stays in place, so search and the calendar are always in reach.
-            VStack(alignment: .leading, spacing: 4) {
-                HStack(spacing: 8) {
-                    Text("Home")
-                        .font(.title2.weight(.semibold))
-                    Spacer(minLength: 12)
-                    SearchField(prompt: "Search recordings", text: $search)
-                    optionsMenu
-                    HomeActions()
-                }
+            PageHeader(title: "Home") {
                 // How to dictate, which is what the app is mostly for and is
                 // done from other apps, so it is not among the buttons.
                 DictationHint()
-                    .foregroundStyle(.secondary)
-                    .frame(height: 24)
+            } actions: {
+                HomeActions()
+                optionsMenu
+                SearchField(prompt: "Search recordings", text: $search)
             }
-            .padding(.horizontal, 28)
-            .padding(.top, 28)
-            .padding(.bottom, 14)
-            .frame(maxWidth: 720)
-            .frame(maxWidth: .infinity)
-            // In line with the list, which a scroll bar that is always shown makes narrower.
-            .padding(.trailing, scrollBarWidth)
 
-            Divider().opacity(isScrolled ? 1 : 0)
+            Divider().opacity(isScrolled ? 1 : 0).zIndex(1)
 
             ScrollView {
                 VStack(alignment: .leading, spacing: 20) {
@@ -79,18 +65,13 @@ struct HomeView: View {
                     ) { opened = $0 }
                 }
                 .padding(.horizontal, 28)
-                .padding(.top, 6)
+                .padding(.top, 20)
                 .padding(.bottom, 28)
                 .frame(maxWidth: 720, alignment: .leading)
                 .frame(maxWidth: .infinity)
             }
             .onScrollGeometryChange(for: Bool.self) { $0.contentOffset.y > 1 } action: { _, scrolled in
                 isScrolled = scrolled
-            }
-            .onScrollGeometryChange(for: CGFloat.self) {
-                max(0, $0.containerSize.width - $0.contentSize.width)
-            } action: { _, width in
-                scrollBarWidth = width
             }
         }
     }

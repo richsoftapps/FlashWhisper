@@ -33,8 +33,9 @@ struct HomeActions: View {
 extension View {
     /// The round, faintly filled look of an icon button in a page's header,
     /// as tall as the search field next to it.
-    func headerIcon() -> some View {
-        foregroundStyle(.secondary)
+    func headerIcon(isHovered: Bool = false) -> some View {
+        font(.system(size: 15, weight: .medium))
+            .foregroundStyle(isHovered ? .primary : .secondary)
             .frame(width: SearchField.height, height: SearchField.height)
             .background(.primary.opacity(0.06), in: Circle())
             .contentShape(Circle())

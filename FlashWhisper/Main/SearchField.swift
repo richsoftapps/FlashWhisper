@@ -8,8 +8,8 @@ import SwiftUI
 /// The search field at the top of a page. ⌘F puts the cursor in it, and esc
 /// empties it.
 struct SearchField: View {
-    /// Also that of the buttons next to it.
-    static let height: CGFloat = 28
+    /// Also that of the buttons next to it. As in Mail's toolbar.
+    static let height: CGFloat = 36
 
     let prompt: LocalizedStringKey
     @Binding var text: String
@@ -38,9 +38,9 @@ struct SearchField: View {
                 .accessibilityLabel("Clear")
             }
         }
-        .font(.callout)
-        .padding(.horizontal, 9)
-        .frame(width: 200, height: Self.height)
+        .font(.body)
+        .padding(.horizontal, 12)
+        .frame(width: 220, height: Self.height)
         .background(.primary.opacity(0.06), in: Capsule())
         .overlay {
             Capsule().strokeBorder(Color.accentColor.opacity(isFocused ? 0.6 : 0), lineWidth: 2)

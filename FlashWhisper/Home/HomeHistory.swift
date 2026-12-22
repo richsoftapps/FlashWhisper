@@ -171,7 +171,12 @@ private struct HomeDaySection: View {
             RecordingDayTitle(title: title)
                 .padding(.vertical, 6)
                 // Rows pass under it while it is pinned.
-                .background(Color.contentBackground.padding(.horizontal, -RecordingRowMetrics.inset))
+                // Its background reaches up over the gap to the page's bar.
+                .background {
+                    Color.contentBackground
+                        .padding(.horizontal, -RecordingRowMetrics.inset)
+                        .padding(.top, -6)
+                }
         }
     }
 }

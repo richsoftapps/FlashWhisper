@@ -28,7 +28,6 @@ struct DictationDetailView: View {
         let segments = dictation.segments
         VStack(alignment: .leading, spacing: 0) {
             toolbar
-            Divider()
             ScrollView {
                 VStack(alignment: .leading, spacing: 16) {
                     VStack(alignment: .leading, spacing: 6) {
@@ -92,7 +91,7 @@ struct DictationDetailView: View {
     }
 
     private var toolbar: some View {
-        HStack(spacing: 10) {
+        PageBar {
             Button(action: onBack) {
                 Label("Home", systemImage: "chevron.left")
             }
@@ -116,14 +115,15 @@ struct DictationDetailView: View {
                 }
             } label: {
                 Label("More", systemImage: "ellipsis")
+                    .labelStyle(.iconOnly)
+                    .headerIcon()
             }
-            .labelStyle(.iconOnly)
+            .menuStyle(.button)
+            .buttonStyle(.plain)
             .menuIndicator(.hidden)
             .fixedSize()
             .help("More")
         }
-        .padding(.horizontal, 20)
-        .padding(.vertical, 12)
     }
 
     /// How much text came out of the recording.

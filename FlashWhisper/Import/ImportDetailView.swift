@@ -48,7 +48,6 @@ struct ImportDetailView: View {
     var body: some View {
         VStack(alignment: .leading, spacing: 0) {
             toolbar
-            Divider()
             // A file that is being transcribed again has both: the work shows
             // until it is done, then the file with its new transcript.
             if let job {
@@ -80,7 +79,7 @@ struct ImportDetailView: View {
     }
 
     private var toolbar: some View {
-        HStack(spacing: 10) {
+        PageBar {
             Button(action: onBack) {
                 Label("Home", systemImage: "chevron.left")
             }
@@ -162,15 +161,16 @@ struct ImportDetailView: View {
                     }
                 } label: {
                     Label("More", systemImage: "ellipsis")
+                        .labelStyle(.iconOnly)
+                        .headerIcon()
                 }
-                .labelStyle(.iconOnly)
+                .menuStyle(.button)
+                .buttonStyle(.plain)
                 .menuIndicator(.hidden)
                 .fixedSize()
                 .help("More")
             }
         }
-        .padding(.horizontal, 20)
-        .padding(.vertical, 12)
     }
 
     private func finished(_ file: ImportedFile) -> some View {

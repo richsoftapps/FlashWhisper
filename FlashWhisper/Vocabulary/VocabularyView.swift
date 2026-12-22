@@ -17,7 +17,6 @@ struct VocabularyView: View {
     @State private var input = ""
     /// Set while the field is asking what to replace this term with.
     @State private var termToReplace: String?
-    @State private var showsInfo = false
     @State private var showsImporter = false
     @State private var importError: String?
     @FocusState private var isInputFocused: Bool
@@ -30,13 +29,13 @@ struct VocabularyView: View {
         VStack(alignment: .leading, spacing: 0) {
             header
             inputField
-                .padding(.horizontal, 24)
+                .padding(.horizontal, 28)
                 .padding(.top, 18)
             if let importError {
                 Text(verbatim: importError)
                     .font(.callout)
                     .foregroundStyle(.red)
-                    .padding(.horizontal, 40)
+                    .padding(.horizontal, 44)
                     .padding(.top, 8)
             }
             ScrollView {
@@ -45,7 +44,7 @@ struct VocabularyView: View {
                         VocabularyRow(word: word) { modelContext.delete(word) }
                     }
                 }
-                .padding(.horizontal, 24)
+                .padding(.horizontal, 28)
                 .padding(.vertical, 10)
             }
         }
@@ -57,40 +56,19 @@ struct VocabularyView: View {
     }
 
     private var header: some View {
-        HStack(spacing: 6) {
-            Text("Vocabulary")
-                .font(.title3.weight(.semibold))
-            Button {
-                showsInfo.toggle()
-            } label: {
-                Image(systemName: "info.circle")
-                    .foregroundStyle(.secondary)
-            }
-            .buttonStyle(.plain)
-            .accessibilityLabel("About vocabulary")
-            .appPopover(isPresented: $showsInfo) {
-                Text("Replacements swap one piece of text for another after transcription.")
-                    .font(.callout)
-                    .frame(width: 280, alignment: .leading)
-                    .fixedSize(horizontal: false, vertical: true)
-                    .padding(14)
-            }
-            Spacer()
+        PageHeader(title: "Vocabulary") {
+            Text("Replaces text after transcription")
+        } actions: {
             Button {
                 showsImporter = true
             } label: {
                 Image(systemName: "square.and.arrow.down")
-                    .font(.system(size: 12, weight: .medium))
-                    .frame(width: 28, height: 28)
-                    .background(.primary.opacity(0.08), in: Circle())
-                    .contentShape(Circle())
+                    .headerIcon()
             }
             .buttonStyle(.plain)
             .help("Import from a text file: one “from -> to” per line")
             .accessibilityLabel("Import")
         }
-        .padding(.horizontal, 24)
-        .padding(.top, 18)
     }
 
     private var inputField: some View {

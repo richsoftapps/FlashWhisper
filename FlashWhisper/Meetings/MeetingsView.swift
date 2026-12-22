@@ -21,39 +21,41 @@ struct MeetingsView: View {
                 self.openID = nil
             }
         } else {
-            ScrollView {
-                VStack(alignment: .leading, spacing: 20) {
-                    HStack(alignment: .firstTextBaseline) {
-                        Text("Meetings")
-                            .font(.title2.weight(.semibold))
-                        Spacer()
-                        SearchField(prompt: "Search meetings", text: $search)
-                    }
+            VStack(spacing: 0) {
+                PageHeader(title: "Meetings") {
+                    Text("Who said what, written down")
+                } actions: {
+                    SearchField(prompt: "Search meetings", text: $search)
+                }
+                ScrollView {
+                    VStack(alignment: .leading, spacing: 20) {
+                        MeetingRecorderCard { openID = $0 }
 
-                    MeetingRecorderCard { openID = $0 }
-
-                    let jobs = importer.jobs.filter(\.isMeeting)
-                    if !jobs.isEmpty {
-                        VStack(spacing: 10) {
-                            ForEach(jobs) { job in
-                                ImportJobRow(job: job) {
-                                    openID = job.id
-                                } onPause: {
-                                    importer.pause(job.id)
-                                } onRetry: {
-                                    importer.retry(job.id)
-                                } onRemove: {
-                                    importer.remove(job.id)
+                        let jobs = importer.jobs.filter(\.isMeeting)
+                        if !jobs.isEmpty {
+                            VStack(spacing: 10) {
+                                ForEach(jobs) { job in
+                                    ImportJobRow(job: job) {
+                                        openID = job.id
+                                    } onPause: {
+                                        importer.pause(job.id)
+                                    } onRetry: {
+                                        importer.retry(job.id)
+                                    } onRemove: {
+                                        importer.remove(job.id)
+                                    }
                                 }
                             }
                         }
-                    }
 
-                    MeetingHistory(search: search) { openID = $0 }
+                        MeetingHistory(search: search) { openID = $0 }
+                    }
+                    .padding(.horizontal, 28)
+                    .padding(.top, 20)
+                    .padding(.bottom, 28)
+                    .frame(maxWidth: 720, alignment: .leading)
+                    .frame(maxWidth: .infinity)
                 }
-                .padding(28)
-                .frame(maxWidth: 720, alignment: .leading)
-                .frame(maxWidth: .infinity)
             }
         }
     }

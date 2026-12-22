@@ -28,6 +28,8 @@ final class AppNavigation {
     var settingsPane: SettingsPane?
     /// Whether the file picker for imports is open.
     var isImportPickerPresented = false
+    /// Why the files picked last could not be opened.
+    var importPickerError: String?
 
     init() {
         selection = UserDefaults.standard.string(forKey: SettingsKey.lastDestination)
