@@ -32,6 +32,9 @@
       "version": {
         "revision": "e558cffdfd79e27539fd8d660ba7bf3789a7cec6",
       },
+    }, {
+      "kind": "local",
+      "path": "Packages/HaasCoreML",
     },
   ],
   "files": [
@@ -54,6 +57,7 @@
         { "kind": "package", "package": "argmax-oss-swift", "product-name": "WhisperKit" },
         { "kind": "package", "package": "FluidAudio", "product-name": "FluidAudio" },
         { "kind": "package", "package": "CohereNanoKit", "product-name": "CohereNanoKit" },
+        { "kind": "package", "package": "HaasCoreML", "product-name": "HaasCoreML" },
       ],
       "build-phases": [
         "compile-sources",
@@ -68,6 +72,10 @@
         }, {
           "package": "FluidAudio",
           "product-name": "FluidAudio",
+          "build-phase": { "build-phase": "frameworks" },
+        }, {
+          "package": "HaasCoreML",
+          "product-name": "HaasCoreML",
           "build-phase": { "build-phase": "frameworks" },
         }, {
           "package": "argmax-oss-swift",

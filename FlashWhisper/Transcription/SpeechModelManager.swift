@@ -434,6 +434,6 @@ final class SpeechModelManager {
 extension SpeechModelManager {
     /// The manager with every engine the app ships.
     static func live() -> SpeechModelManager {
-        SpeechModelManager(engines: [WhisperKitEngine(), CohereEngine(), ParakeetEngine()])
+        SpeechModelManager(engines: [WhisperKitEngine(), CohereEngine(), ParakeetEngine(), HaasEngine()])
     }
 }

@@ -36,6 +36,7 @@ struct TranscriptionModelLabel: View {
         if let model = models.models.first(where: { $0.name == name }) { return model.engineID }
         if name.localizedCaseInsensitiveContains("Cohere") { return CohereEngine.engineID }
         if name.localizedCaseInsensitiveContains("Parakeet") { return ParakeetEngine.engineID }
+        if name.localizedCaseInsensitiveContains("Haas") { return HaasEngine.engineID }
         if name.localizedCaseInsensitiveContains("Whisper") { return WhisperKitEngine.engineID }
         return ""
     }

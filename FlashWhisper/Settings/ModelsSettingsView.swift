@@ -35,8 +35,13 @@ struct ModelsSettingsView: View {
                 RoundedRectangle(cornerRadius: 14).strokeBorder(.primary.opacity(0.08))
             }
 
-            // Parakeet's license asks for this credit.
-            Text("Parakeet Ultra is based on [NVIDIA Parakeet TDT 0.6B v3](https://huggingface.co/nvidia/parakeet-tdt-0.6b-v3), further trained by [Moondream](https://huggingface.co/moondream/parakeet-ultra) and converted to Core ML by [FluidInference](https://huggingface.co/FluidInference/parakeet-ultra-coreml). Licensed under [CC BY 4.0](https://creativecommons.org/licenses/by/4.0/).")
+            // Parakeet's and Haas's licenses ask for these credits.
+            Text("Parakeet Ultra is based on [NVIDIA Parakeet TDT 0.6B v3](https://huggingface.co/nvidia/parakeet-tdt-0.6b-v3), further trained by [Moondream](https://huggingface.co/moondream/parakeet-ultra) and converted to Core ML by [FluidInference](https://huggingface.co/FluidInference/parakeet-ultra-coreml). With it comes NVIDIA Parakeet CTC 110M, [converted by FluidInference](https://huggingface.co/FluidInference/parakeet-ctc-110m-coreml), for your vocabulary. Licensed under [CC BY 4.0](https://creativecommons.org/licenses/by/4.0/).")
+                .font(.caption)
+                .foregroundStyle(.secondary)
+                .fixedSize(horizontal: false, vertical: true)
+                .padding(.horizontal, 4)
+            Text("Haas-ja 1.5 is made by [Third Intelligence](https://huggingface.co/third-intelligence/Haas-ja-v1.5) and runs on a modified version of [their software](https://github.com/third-intelligence/Haas-ASR). Licensed under [Apache 2.0](https://www.apache.org/licenses/LICENSE-2.0).")
                 .font(.caption)
                 .foregroundStyle(.secondary)
                 .fixedSize(horizontal: false, vertical: true)
