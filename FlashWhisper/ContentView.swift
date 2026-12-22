@@ -10,7 +10,12 @@ import SwiftUI
 
 /// Main window: sidebar menu on the left, the selected destination on the right.
 struct ContentView: View {
+    private static let titleBarHeight: CGFloat = 28
+    /// From the top of the window to the middle of its close button.
+    private static let windowControlsMidY: CGFloat = 16
+
     @AppStorage(SettingsKey.theme) private var theme: AppTheme = .auto
+    @Environment(\.accessibilityReduceMotion) private var reduceMotion
     @Environment(DictationController.self) private var dictation
     @Environment(AppNavigation.self) private var navigation
     @Environment(SpeechModelManager.self) private var speechModels
@@ -25,8 +30,33 @@ struct ContentView: View {
     var body: some View {
         @Bindable var navigation = navigation
         HStack(spacing: 0) {
-            SidebarView()
-                // Not on the whole window: a page may have a file picker of its own.
+            SidebarView(isMeetingRecording: meetings.isRecording)
+
+            VStack(spacing: 0) {
+                // Above every page, not only Home: dictation is broken
+                // wherever the user happens to be.
+                PermissionBar()
+                notices
+                detail
+                    .frame(maxWidth: .infinity, maxHeight: .infinity)
+            }
+            .padding(.top, Self.titleBarHeight)
+            .frame(maxWidth: .infinity, maxHeight: .infinity)
+            .background(Color.contentBackground)
+        }
+        .animation(reduceMotion ? nil : .easeInOut(duration: 0.2), value: navigation.isSidebarVisible)
+        .overlay(alignment: .top) {
+            Color.clear
+                .frame(height: Self.titleBarHeight)
+                .contentShape(Rectangle())
+                .gesture(WindowDragGesture())
+                .overlay(alignment: .leading) {
+                    SidebarToggle(isMeetingRecording: meetings.isRecording)
+                        .padding(.leading, 80) // Clear the window controls.
+                        // Their middle is a little under that of the title bar.
+                        .offset(y: Self.windowControlsMidY - Self.titleBarHeight / 2)
+                }
+                // Always available, separate from any page's own file picker.
                 .fileImporter(
                     isPresented: $navigation.isImportPickerPresented,
                     allowedContentTypes: FileImportController.contentTypes,
@@ -41,26 +71,6 @@ struct ContentView: View {
                         pickerError = error.localizedDescription
                     }
                 }
-
-            Rectangle()
-                .fill(.primary.opacity(0.08))
-                .frame(width: 1)
-
-            VStack(spacing: 0) {
-                // Where the title bar would be, so it moves the window too.
-                Color.clear
-                    .frame(height: 28)
-                    .contentShape(Rectangle())
-                    .gesture(WindowDragGesture())
-                // Above every page, not only Home: dictation is broken
-                // wherever the user happens to be.
-                PermissionBar()
-                notices
-                detail
-                    .frame(maxWidth: .infinity, maxHeight: .infinity)
-            }
-            .frame(maxWidth: .infinity, maxHeight: .infinity)
-            .background(Color.contentBackground)
         }
         .overlay {
             if isDropTargeted {

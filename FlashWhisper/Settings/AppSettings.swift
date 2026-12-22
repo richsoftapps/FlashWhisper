@@ -23,6 +23,7 @@ enum SettingsKey {
     static let favoriteModels = "favoriteModels"
     static let favoriteLanguages = "favoriteLanguages"
     static let lastDestination = "lastDestination"
+    static let isSidebarVisible = "isSidebarVisible"
     /// Whether Home also lists recordings in which no speech was found.
     static let showsSilentRecordings = "showsSilentRecordings"
     /// The `FnKeyUse` whose notice the user closed.

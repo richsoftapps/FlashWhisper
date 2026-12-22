@@ -16,6 +16,14 @@ final class AppNavigation {
         didSet { UserDefaults.standard.set(selection.rawValue, forKey: SettingsKey.lastDestination) }
     }
 
+    var isSidebarVisible: Bool {
+        didSet { UserDefaults.standard.set(isSidebarVisible, forKey: SettingsKey.isSidebarVisible) }
+    }
+
+    var sidebarToggleTitle: String {
+        isSidebarVisible ? String(localized: "Hide Sidebar") : String(localized: "Show Sidebar")
+    }
+
     /// The settings pane showing in the sheet, or `nil` while it is closed.
     var settingsPane: SettingsPane?
     /// Whether the file picker for imports is open.
@@ -24,6 +32,7 @@ final class AppNavigation {
     init() {
         selection = UserDefaults.standard.string(forKey: SettingsKey.lastDestination)
             .flatMap(SidebarItem.init(rawValue:)) ?? .home
+        isSidebarVisible = UserDefaults.standard.object(forKey: SettingsKey.isSidebarVisible) as? Bool ?? true
     }
 
     /// Opens Settings at `pane`, or where the user last was.
