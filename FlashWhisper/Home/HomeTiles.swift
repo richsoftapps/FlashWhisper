@@ -30,6 +30,7 @@ struct HomeTiles: View {
 /// and stops it.
 private struct RecordTile: View {
     @Environment(VoiceRecordingController.self) private var recording
+    @State private var shortcuts = ShortcutStore.shared
 
     var body: some View {
         HomeTile(
@@ -42,7 +43,9 @@ private struct RecordTile: View {
         } accessory: {
             switch recording.phase {
             case .idle:
-                Keycap(label: "⇧⌘R")
+                if let shortcut = shortcuts.shortcut(for: .toggleRecording) {
+                    ShortcutKeycaps(shortcut: shortcut)
+                }
             case .recording:
                 RecordingTime(recording: recording)
                     .font(.callout.weight(.medium))

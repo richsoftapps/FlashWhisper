@@ -38,12 +38,14 @@ struct FlashWhisperApp: App {
             _meetings = State(initialValue: MeetingController(
                 importer: importer, speechModels: models, modelContainer: container
             ))
-            _voiceRecording = State(initialValue: VoiceRecordingController(importer: importer))
+            let voiceRecording = VoiceRecordingController(importer: importer)
+            _voiceRecording = State(initialValue: voiceRecording)
             let cleaner = RecordingCleaner(modelContainer: container, importer: importer, speakers: speakers)
             cleaner.start()
             _recordingCleaner = State(initialValue: cleaner)
             _dictation = State(initialValue: DictationController(
-                speechModels: models, speakers: speakers, modelContainer: container
+                speechModels: models, speakers: speakers, modelContainer: container,
+                onToggleRecording: { Task { await voiceRecording.toggle() } }
             ))
         } catch {
             // Nothing in the app works without its store.

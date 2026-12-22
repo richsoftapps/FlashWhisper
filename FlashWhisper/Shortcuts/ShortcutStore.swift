@@ -71,7 +71,7 @@ final class ShortcutStore {
     /// rather than tapped.
     var primary: (shortcut: Shortcut, isHeld: Bool)? {
         if let shortcut = shortcuts[.pushToTalk] { return (shortcut, true) }
-        if let shortcut = shortcuts[.toggleRecording] ?? shortcuts[.mouse] { return (shortcut, false) }
+        if let shortcut = shortcuts[.mouse] { return (shortcut, false) }
         return nil
     }
 

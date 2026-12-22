@@ -6,10 +6,14 @@
 import SwiftUI
 
 /// Home's dictation tile: shows the shortcut that starts a dictation, and what is
-/// happening while one runs. Clicking it starts a dictation, and clicking it
-/// again finishes it.
+/// happening while one runs.
+///
+/// Clicking it does not start one: the text goes into the app in front, which
+/// would be this one. That is what recording is for. It opens the shortcuts
+/// in Settings, or finishes the dictation that is running.
 struct DictateTile: View {
     @Environment(DictationController.self) private var dictation
+    @Environment(AppNavigation.self) private var navigation
     @State private var shortcuts = ShortcutStore.shared
 
     var body: some View {
@@ -19,7 +23,11 @@ struct DictateTile: View {
             symbolName: "mic.fill",
             tint: dictation.phase == .recording ? .red : .blue
         ) {
-            dictation.toggleRecording()
+            if dictation.phase == .recording {
+                dictation.finish()
+            } else {
+                navigation.openSettings(.shortcuts)
+            }
         } accessory: {
             switch dictation.phase {
             case .idle:
@@ -46,8 +54,8 @@ struct DictateTile: View {
         switch dictation.phase {
         case .idle:
             switch shortcuts.primary {
-            case (let shortcut, true)?: "Hold \(shortcut.label) and speak"
-            case (let shortcut, false)?: "Press \(shortcut.label) and speak"
+            case (let shortcut, true)?: "Hold \(shortcut.label) in any app"
+            case (let shortcut, false)?: "Press \(shortcut.label) in any app"
             case nil: "Set a shortcut in Settings"
             }
         case .recording: "Click to finish"
@@ -58,11 +66,11 @@ struct DictateTile: View {
     private var help: LocalizedStringKey {
         switch shortcuts.primary {
         case (let shortcut, true)?:
-            "Hold \(shortcut.label) in any app and speak. Release it to insert the text at the cursor."
+            "Hold \(shortcut.label) in any app and speak. Release it to insert the text at the cursor. Click to change the shortcut."
         case (let shortcut, false)?:
-            "Press \(shortcut.label) in any app and speak. Press it again to insert the text at the cursor."
+            "Press \(shortcut.label) in any app and speak. Press it again to insert the text at the cursor. Click to change the shortcut."
         case nil:
-            "No shortcut starts a dictation."
+            "No shortcut starts a dictation. Click to set one."
         }
     }
 }

@@ -9,6 +9,7 @@ import SwiftUI
 /// What a shortcut can do. The order is the order of the Shortcuts pane.
 enum ShortcutAction: String, CaseIterable, Identifiable {
     case pushToTalk
+    /// Starts and stops a recording on Home. The others are all for dictation.
     case toggleRecording
     case cancelRecording
     case send
@@ -19,8 +20,8 @@ enum ShortcutAction: String, CaseIterable, Identifiable {
     var title: LocalizedStringKey {
         switch self {
         case .pushToTalk: "Push to talk"
-        case .toggleRecording: "Start and stop"
-        case .cancelRecording: "Cancel recording"
+        case .toggleRecording: "Record"
+        case .cancelRecording: "Cancel dictation"
         case .send: "Send"
         case .mouse: "Mouse shortcut"
         }
@@ -28,11 +29,11 @@ enum ShortcutAction: String, CaseIterable, Identifiable {
 
     var detail: LocalizedStringKey {
         switch self {
-        case .pushToTalk: "Hold to record, release when done"
-        case .toggleRecording: "Tap to start recording, tap again to stop"
-        case .cancelRecording: "Discards the active recording"
-        case .send: "Press during a recording to insert the text and press Return"
-        case .mouse: "Tap to start and stop, or hold and release when done"
+        case .pushToTalk: "Hold to dictate into any app, release when done"
+        case .toggleRecording: "Tap to start a recording that is saved on Home, tap again to stop"
+        case .cancelRecording: "Discards the active dictation"
+        case .send: "Press during a dictation to insert the text and press Return"
+        case .mouse: "Tap to start and stop dictating, or hold and release when done"
         }
     }
 
@@ -48,9 +49,9 @@ enum ShortcutAction: String, CaseIterable, Identifiable {
     /// Set with a mouse button instead of the keyboard.
     var usesMouse: Bool { self == .mouse }
 
-    /// These only take their key away from other apps during a recording, so
+    /// These only take their key away from other apps during a dictation, so
     /// they can be a plain key like esc or Return.
-    private var isOnlyActiveWhileRecording: Bool {
+    private var isOnlyActiveWhileDictating: Bool {
         self == .cancelRecording || self == .send
     }
 
@@ -65,7 +66,7 @@ enum ShortcutAction: String, CaseIterable, Identifiable {
             !usesMouse
         case .key(let keyCode, let modifiers):
             !usesMouse && (
-                isOnlyActiveWhileRecording
+                isOnlyActiveWhileDictating
                     || Shortcut.isFunctionKey(keyCode)
                     || !modifiers.subtracting(.shift).isEmpty
             )

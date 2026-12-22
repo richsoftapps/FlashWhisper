@@ -5,7 +5,8 @@
 
 import AppKit
 
-/// Watches the keyboard and mouse system-wide for the dictation shortcuts.
+/// Watches the keyboard and mouse system-wide for the shortcuts, which
+/// are for dictation except the one that starts and stops a recording.
 ///
 /// Uses an event tap, which only exists once the app has Accessibility
 /// access. Unlike an event monitor it can keep a shortcut from also reaching
@@ -13,12 +14,14 @@ import AppKit
 /// its own (fn, Left ⌥) is only observed: macOS still does whatever it does
 /// with that key.
 final class ShortcutMonitor {
-    /// Whether a recording is running, which decides what a shortcut does.
+    /// Whether a dictation is running, which decides what a shortcut does.
     var isRecording: () -> Bool = { false }
     var onStart: () -> Void = {}
     /// `send` is true when the text should be followed by Return.
     var onFinish: (_ send: Bool) -> Void = { _ in }
     var onCancel: () -> Void = {}
+    /// Starts or stops a recording, which has nothing to do with dictation.
+    var onToggleRecording: () -> Void = {}
 
     /// What the tap reads from an event before handing it over.
     nonisolated struct Input: Sendable {
@@ -194,12 +197,10 @@ final class ShortcutMonitor {
             return true
         case .toggleRecording:
             if !input.isRepeat {
-                // Left ⌥ to talk followed by ⌥Space to toggle: keep the
-                // recording that just started, even after ⌥ is released.
-                let alreadyStarted = pendingModifier?.action == .pushToTalk
-                pendingModifier = nil
-                if alreadyStarted { return true }
-                if isRecording() { onFinish(false) } else { onStart() }
+                // Left ⌥ to talk followed by ⌥Space: the ⌥ was for this
+                // shortcut, so the dictation it started is dropped.
+                interruptPendingModifier()
+                onToggleRecording()
             }
             return true
         case .pushToTalk:
@@ -248,7 +249,7 @@ final class ShortcutMonitor {
             pendingModifier = nil
             switch pending.action {
             case .pushToTalk: if isRecording() { onFinish(false) }
-            case .toggleRecording: if isRecording() { onFinish(false) } else { onStart() }
+            case .toggleRecording: onToggleRecording()
             case .cancelRecording: if isRecording() { onCancel() }
             case .send: if isRecording() { onFinish(true) }
             case .mouse: break

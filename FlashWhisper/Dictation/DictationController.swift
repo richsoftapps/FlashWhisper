@@ -44,7 +44,12 @@ final class DictationController {
     /// The app that was in front when the current recording started.
     @ObservationIgnored private var targetApp: NSRunningApplication?
 
-    init(speechModels: SpeechModelManager, speakers: SpeakerAnalysisController, modelContainer: ModelContainer) {
+    /// - Parameter onToggleRecording: What the Record shortcut does. The
+    ///   shortcuts are all watched in one place, here.
+    init(
+        speechModels: SpeechModelManager, speakers: SpeakerAnalysisController, modelContainer: ModelContainer,
+        onToggleRecording: @escaping () -> Void
+    ) {
         self.speechModels = speechModels
         self.speakers = speakers
         self.modelContainer = modelContainer
@@ -52,6 +57,7 @@ final class DictationController {
         keyMonitor.onStart = { [weak self] in self?.startRecording() }
         keyMonitor.onFinish = { [weak self] send in self?.finishRecording(send: send) }
         keyMonitor.onCancel = { [weak self] in self?.cancelRecording() }
+        keyMonitor.onToggleRecording = onToggleRecording
     }
 
     /// Starts listening for the shortcuts. Call again once Accessibility access changes.
@@ -67,13 +73,9 @@ final class DictationController {
 
     // MARK: Recording
 
-    /// Starts a dictation, or finishes the one that is recording: what the
-    /// Dictate button in the window does, for when no shortcut is at hand.
-    func toggleRecording() {
-        switch phase {
-        case .idle, .transcribing: startRecording()
-        case .recording: finishRecording()
-        }
+    /// Finishes the dictation that is recording, if any, as its shortcut does.
+    func finish() {
+        finishRecording()
     }
 
     private func startRecording() {

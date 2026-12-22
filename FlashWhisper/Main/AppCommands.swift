@@ -10,7 +10,7 @@ import SwiftUI
 ///
 /// - FlashWhisper › Settings… (⌘,)
 /// - File › Import Files… (⌘O), in place of New Window: there is one window
-/// - File › Start or Stop Recording (⇧⌘R)
+/// - File › Start or Stop Recording, whose shortcut is set in Settings
 /// - View › each main destination (⌘1 to ⌘3)
 /// - Help › Help and What's New
 /// - Debug › Show Onboarding Again (development builds only)
@@ -42,11 +42,9 @@ struct AppCommands: Commands {
             }
             .keyboardShortcut("o", modifiers: .command)
             .disabled(!isEnabled)
-            // ⌘R alone is for meetings, on their page.
             Button(voiceRecording.isRecording ? "Stop Recording" : "Start Recording") {
                 Task { await voiceRecording.toggle() }
             }
-            .keyboardShortcut("r", modifiers: [.command, .shift])
             .disabled(!isEnabled || voiceRecording.isBusy)
         }
 
