@@ -15,6 +15,7 @@ struct ContentView: View {
     @Environment(AppNavigation.self) private var navigation
     @Environment(SpeechModelManager.self) private var speechModels
     @Environment(MeetingController.self) private var meetings
+    @Environment(VoiceRecordingController.self) private var voiceRecording
     @Environment(PermissionsModel.self) private var permissions
     @Environment(FileImportController.self) private var importer
 
@@ -46,7 +47,11 @@ struct ContentView: View {
                 .frame(width: 1)
 
             VStack(spacing: 0) {
-                TopBar()
+                // Where the title bar would be, so it moves the window too.
+                Color.clear
+                    .frame(height: 28)
+                    .contentShape(Rectangle())
+                    .gesture(WindowDragGesture())
                 // Above every page, not only Home: dictation is broken
                 // wherever the user happens to be.
                 PermissionBar()
@@ -84,7 +89,7 @@ struct ContentView: View {
             // Load the model now, so the first dictation does not wait for it.
             speechModels.preloadSelectedModel()
             // What a quit or a crash left unfinished is not lost.
-            await meetings.recoverInterruptedRecordings()
+            await meetings.recoverInterruptedRecordings { $0 == voiceRecording.folder }
         }
         .task {
             // A permission can be given or taken away at any time in System Settings.
@@ -121,10 +126,13 @@ struct ContentView: View {
         navigation.selection = .home
     }
 
-    /// Above every page, because dictating and importing work from each of them.
+    /// Above every page, because dictating, recording and importing work from each of them.
     private var notices: some View {
         Group {
             DictationNotices { navigation.openSettings(.models) }
+            if let error = voiceRecording.errorMessage {
+                Notice(text: "\(error)", symbolName: "xmark.octagon.fill", tint: .red)
+            }
             if let pickerError {
                 Notice(text: "\(pickerError)", symbolName: "xmark.octagon.fill", tint: .red)
             }
@@ -162,7 +170,7 @@ struct ContentView: View {
     }
 }
 
-/// The required permissions that are missing, in a bar under the top bar. Takes no room while there are none.
+/// The required permissions that are missing, in a bar across the top. Takes no room while there are none.
 private struct PermissionBar: View {
     @Environment(PermissionsModel.self) private var permissions
 

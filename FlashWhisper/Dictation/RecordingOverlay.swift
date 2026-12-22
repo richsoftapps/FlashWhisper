@@ -164,7 +164,7 @@ struct Waveform: View {
 
     var body: some View {
         GeometryReader { geometry in
-            // Keep the newest levels visible even in the narrow sidebar tile.
+            // Keep the newest levels visible even in the narrow Home tile.
             let gap: CGFloat = 2
             let capacity = Int((geometry.size.width + gap) / ((barWidth ?? 2) + gap))
             let visible = levels.suffix(min(barCount, max(1, capacity)))

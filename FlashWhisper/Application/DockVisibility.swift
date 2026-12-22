@@ -37,7 +37,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
 }
 
 /// The menu of the menu bar icon, which is there while the Dock icon is not:
-/// the way back to the window once it is closed, and what the top bar of the
+/// the way back to the window once it is closed, and what the sidebar of the
 /// window chooses, for changing it from within another app.
 struct MenuBarContent: View {
     let navigation: AppNavigation

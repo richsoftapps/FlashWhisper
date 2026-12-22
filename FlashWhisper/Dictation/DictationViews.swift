@@ -5,7 +5,7 @@
 
 import SwiftUI
 
-/// The sidebar's dictation tile: shows the shortcut that starts a dictation, and what is
+/// Home's dictation tile: shows the shortcut that starts a dictation, and what is
 /// happening while one runs. Clicking it starts a dictation, and clicking it
 /// again finishes it.
 struct DictateTile: View {
@@ -13,7 +13,7 @@ struct DictateTile: View {
     @State private var shortcuts = ShortcutStore.shared
 
     var body: some View {
-        SidebarTile(
+        HomeTile(
             title: "Dictate",
             subtitle: subtitle,
             symbolName: "mic.fill",
@@ -33,7 +33,7 @@ struct DictateTile: View {
                         .help("No microphone signal")
                 } else {
                     Waveform(levels: dictation.levels, color: .accentColor)
-                        .frame(width: 40, height: 20)
+                        .frame(width: 72, height: 22)
                 }
             case .transcribing:
                 ProgressView().controlSize(.small)
@@ -42,9 +42,14 @@ struct DictateTile: View {
         .help(help)
     }
 
-    private var subtitle: LocalizedStringKey? {
+    private var subtitle: LocalizedStringKey {
         switch dictation.phase {
-        case .idle: nil
+        case .idle:
+            switch shortcuts.primary {
+            case (let shortcut, true)?: "Hold \(shortcut.label) and speak"
+            case (let shortcut, false)?: "Press \(shortcut.label) and speak"
+            case nil: "Set a shortcut in Settings"
+            }
         case .recording: "Click to finish"
         case .transcribing: "Transcribing…"
         }

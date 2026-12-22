@@ -5,16 +5,18 @@
 
 import SwiftUI
 
-/// The app's menu bar commands. Everything the sidebar can do is also here,
+/// The app's menu bar commands. Everything the sidebar and Home's tiles can do is also here,
 /// with a keyboard shortcut:
 ///
 /// - FlashWhisper › Settings… (⌘,)
 /// - File › Import Files… (⌘O), in place of New Window: there is one window
+/// - File › Start or Stop Recording (⇧⌘R)
 /// - View › each main destination (⌘1 to ⌘3)
 /// - Help › Help and What's New
 /// - Debug › Show Onboarding Again (development builds only)
 struct AppCommands: Commands {
     let navigation: AppNavigation
+    let voiceRecording: VoiceRecordingController
     /// `false` during onboarding, when the main window is not showing yet.
     let isEnabled: Bool
 
@@ -40,6 +42,12 @@ struct AppCommands: Commands {
             }
             .keyboardShortcut("o", modifiers: .command)
             .disabled(!isEnabled)
+            // ⌘R alone is for meetings, on their page.
+            Button(voiceRecording.isRecording ? "Stop Recording" : "Start Recording") {
+                Task { await voiceRecording.toggle() }
+            }
+            .keyboardShortcut("r", modifiers: [.command, .shift])
+            .disabled(!isEnabled || voiceRecording.isBusy)
         }
 
         CommandGroup(before: .toolbar) {

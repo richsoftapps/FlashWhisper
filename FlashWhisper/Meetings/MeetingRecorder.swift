@@ -6,7 +6,7 @@
 import AVFoundation
 import CoreAudio
 
-/// Records one meeting: the microphone and the Mac's sound, each to its own
+/// Records one meeting, or with the microphone alone anything else: the microphone and the Mac's sound, each to its own
 /// file in a folder of its own, as it happens.
 ///
 /// Nothing is held in memory, so a meeting can be any length, and a folder
@@ -19,6 +19,9 @@ nonisolated final class MeetingRecorder: @unchecked Sendable {
         var startedAt: Date
         /// Seconds by which the microphone's track starts after the Mac's.
         var microphoneDelay: TimeInterval = 0
+        /// `false` for a recording made outside Meetings. Missing in folders
+        /// from before there were any, which are all meetings.
+        var isMeeting: Bool?
     }
 
     struct Finished: Sendable {
@@ -57,9 +60,9 @@ nonisolated final class MeetingRecorder: @unchecked Sendable {
     private var isPaused = false
     private var hasSavedDelay = false
 
-    init(startedAt: Date = .now) throws {
+    init(startedAt: Date = .now, isMeeting: Bool = true) throws {
         folder = Self.directory.appending(path: UUID().uuidString, directoryHint: .isDirectory)
-        info = Info(startedAt: startedAt)
+        info = Info(startedAt: startedAt, isMeeting: isMeeting)
         try FileManager.default.createDirectory(at: folder, withIntermediateDirectories: true)
         try save(info)
     }

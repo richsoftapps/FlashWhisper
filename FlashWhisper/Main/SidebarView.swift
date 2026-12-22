@@ -11,22 +11,14 @@ struct SidebarView: View {
 
     var body: some View {
         VStack(alignment: .leading, spacing: 2) {
-            VStack(spacing: 6) {
-                DictateTile()
-                SidebarTile(title: "Import Files", symbolName: "square.and.arrow.down.fill") {
-                    navigation.importFiles()
-                } accessory: {
-                    Keycap(label: "⌘O")
-                }
-                .help("Choose audio or video files, or drop them anywhere in the window")
-            }
-            .padding(.bottom, 12)
-
             ForEach(SidebarItem.primary) { item in
                 row(for: item)
             }
 
             Spacer(minLength: 16)
+
+            SidebarMenus()
+                .padding(.bottom, 10)
 
             row(for: .whatsNew)
             row(for: .help)
@@ -130,6 +122,7 @@ private struct SidebarRow: View {
 
 #Preview {
     SidebarView()
+        .environment(SpeechModelManager(engines: []))
         .environment(AppNavigation())
         .frame(height: 620)
 }

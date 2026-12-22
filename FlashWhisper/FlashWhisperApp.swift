@@ -18,6 +18,7 @@ struct FlashWhisperApp: App {
     @State private var permissions = PermissionsModel()
     @State private var speakers: SpeakerAnalysisController
     @State private var meetings: MeetingController
+    @State private var voiceRecording: VoiceRecordingController
     @State private var recordingCleaner: RecordingCleaner
     @NSApplicationDelegateAdaptor private var appDelegate: AppDelegate
     @AppStorage(SettingsKey.showInDock) private var showsInDock = SettingsDefault.showInDock
@@ -37,6 +38,7 @@ struct FlashWhisperApp: App {
             _meetings = State(initialValue: MeetingController(
                 importer: importer, speechModels: models, modelContainer: container
             ))
+            _voiceRecording = State(initialValue: VoiceRecordingController(importer: importer))
             let cleaner = RecordingCleaner(modelContainer: container, importer: importer, speakers: speakers)
             cleaner.start()
             _recordingCleaner = State(initialValue: cleaner)
@@ -69,12 +71,13 @@ struct FlashWhisperApp: App {
         .environment(permissions)
         .environment(speakers)
         .environment(meetings)
+        .environment(voiceRecording)
         .environment(recordingCleaner)
         .windowStyle(.hiddenTitleBar)
         .windowResizability(.contentSize)
         .modelContainer(modelContainer)
         .commands {
-            AppCommands(navigation: navigation, isEnabled: hasCompletedOnboarding)
+            AppCommands(navigation: navigation, voiceRecording: voiceRecording, isEnabled: hasCompletedOnboarding)
         }
 
         // The way back to the window while there is no Dock icon. Dragging

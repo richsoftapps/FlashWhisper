@@ -53,6 +53,9 @@ final class FileImportController {
         /// For a recorded meeting, when the microphone was the one talking
         /// (`MeetingMixer.Mix.speaking`). `nil` for an imported file.
         fileprivate var meetingSpeaking: Data?
+        /// The folder `MeetingRecorder` made for a recording, which is removed
+        /// once the transcript is saved. `nil` for an imported file.
+        fileprivate var recordingFolder: URL?
 
         var isMeeting: Bool { meetingSpeaking != nil }
 
@@ -199,14 +202,25 @@ final class FileImportController {
         let job = Job(url: url, title: title)
         job.language = UserDefaults.standard.spokenLanguage
         job.meetingSpeaking = speaking
+        job.recordingFolder = url.deletingLastPathComponent()
         queue.append(job)
         startWorkerIfNeeded()
         return job.id
     }
 
+    /// Queues a recording that is not a meeting, in the same way.
+    func enqueueRecording(_ finished: MeetingRecorder.Finished) {
+        let date = finished.info.startedAt.formatted(date: .abbreviated, time: .shortened)
+        let job = Job(url: finished.audio, title: String(localized: "Recording, \(date)"))
+        job.language = UserDefaults.standard.spokenLanguage
+        job.recordingFolder = finished.audio.deletingLastPathComponent()
+        queue.append(job)
+        startWorkerIfNeeded()
+    }
+
     /// Whether the recording in `folder` is already queued.
-    func hasMeeting(in folder: URL) -> Bool {
-        jobs.contains { $0.isMeeting && $0.url.deletingLastPathComponent().standardizedFileURL == folder.standardizedFileURL }
+    func hasRecording(in folder: URL) -> Bool {
+        jobs.contains { $0.recordingFolder?.standardizedFileURL == folder.standardizedFileURL }
     }
 
     /// Transcribes the kept audio of `file` again, with the model selected
@@ -449,9 +463,9 @@ final class FileImportController {
                     speakers.analyzeIfEnabled(file)
                 }
             }
-            if job.isMeeting {
+            if let folder = job.recordingFolder {
                 // Kept now, with its transcript: the recording has done its job.
-                MeetingRecorder.discard(job.url.deletingLastPathComponent())
+                MeetingRecorder.discard(folder)
             }
             remove(job.id)
         } catch {

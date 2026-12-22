@@ -1,30 +1,23 @@
 //
-//  TopBar.swift
+//  SidebarMenus.swift
 //  FlashWhisper
 //
 
 import SwiftUI
 
-/// What the next recording or file will use, above every page: where the
-/// sound comes from, what turns it into text, and in which language.
-struct TopBar: View {
+/// What the next recording or file will use, as one group in the sidebar:
+/// where the sound comes from, what turns it into text, and in which language.
+struct SidebarMenus: View {
     var body: some View {
-        HStack(spacing: 8) {
-            Spacer(minLength: 0)
+        VStack(spacing: 0) {
             MicrophoneMenu()
+            Divider().padding(.leading, 36)
             ModelMenu()
-            // The shortest of the three: the long names give way first.
+            Divider().padding(.leading, 36)
             LanguageMenu()
-                .layoutPriority(1)
         }
-        .padding(.horizontal, 12)
-        .frame(height: 52)
-        // It lies where the title bar would be, so it moves the window too.
-        .background {
-            Color.clear
-                .contentShape(Rectangle())
-                .gesture(WindowDragGesture())
-        }
+        .background(.primary.opacity(0.045), in: RoundedRectangle(cornerRadius: 9))
+        .clipShape(RoundedRectangle(cornerRadius: 9))
     }
 }
 
@@ -35,16 +28,14 @@ private struct MicrophoneMenu: View {
         let microphones = ConnectedMicrophones.shared
         let isDisconnected = microphones.isDisconnected(microphoneUID)
         let name = microphones.nameInUse(for: microphoneUID)
-        TopBarMenu(value: Text(verbatim: name)) {
+        SidebarMenu(value: Text(verbatim: name)) {
             MicrophoneOptions()
                 .pickerStyle(.inline)
                 .labelsHidden()
         } icon: {
             Image(systemName: isDisconnected ? "microphone.slash" : "microphone")
-                .font(.system(size: 13, weight: .medium))
+                .font(.system(size: 12, weight: .medium))
                 .foregroundStyle(isDisconnected ? AnyShapeStyle(.orange) : AnyShapeStyle(.secondary))
-        } caption: {
-            Text("Microphone")
         }
         .help(isDisconnected ? Text("The chosen microphone is not connected. Using \(name).") : Text(verbatim: name))
         .accessibilityLabel("Microphone")
@@ -62,7 +53,7 @@ private struct ModelMenu: View {
         let model = models.selectedModel
         let installed = models.installedModels
         let value = model.map { Text(verbatim: $0.name) } ?? Text("No model selected")
-        TopBarMenu(value: value) {
+        SidebarMenu(value: value) {
             if !installed.isEmpty {
                 // Choosing one here puts it in use everywhere, as in Settings.
                 Picker("Transcription Model", selection: Bindable(models).selectedModelID) {
@@ -77,30 +68,22 @@ private struct ModelMenu: View {
             }
         } icon: {
             if model != nil, models.loadState == .loading {
-                ProgressView().controlSize(.small)
+                ProgressView().controlSize(.mini)
             } else if let model, !hasFailed {
-                EngineIcon(engineID: model.engineID, size: 18)
+                EngineIcon(engineID: model.engineID, size: 16)
             } else {
                 Image(systemName: "exclamationmark.triangle.fill")
                     .font(.system(size: 12, weight: .medium))
                     .foregroundStyle(.orange)
             }
-        } caption: {
+        } status: {
             // A model that is ready needs no words.
             if model != nil, models.loadState == .loading {
                 ModelLoadStatusText()
-            } else if model != nil, hasFailed {
-                Text("Failed to load")
-            } else {
-                Text("Model")
-            }
-        }
-        .overlay(alignment: .bottom) {
-            if model != nil {
                 ModelLoadProgressBar()
                     .controlSize(.mini)
-                    .padding(.horizontal, 18)
-                    .allowsHitTesting(false)
+            } else if model != nil, hasFailed {
+                Text("Failed to load")
             }
         }
         .task { await models.refresh() }
@@ -123,7 +106,7 @@ private struct LanguageMenu: View {
     var body: some View {
         let model = models.selectedModel
         let value = LanguagePicker.title(of: LanguagePicker.resolved(language, for: model))
-        TopBarMenu(value: value) {
+        SidebarMenu(value: value) {
             // At the top: the end of a hundred languages is out of sight.
             Button { editsFavorites = true } label: {
                 Label("Edit Favorites…", systemImage: "star")
@@ -134,10 +117,8 @@ private struct LanguageMenu: View {
                 .labelsHidden()
         } icon: {
             Image(systemName: "globe")
-                .font(.system(size: 13, weight: .medium))
+                .font(.system(size: 12, weight: .medium))
                 .foregroundStyle(.secondary)
-        } caption: {
-            Text("Language")
         }
         .disabled(model == nil)
         .favoriteLanguagesEditor(isPresented: $editsFavorites, model: model)
@@ -147,13 +128,13 @@ private struct LanguageMenu: View {
     }
 }
 
-/// A capsule with an icon, a small caption and the current choice under it,
-/// which opens a menu.
-private struct TopBarMenu<Items: View, Icon: View, Caption: View>: View {
+/// A row with an icon and the current choice, which opens a menu.
+private struct SidebarMenu<Items: View, Icon: View, Status: View>: View {
     let value: Text
     @ViewBuilder var items: Items
     @ViewBuilder var icon: Icon
-    @ViewBuilder var caption: Caption
+    /// Small print under the choice, when there is something to say.
+    @ViewBuilder var status: Status
 
     @State private var isHovered = false
 
@@ -163,50 +144,38 @@ private struct TopBarMenu<Items: View, Icon: View, Caption: View>: View {
         } label: {
             HStack(spacing: 8) {
                 icon
-                    .frame(width: 18, height: 18)
-                VStack(alignment: .leading, spacing: 0) {
-                    caption
-                        .font(.system(size: 9))
-                        .foregroundStyle(.secondary)
+                    .frame(width: 20, height: 20)
+                VStack(alignment: .leading, spacing: 1) {
+                    // The whole name, on two lines if it has to be.
                     value
                         .font(.system(size: 12, weight: .medium))
                         .foregroundStyle(.primary.opacity(0.85))
+                        .lineLimit(2)
+                        .multilineTextAlignment(.leading)
+                        .fixedSize(horizontal: false, vertical: true)
+                    status
+                        .font(.caption2)
+                        .foregroundStyle(.secondary)
                 }
-                .lineLimit(1)
-                Image(systemName: "chevron.down")
+                Spacer(minLength: 0)
+                Image(systemName: "chevron.up.chevron.down")
                     .font(.system(size: 9, weight: .semibold))
-                    .foregroundStyle(.secondary)
+                    .foregroundStyle(.tertiary)
             }
-            .padding(.horizontal, 12)
-            .frame(height: 36)
-            .contentShape(Capsule())
+            .padding(.horizontal, 8)
+            .padding(.vertical, 6)
+            .background(.primary.opacity(isHovered ? 0.06 : 0))
+            .contentShape(Rectangle())
         }
         .menuStyle(.button)
         .buttonStyle(.plain)
         .menuIndicator(.hidden)
-        .modifier(CapsuleBackground(isHovered: isHovered))
         .onHover { isHovered = $0 }
     }
 }
 
-/// Liquid Glass where the system has it.
-private struct CapsuleBackground: ViewModifier {
-    let isHovered: Bool
-
-    func body(content: Content) -> some View {
-        if #available(macOS 26, *) {
-            content.glassEffect(.regular.interactive(), in: .capsule)
-        } else {
-            content
-                .background(.primary.opacity(isHovered ? 0.1 : 0.06), in: Capsule())
-                .overlay { Capsule().strokeBorder(.primary.opacity(0.08)) }
-        }
+extension SidebarMenu where Status == EmptyView {
+    init(value: Text, @ViewBuilder items: () -> Items, @ViewBuilder icon: () -> Icon) {
+        self.init(value: value, items: items, icon: icon) { EmptyView() }
     }
-}
-
-#Preview {
-    TopBar()
-        .environment(SpeechModelManager(engines: []))
-        .environment(AppNavigation())
-        .frame(width: 660)
 }

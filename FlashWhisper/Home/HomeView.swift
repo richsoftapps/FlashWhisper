@@ -26,7 +26,7 @@ private enum HomeEntry: Identifiable {
     }
 }
 
-/// The Home page: the running imports and everything transcribed so far, newest
+/// The Home page: what there is to do, the running imports and everything transcribed so far, newest
 /// first. An imported file opens its detail screen in place of the list.
 ///
 /// The parts that change on their own, the running imports and the history,
@@ -60,6 +60,8 @@ struct HomeView: View {
             VStack(alignment: .leading, spacing: 20) {
                 Text("Home")
                     .font(.title2.weight(.semibold))
+
+                HomeTiles()
 
                 HomeImportJobs { openID = $0 }
                 HomeHistory { openID = $0 } onOpenDictation: { openDictation = $0 }

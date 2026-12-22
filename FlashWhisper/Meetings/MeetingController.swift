@@ -223,10 +223,18 @@ final class MeetingController {
 
     /// Finishes recordings that an earlier run of the app left behind, by
     /// quitting or crashing while recording or before the transcript was saved.
-    func recoverInterruptedRecordings() async {
-        for folder in MeetingRecorder.pendingFolders() where folder != recorder?.folder && !importer.hasMeeting(in: folder) {
+    /// Also those made outside Meetings.
+    /// - Parameter isInUse: Whether a folder belongs to a recording that is
+    ///   still being made elsewhere.
+    func recoverInterruptedRecordings(except isInUse: (URL) -> Bool) async {
+        for folder in MeetingRecorder.pendingFolders()
+        where folder != recorder?.folder && !isInUse(folder) && !importer.hasRecording(in: folder) {
             if let finished = try? await MeetingRecorder.finish(folder) {
-                enqueue(finished)
+                if finished.info.isMeeting == false {
+                    importer.enqueueRecording(finished)
+                } else {
+                    enqueue(finished)
+                }
             } else {
                 // Nothing in it that can be played.
                 MeetingRecorder.discard(folder)
@@ -438,14 +446,14 @@ final class MeetingController {
     }
 
     /// An RMS level as a meter's 0 to 1, over 50 decibels.
-    private nonisolated static func meterValue(of level: Float) -> Float {
+    nonisolated static func meterValue(of level: Float) -> Float {
         min(max((20 * log10(max(level, 1e-6)) + 50) / 50, 0), 1)
     }
 }
 
 /// The loudest each side has been since it was last asked. Written from the
 /// audio threads, read from the main one.
-private nonisolated final class Peaks: @unchecked Sendable {
+nonisolated final class Peaks: @unchecked Sendable {
     private let lock = NSLock()
     private var microphone: Float = 0
     private var system: Float = 0
