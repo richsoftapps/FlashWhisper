@@ -81,7 +81,7 @@ struct ImportJobRow: View {
 
 /// A finished import, laid out like a dictation's row so the two read as one
 /// list, with its title on top: the start of its text, then an icon and a
-/// name for where it came from, how long ago it was imported and how long it is.
+/// name for where it came from and how long it is.
 struct ImportedFileRow: View {
     let file: ImportedFile
     var onOpen: () -> Void
@@ -90,15 +90,18 @@ struct ImportedFileRow: View {
     @State private var isHovered = false
 
     var body: some View {
-        HStack(alignment: .bottom, spacing: 12) {
+        let isNamedByDate = file.isNamedByDate
+        HStack(spacing: 12) {
             // Keep the playback and copy buttons outside the detail link.
-            Button(action: onOpen) {
-                VStack(alignment: .leading, spacing: 8) {
-                    Text(verbatim: file.title)
-                        .fontWeight(.semibold)
-                        .lineLimit(1)
-                        .truncationMode(.middle)
-                        .padding(.bottom, -3)
+            RecordingLink(date: file.importedAt, action: onOpen) {
+                VStack(alignment: .leading, spacing: 4) {
+                    // "Meeting, Dec 22, 2026 at 4:18 PM" only repeats the rest of the row.
+                    if !isNamedByDate {
+                        Text(verbatim: file.title)
+                            .fontWeight(.semibold)
+                            .lineLimit(1)
+                            .truncationMode(.middle)
+                    }
                     if file.transcript.isEmpty {
                         Text(file.pausedAt == nil ? "No voice found in recording" : "Transcription paused")
                             .italic()
@@ -111,22 +114,20 @@ struct ImportedFileRow: View {
                     }
                     HStack(spacing: 6) {
                         // Like a dictation's row: an icon and a name for
-                        // where it came from, when, and how long. A recorded
-                        // meeting and an imported file are told apart here.
+                        // where it came from, and how long. A meeting, a
+                        // recording and an imported file are told apart here.
                         if file.isMeeting {
                             Label("Meeting", systemImage: "person.2.fill")
                                 .labelStyle(RecordingKindLabelStyle())
                                 .foregroundStyle(.tint)
+                        } else if isNamedByDate {
+                            Label("Recording", systemImage: "mic.fill")
+                                .labelStyle(RecordingKindLabelStyle())
                         } else {
                             Label("File", systemImage: "doc.fill")
                                 .labelStyle(RecordingKindLabelStyle())
                         }
                         Group {
-                            Text(verbatim: "·").foregroundStyle(.tertiary)
-                            // Re-rendered every half minute so "1m ago" keeps counting.
-                            TimelineView(.periodic(from: .now, by: 30)) { _ in
-                                Text(file.importedAt, format: .relative(presentation: .numeric, unitsStyle: .narrow))
-                            }
                             Text(verbatim: "·").foregroundStyle(.tertiary)
                             Text(
                                 Duration.seconds(file.duration.rounded()),
@@ -150,11 +151,7 @@ struct ImportedFileRow: View {
                     .foregroundStyle(.secondary)
                     .lineLimit(1)
                 }
-                .font(.body)
-                .frame(maxWidth: .infinity, alignment: .leading)
-                .contentShape(Rectangle())
             }
-            .buttonStyle(.plain)
 
             RecordingPlayButton(
                 url: ImportedAudioStore.url(forFileNamed: file.audioFileName),
@@ -163,13 +160,13 @@ struct ImportedFileRow: View {
             )
             if !file.transcript.isEmpty {
                 CopyButton(text: copyText)
+                    .shownOnHover(isHovered)
             }
         }
         .padding(.horizontal, 16)
-        .padding(.vertical, 12)
+        .padding(.vertical, 10)
         // Stands in for a chevron: the row lights up as something to click.
-        .background(.primary.opacity(isHovered ? 0.04 : 0), in: RoundedRectangle(cornerRadius: 14))
-        .cardBackground()
+        .background(.primary.opacity(isHovered ? 0.04 : 0))
         .onHover { isHovered = $0 }
         .contextMenu {
             Button("Open", action: onOpen)
@@ -229,10 +226,7 @@ struct RecordingPlayButton: View {
             .buttonStyle(.plain)
             .help(playing ? "Pause" : "Play")
             .accessibilityLabel(playing ? "Pause" : "Play")
-            // Keep the text and Copy button in place when the pointer enters.
-            .opacity(isHovered ? 1 : 0)
-            .allowsHitTesting(isHovered)
-            .disabled(!isHovered)
+            .shownOnHover(isHovered)
             .onAppear { _ = checkFile(url) }
         }
     }
@@ -243,6 +237,16 @@ struct RecordingPlayButton: View {
         if player.url == url { player.unload() }
         missingURL = url
         return false
+    }
+}
+
+extension View {
+    /// Hides a row's button until the pointer is on the row, and keeps its
+    /// place, so that nothing moves when the pointer enters.
+    func shownOnHover(_ isHovered: Bool) -> some View {
+        opacity(isHovered ? 1 : 0)
+            .allowsHitTesting(isHovered)
+            .disabled(!isHovered)
     }
 }
 

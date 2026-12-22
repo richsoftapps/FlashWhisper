@@ -35,7 +35,7 @@ struct DictationDetailView: View {
                         Text("Dictation")
                             .font(.title2.weight(.semibold))
                         HStack(spacing: 6) {
-                            DictationMeta(dictation: dictation, showsRelativeDate: false)
+                            DictationMeta(dictation: dictation, showsDate: true)
                             ForEach(details, id: \.self) { detail in
                                 Text(verbatim: "·").foregroundStyle(.tertiary)
                                 Text(verbatim: detail)

@@ -3,93 +3,80 @@
 //  FlashWhisper
 //
 
+import Combine
 import SwiftData
 import SwiftUI
 
-/// One row of Home's list: a dictation or an imported file.
-private enum HomeEntry: Identifiable {
-    case dictation(Dictation)
-    case file(ImportedFile)
-
-    var id: PersistentIdentifier {
-        switch self {
-        case .dictation(let dictation): dictation.persistentModelID
-        case .file(let file): file.persistentModelID
-        }
-    }
-
-    var date: Date {
-        switch self {
-        case .dictation(let dictation): dictation.createdAt
-        case .file(let file): file.importedAt
-        }
-    }
-}
-
-/// The Home page: what there is to do, the running imports and everything transcribed so far, newest
-/// first. An imported file opens its detail screen in place of the list.
+/// The Home page: what there is to do, the running imports and everything
+/// transcribed so far, newest first. A recording opens its detail screen in
+/// place of the list.
 ///
 /// The parts that change on their own, the running imports and the history,
 /// are views of their own, so that progress reports several times a second
 /// redraw only the rows they belong to.
 struct HomeView: View {
-    /// The open item: the id of an import job, which its saved file keeps as
-    /// `importID`, so the detail screen survives the job finishing.
-    @State private var openID: UUID?
-    /// The dictation whose detail screen is open.
-    @State private var openDictation: Dictation?
+    // Kept here so that they are the same after a detail screen closes.
+    @State private var opened: OpenedRecording?
+    @State private var search = ""
+    @State private var selectedDay: Date?
+    @State private var today = Calendar.current.startOfDay(for: .now)
+    @AppStorage(SettingsKey.showsSilentRecordings) private var showsSilent = false
 
     var body: some View {
         Group {
-            if let openID {
-                HomeDetail(id: openID) {
-                    self.openID = nil
-                }
-            } else if let openDictation {
-                DictationDetailView(dictation: openDictation) {
-                    self.openDictation = nil
+            if let opened {
+                RecordingDetail(recording: opened) {
+                    self.opened = nil
                 }
             } else {
                 list
             }
+        }
+        // The window can stay open past midnight.
+        .onReceive(NotificationCenter.default.publisher(for: .NSCalendarDayChanged).receive(on: RunLoop.main)) { _ in
+            today = Calendar.current.startOfDay(for: .now)
         }
     }
 
     private var list: some View {
         ScrollView {
             VStack(alignment: .leading, spacing: 20) {
-                Text("Home")
-                    .font(.title2.weight(.semibold))
+                HStack(spacing: 8) {
+                    Text("Home")
+                        .font(.title2.weight(.semibold))
+                    Spacer(minLength: 12)
+                    SearchField(prompt: "Search recordings", text: $search)
+                    CalendarButton(selectedDay: $selectedDay, today: today)
+                    optionsMenu
+                }
 
-                HomeTiles()
+                HomeActions()
 
-                HomeImportJobs { openID = $0 }
-                HomeHistory { openID = $0 } onOpenDictation: { openDictation = $0 }
+                HomeImportJobs { opened = .file($0) }
+                HomeHistory(search: search, selectedDay: $selectedDay, today: today) { opened = $0 }
             }
             .padding(28)
             .frame(maxWidth: 720, alignment: .leading)
             .frame(maxWidth: .infinity)
         }
     }
-}
 
-/// The detail screen of the import with the given id, whether it is still
-/// running or already saved.
-private struct HomeDetail: View {
-    let id: UUID
-    var onBack: () -> Void
-
-    @Environment(FileImportController.self) private var importer
-    @Query private var files: [ImportedFile]
-
-    init(id: UUID, onBack: @escaping () -> Void) {
-        self.id = id
-        self.onBack = onBack
-        _files = Query(filter: #Predicate<ImportedFile> { $0.importID == id })
-    }
-
-    var body: some View {
-        ImportDetailView(job: importer.job(withID: id), file: files.first, onBack: onBack)
+    private var optionsMenu: some View {
+        Menu {
+            Toggle("Show Recordings Without Speech", isOn: $showsSilent)
+        } label: {
+            Image(systemName: "ellipsis")
+                .foregroundStyle(.secondary)
+                .frame(width: 26, height: 26)
+                .background(.primary.opacity(0.06), in: Circle())
+                .contentShape(Circle())
+        }
+        .menuStyle(.button)
+        .buttonStyle(.plain)
+        .menuIndicator(.hidden)
+        .fixedSize()
+        .help("List options")
+        .accessibilityLabel("List options")
     }
 }
 
@@ -115,72 +102,6 @@ private struct HomeImportJobs: View {
                     }
                 }
             }
-        }
-    }
-}
-
-/// Dictations and imported files together, newest first.
-private struct HomeHistory: View {
-    /// Opens the imported file with the given id.
-    var onOpen: (UUID) -> Void
-    var onOpenDictation: (Dictation) -> Void
-
-    @Environment(\.modelContext) private var modelContext
-    @Environment(SpeakerAnalysisController.self) private var speakers
-    /// All rows share one player. Scrolling a row away doesn't stop the audio.
-    @State private var player = ImportedAudioPlayer()
-    @Query(sort: \Dictation.createdAt, order: .reverse) private var dictations: [Dictation]
-    @Query(sort: \ImportedFile.importedAt, order: .reverse) private var files: [ImportedFile]
-    /// Both kinds in one list.
-    private var entries: [HomeEntry] {
-        (dictations.map(HomeEntry.dictation) + files.map(HomeEntry.file)).sorted { $0.date > $1.date }
-    }
-
-    var body: some View {
-        if dictations.isEmpty, files.isEmpty {
-            Text("Your dictations and imported files will appear here.")
-                .font(.callout)
-                .foregroundStyle(.secondary)
-                .padding(.vertical, 8)
-        } else {
-            let entries = entries
-            VStack(alignment: .leading, spacing: 10) {
-                LazyVStack(spacing: 10) {
-                    ForEach(entries) { entry in
-                        switch entry {
-                        case .dictation(let dictation):
-                            DictationRow(dictation: dictation) {
-                                onOpenDictation(dictation)
-                            } onDelete: {
-                                if player.url == DictationAudioStore.url(forFileNamed: dictation.audioFileName) {
-                                    player.unload()
-                                }
-                                speakers.cancel(dictation)
-                                dictation.delete()
-                            }
-                        case .file(let file):
-                            ImportedFileRow(file: file) {
-                                onOpen(file.stableID)
-                            } onDelete: {
-                                if player.url == ImportedAudioStore.url(forFileNamed: file.audioFileName) {
-                                    player.unload()
-                                }
-                                speakers.cancel(file)
-                                ImportedAudioStore.delete(fileNamed: file.audioFileName)
-                                modelContext.delete(file)
-                            }
-                        }
-                    }
-                }
-
-                Text("\(entries.count) Recordings")
-                    .font(.callout.weight(.medium))
-                    .foregroundStyle(.tertiary)
-                    .frame(maxWidth: .infinity)
-                    .padding(.top, 10)
-            }
-            .environment(player)
-            .onDisappear { player.unload() }
         }
     }
 }

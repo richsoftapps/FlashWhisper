@@ -5,72 +5,59 @@
 
 import SwiftUI
 
-/// Home's dictation tile: shows the shortcut that starts a dictation, and what is
-/// happening while one runs.
-///
-/// Clicking it does not start one: the text goes into the app in front, which
-/// would be this one. That is what recording is for. It opens the shortcuts
-/// in Settings, or finishes the dictation that is running.
-struct DictateTile: View {
+/// How to dictate, and what is happening while a dictation runs. It is not a
+/// button that starts one: the text goes into the app in front, which would be
+/// this one. Clicking the shortcut opens the shortcuts in Settings.
+struct DictationHint: View {
     @Environment(DictationController.self) private var dictation
     @Environment(AppNavigation.self) private var navigation
     @State private var shortcuts = ShortcutStore.shared
 
     var body: some View {
-        HomeTile(
-            title: "Dictate",
-            subtitle: subtitle,
-            symbolName: "mic.fill",
-            tint: dictation.phase == .recording ? .red : .blue
-        ) {
-            if dictation.phase == .recording {
-                dictation.finish()
-            } else {
-                navigation.openSettings(.shortcuts)
-            }
-        } accessory: {
-            switch dictation.phase {
-            case .idle:
-                if let shortcut = shortcuts.primary?.shortcut {
-                    ShortcutKeycaps(shortcut: shortcut)
+        switch dictation.phase {
+        case .idle:
+            Button { navigation.openSettings(.shortcuts) } label: {
+                HStack(spacing: 6) {
+                    if let primary = shortcuts.primary {
+                        Text(primary.isHeld ? "Hold" : "Press")
+                        ShortcutKeycaps(shortcut: primary.shortcut)
+                        Text("in any app to dictate")
+                    } else {
+                        Text("Set a shortcut to dictate in any app")
+                    }
                 }
-            case .recording:
+                .font(.callout)
+                .contentShape(Rectangle())
+            }
+            .buttonStyle(.plain)
+            .help(help)
+        case .recording:
+            HStack(spacing: 10) {
                 if dictation.noMicrophoneSignal {
-                    Image(systemName: "mic.slash")
-                        .accessibilityLabel("No microphone signal")
-                        .help("No microphone signal")
+                    Label("No microphone signal", systemImage: "mic.slash")
                 } else {
                     Waveform(levels: dictation.levels, color: .accentColor)
                         .frame(width: 72, height: 22)
+                    Text("Dictating…")
                 }
-            case .transcribing:
+                Button("Finish") { dictation.finish() }
+                    .controlSize(.small)
+            }
+            .font(.callout)
+        case .transcribing:
+            HStack(spacing: 8) {
                 ProgressView().controlSize(.small)
+                Text("Transcribing…")
             }
-        }
-        .help(help)
-    }
-
-    private var subtitle: LocalizedStringKey {
-        switch dictation.phase {
-        case .idle:
-            switch shortcuts.primary {
-            case (let shortcut, true)?: "Hold \(shortcut.label) in any app"
-            case (let shortcut, false)?: "Press \(shortcut.label) in any app"
-            case nil: "Set a shortcut in Settings"
-            }
-        case .recording: "Click to finish"
-        case .transcribing: "Transcribing…"
+            .font(.callout)
         }
     }
 
     private var help: LocalizedStringKey {
         switch shortcuts.primary {
-        case (let shortcut, true)?:
-            "Hold \(shortcut.label) in any app and speak. Release it to insert the text at the cursor. Click to change the shortcut."
-        case (let shortcut, false)?:
-            "Press \(shortcut.label) in any app and speak. Press it again to insert the text at the cursor. Click to change the shortcut."
-        case nil:
-            "No shortcut starts a dictation. Click to set one."
+        case (_, true)?: "Release it to insert the text at the cursor. Click to change the shortcut."
+        case (_, false)?: "Press it again to insert the text at the cursor. Click to change the shortcut."
+        case nil: "No shortcut starts a dictation. Click to set one."
         }
     }
 }
@@ -105,8 +92,8 @@ struct DictationNotices: View {
     }
 }
 
-/// One past dictation: the start of its text, the app it went into and how
-/// long ago. Clicking it opens the whole dictation.
+/// One past dictation: the start of its text, the app it went into and
+/// how long it is, after the time. Clicking it opens the whole dictation.
 struct DictationRow: View {
     let dictation: Dictation
     var onOpen: () -> Void
@@ -115,10 +102,10 @@ struct DictationRow: View {
     @State private var isHovered = false
 
     var body: some View {
-        HStack(alignment: .bottom, spacing: 12) {
+        HStack(spacing: 12) {
             // Keep the playback and copy buttons outside the detail link.
-            Button(action: onOpen) {
-                VStack(alignment: .leading, spacing: 8) {
+            RecordingLink(date: dictation.createdAt, action: onOpen) {
+                VStack(alignment: .leading, spacing: 4) {
                     if dictation.text.isEmpty {
                         Text("No voice found in recording")
                             .italic()
@@ -129,13 +116,9 @@ struct DictationRow: View {
                             .lineLimit(2)
                             .multilineTextAlignment(.leading)
                     }
-                    DictationMeta(dictation: dictation, showsRelativeDate: true)
+                    DictationMeta(dictation: dictation, showsDate: false)
                 }
-                .font(.body)
-                .frame(maxWidth: .infinity, alignment: .leading)
-                .contentShape(Rectangle())
             }
-            .buttonStyle(.plain)
 
             RecordingPlayButton(
                 url: DictationAudioStore.url(forFileNamed: dictation.audioFileName),
@@ -144,12 +127,12 @@ struct DictationRow: View {
             )
             if !dictation.text.isEmpty {
                 CopyButton { dictation.textWithSpeakers }
+                    .shownOnHover(isHovered)
             }
         }
         .padding(.horizontal, 16)
-        .padding(.vertical, 12)
-        .background(.primary.opacity(isHovered ? 0.04 : 0), in: RoundedRectangle(cornerRadius: 14))
-        .cardBackground()
+        .padding(.vertical, 10)
+        .background(.primary.opacity(isHovered ? 0.04 : 0))
         .onHover { isHovered = $0 }
         .contextMenu {
             Button("Open", action: onOpen)
@@ -168,8 +151,8 @@ struct DictationRow: View {
 /// The app a dictation went into, when it was made and how long it is.
 struct DictationMeta: View {
     let dictation: Dictation
-    /// "5m ago" for a list, or the date and time for the detail screen.
-    let showsRelativeDate: Bool
+    /// Not in a list, whose rows begin with the time.
+    let showsDate: Bool
 
     var body: some View {
         HStack(spacing: 6) {
@@ -180,18 +163,17 @@ struct DictationMeta: View {
                         .frame(width: 14, height: 14)
                 }
                 Text(verbatim: dictation.appName)
-                Text(verbatim: "·").foregroundStyle(.tertiary)
             }
-            if showsRelativeDate {
-                // Re-rendered every half minute so "1m ago" keeps counting.
-                TimelineView(.periodic(from: .now, by: 30)) { _ in
-                    Text(dictation.createdAt, format: .relative(presentation: .numeric, unitsStyle: .narrow))
+            if showsDate {
+                if !dictation.appName.isEmpty {
+                    Text(verbatim: "·").foregroundStyle(.tertiary)
                 }
-            } else {
                 Text(dictation.createdAt, format: .dateTime.month().day().hour().minute())
             }
             if dictation.duration > 0 {
-                Text(verbatim: "·").foregroundStyle(.tertiary)
+                if showsDate || !dictation.appName.isEmpty {
+                    Text(verbatim: "·").foregroundStyle(.tertiary)
+                }
                 Text(
                     Duration.seconds(dictation.duration.rounded(.up)),
                     format: .units(allowed: [.hours, .minutes, .seconds], width: .narrow, maximumUnitCount: 2)

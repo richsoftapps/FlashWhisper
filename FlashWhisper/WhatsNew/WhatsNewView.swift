@@ -55,6 +55,10 @@ extension Release {
                     detail: "Replace words that come out wrong with the text you want."
                 ),
                 Change(
+                    title: "Search and calendar",
+                    detail: "Find a recording by what was said or by the day it was made."
+                ),
+                Change(
                     title: "Export",
                     detail: "Save a transcript as text or as subtitles."
                 ),

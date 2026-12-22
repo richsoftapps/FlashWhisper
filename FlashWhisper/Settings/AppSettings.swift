@@ -23,6 +23,8 @@ enum SettingsKey {
     static let favoriteModels = "favoriteModels"
     static let favoriteLanguages = "favoriteLanguages"
     static let lastDestination = "lastDestination"
+    /// Whether Home also lists recordings in which no speech was found.
+    static let showsSilentRecordings = "showsSilentRecordings"
     static let lastSettingsPane = "lastSettingsPane"
     static let importTranscriptLayout = "importTranscriptLayout"
     static let playbackRate = "playbackRate"
