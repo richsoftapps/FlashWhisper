@@ -504,6 +504,6 @@ private struct MeetingDetail: View {
     }
 
     var body: some View {
-        ImportDetailView(job: importer.job(withID: id), file: files.first, onBack: onBack)
+        TranscriptDetailView(job: importer.job(withID: id), recording: files.first, onBack: onBack)
     }
 }

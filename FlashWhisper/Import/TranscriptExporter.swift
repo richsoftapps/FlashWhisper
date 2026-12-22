@@ -7,7 +7,7 @@ import AppKit
 import SwiftUI
 import UniformTypeIdentifiers
 
-/// What an imported file can be saved as, and how each is written.
+/// What a recording can be saved as, and how each is written.
 enum TranscriptExport: CaseIterable, Identifiable {
     /// The transcript, one line per segment.
     case text
@@ -39,19 +39,19 @@ enum TranscriptExport: CaseIterable, Identifiable {
     }
 
     /// Whether the file has what this format is made from.
-    func isAvailable(for file: ImportedFile) -> Bool {
+    func isAvailable(for file: any SavedTranscript) -> Bool {
         switch self {
         case .text: !file.transcript.isEmpty
         case .textWithSpeakers: file.segments.contains { $0.speaker != nil }
         case .subtitles: file.segments.contains(where: Self.isValidCue)
-        case .audio: TranscriptExport.audioURL(of: file) != nil
+        case .audio: file.existingAudioURL != nil
         }
     }
 
     /// Asks where to save, then writes the file there.
     /// - Returns: A message if writing failed, `nil` on success or cancel.
-    func save(_ file: ImportedFile) async -> String? {
-        let audioURL = TranscriptExport.audioURL(of: file)
+    func save(_ file: any SavedTranscript) async -> String? {
+        let audioURL = file.existingAudioURL
         let panel = NSSavePanel()
         panel.canCreateDirectories = true
         let fileExtension = switch self {
@@ -83,7 +83,8 @@ enum TranscriptExport: CaseIterable, Identifiable {
                 try TranscriptExport.subtitles(from: file.segments)
                     .write(to: destination, atomically: true, encoding: .utf8)
             case .audio:
-                guard let audioURL else { return nil }
+                guard let audioURL,
+                      destination.resolvingSymlinksInPath() != audioURL.resolvingSymlinksInPath() else { return nil }
                 // The panel has already asked before replacing a file.
                 try? FileManager.default.removeItem(at: destination)
                 try FileManager.default.copyItem(at: audioURL, to: destination)
@@ -97,7 +98,7 @@ enum TranscriptExport: CaseIterable, Identifiable {
     // MARK: Formats
 
     /// One line per segment, or the whole text for a file without segments.
-    nonisolated static func plainText(of file: ImportedFile) -> String {
+    static func plainText(of file: any SavedTranscript) -> String {
         let lines = file.segments
             .map { $0.text.trimmingCharacters(in: .whitespacesAndNewlines) }
             .filter { !$0.isEmpty }
@@ -156,13 +157,6 @@ enum TranscriptExport: CaseIterable, Identifiable {
     nonisolated private static func isValidCue(_ segment: Transcript.Segment) -> Bool {
         segment.start.isFinite && segment.end.isFinite && segment.start >= 0 && segment.end > segment.start
             && !segment.text.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty
-    }
-
-    /// The kept audio, if the file has any and it is still on disk.
-    nonisolated private static func audioURL(of file: ImportedFile) -> URL? {
-        guard let url = ImportedAudioStore.url(forFileNamed: file.audioFileName),
-              FileManager.default.fileExists(atPath: url.path(percentEncoded: false)) else { return nil }
-        return url
     }
 
     /// A file name from a title: without the extension of the imported file,

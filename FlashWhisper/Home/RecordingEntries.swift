@@ -28,7 +28,7 @@ enum RecordingEntry: Identifiable {
     /// Whether anything was heard. A paused transcription may still find some.
     var hasSpeech: Bool {
         switch self {
-        case .dictation(let dictation): !dictation.text.isEmpty
+        case .dictation(let dictation): !dictation.text.isEmpty || dictation.pausedAt != nil
         case .file(let file): !file.transcript.isEmpty || file.pausedAt != nil
         }
     }
@@ -39,37 +39,28 @@ enum RecordingEntry: Identifiable {
         case .dictation(let dictation):
             dictation.text.localizedCaseInsensitiveContains(term)
                 || dictation.appName.localizedCaseInsensitiveContains(term)
+                || dictation.customTitle?.localizedCaseInsensitiveContains(term) == true
         case .file(let file):
             file.title.localizedCaseInsensitiveContains(term)
                 || file.transcript.localizedCaseInsensitiveContains(term)
         }
     }
 
-    /// What Copy puts on the clipboard, with the names of the speakers.
-    var copyText: String {
+    private var recording: any SavedTranscript {
         switch self {
-        case .dictation(let dictation): dictation.textWithSpeakers
-        case .file(let file): file.transcript.isEmpty ? "" : ImportDetailView.fullText(of: file, segments: file.segments)
+        case .dictation(let dictation): dictation
+        case .file(let file): file
         }
     }
 
-    /// Deletes the recording with its audio, after stopping what uses it.
-    func delete(from context: ModelContext, player: ImportedAudioPlayer, speakers: SpeakerAnalysisController) {
-        switch self {
-        case .dictation(let dictation):
-            if player.url == DictationAudioStore.url(forFileNamed: dictation.audioFileName) {
-                player.unload()
-            }
-            speakers.cancel(dictation)
-            dictation.delete()
-        case .file(let file):
-            if player.url == ImportedAudioStore.url(forFileNamed: file.audioFileName) {
-                player.unload()
-            }
-            speakers.cancel(file)
-            ImportedAudioStore.delete(fileNamed: file.audioFileName)
-            context.delete(file)
-        }
+    /// What Copy puts on the clipboard, with the names of the speakers.
+    var copyText: String { recording.transcript.isEmpty ? "" : recording.textWithSpeakers }
+
+    func delete(player: ImportedAudioPlayer, speakers: SpeakerAnalysisController, importer: FileImportController) {
+        if player.url == recording.speakerAudioURL { player.unload() }
+        if let job = importer.job(for: recording) { importer.remove(job.id) }
+        speakers.cancel(recording)
+        recording.delete()
     }
 
     /// Both kinds in one list.
@@ -115,7 +106,7 @@ private struct FileDetail: View {
     }
 
     var body: some View {
-        ImportDetailView(job: importer.job(withID: id), file: files.first, onBack: onBack)
+        TranscriptDetailView(job: importer.job(withID: id), recording: files.first, onBack: onBack)
     }
 }
 
@@ -125,7 +116,7 @@ struct RecordingEntryList: View {
     let entries: [RecordingEntry]
     var onOpen: (OpenedRecording) -> Void
 
-    @Environment(\.modelContext) private var modelContext
+    @Environment(FileImportController.self) private var importer
     @Environment(SpeakerAnalysisController.self) private var speakers
     @Environment(ImportedAudioPlayer.self) private var player
     @Environment(RecordingSelection.self) private var selection: RecordingSelection?
@@ -157,7 +148,7 @@ struct RecordingEntryList: View {
             presenting: deleting
         ) { entry in
             Button("Delete", role: .destructive) {
-                entry.delete(from: modelContext, player: player, speakers: speakers)
+                entry.delete(player: player, speakers: speakers, importer: importer)
             }
         } message: { _ in
             Text("Its text and audio are deleted. This can't be undone.")

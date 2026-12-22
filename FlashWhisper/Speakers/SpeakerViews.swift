@@ -46,6 +46,7 @@ struct SpeakerStatusCard: View {
     let speakerCount: Int
     /// Renaming, hearing and merging the speakers found.
     let editing: SpeakerActions
+    var showsSegments = false
 
     @Environment(SpeakerAnalysisController.self) private var speakers
     @AppStorage(SettingsKey.identifySpeakersOnImport) private var automaticallyIdentifiesSpeakers = false
@@ -115,7 +116,7 @@ struct SpeakerStatusCard: View {
                 Text("Find out who said what. Up to 8 speakers, on this Mac.")
             } else if speakerCount == 1 {
                 Text("1 speaker")
-            } else if recording is Dictation {
+            } else if !showsSegments {
                 Text("\(speakerCount) speakers")
             } else {
                 Text("\(speakerCount) speakers") + Text(verbatim: " · ")

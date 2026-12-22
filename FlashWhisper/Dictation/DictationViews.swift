@@ -114,8 +114,13 @@ struct DictationRow: View {
 
     var body: some View {
         RecordingRow(id: dictation.persistentModelID, date: dictation.createdAt, onOpen: onOpen) {
+            if let title = dictation.customTitle {
+                Text(RecordingSnippet.make(title, matching: searchTerm))
+                    .fontWeight(.semibold)
+                    .lineLimit(1)
+            }
             if dictation.text.isEmpty {
-                Text("No voice found in recording")
+                Text(dictation.pausedAt == nil ? "No voice found in recording" : "Transcription paused")
                     .italic()
                     .foregroundStyle(.secondary)
             } else {
@@ -124,7 +129,7 @@ struct DictationRow: View {
                     .lineLimit(2)
                     .multilineTextAlignment(.leading)
             }
-            DictationMeta(dictation: dictation, showsDate: false)
+            DictationMeta(dictation: dictation)
         } actions: { isHovered in
             RecordingPlayButton(
                 url: DictationAudioStore.url(forFileNamed: dictation.audioFileName),
@@ -157,8 +162,6 @@ struct DictationRow: View {
 /// The app a dictation went into, when it was made and how long it is.
 struct DictationMeta: View {
     let dictation: Dictation
-    /// Not in a list, whose rows begin with the time.
-    let showsDate: Bool
 
     var body: some View {
         HStack(spacing: 6) {
@@ -170,14 +173,8 @@ struct DictationMeta: View {
                 }
                 Text(verbatim: dictation.appName)
             }
-            if showsDate {
-                if !dictation.appName.isEmpty {
-                    Text(verbatim: "·").foregroundStyle(.tertiary)
-                }
-                Text(dictation.createdAt, format: .dateTime.month().day().hour().minute())
-            }
             if dictation.duration > 0 {
-                if showsDate || !dictation.appName.isEmpty {
+                if !dictation.appName.isEmpty {
                     Text(verbatim: "·").foregroundStyle(.tertiary)
                 }
                 Text(
@@ -185,9 +182,12 @@ struct DictationMeta: View {
                     format: .units(allowed: [.hours, .minutes, .seconds], width: .narrow, maximumUnitCount: 2)
                 )
             }
+            if dictation.pausedAt != nil {
+                Label("Paused", systemImage: "pause.circle.fill")
+                    .foregroundStyle(.orange)
+            }
         }
-        // In a row it is under the text, and a step smaller.
-        .font(showsDate ? .callout : .subheadline)
+        .font(.subheadline)
         .foregroundStyle(.secondary)
         .lineLimit(1)
     }

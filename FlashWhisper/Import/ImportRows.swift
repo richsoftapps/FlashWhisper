@@ -174,7 +174,7 @@ struct ImportedFileRow: View {
 
     /// The same text as Copy on the detail screen, speaker names included.
     private func copyText() -> String {
-        ImportDetailView.fullText(of: file, segments: file.segments)
+        file.textWithSpeakers
     }
 }
 
@@ -275,7 +275,7 @@ struct ImportJobStatus: View {
             case .transcribing:
                 if let live = job.live, live.speed == nil, let resumedAt = live.resumedAt {
                     // Nothing new yet: the audio is being read or the model loaded.
-                    Text("Resuming from \(ImportedFileMeta.position(resumedAt, in: resumedAt))…")
+                    Text("Resuming from \(TranscriptMeta.position(resumedAt, in: resumedAt))…")
                         .monospacedDigit()
                 } else if let live = job.live {
                     Text(verbatim: Self.summary(of: live))
@@ -312,39 +312,43 @@ struct ImportJobStatus: View {
     }
 }
 
-/// Length, import date and transcription speed of an imported file.
-struct ImportedFileMeta: View {
-    let file: ImportedFile
+/// Date, duration and transcription details for a saved recording.
+struct TranscriptMeta: View {
+    let recording: any SavedTranscript
 
     var body: some View {
         HStack(spacing: 6) {
-            Text(verbatim: Self.dateFormatter.string(from: file.importedAt))
+            if let dictation = recording as? Dictation, !dictation.appName.isEmpty {
+                Text(verbatim: dictation.appName)
+                separator
+            }
+            Text(verbatim: Self.dateFormatter.string(from: recording.recordedAt))
             separator
             Text(
-                Duration.seconds(file.duration.rounded()),
+                Duration.seconds(recording.duration.rounded()),
                 format: .units(allowed: [.hours, .minutes, .seconds], width: .narrow, maximumUnitCount: 2)
             )
             if let size {
                 separator
                 Text(verbatim: size)
             }
-            if let pausedAt = file.pausedAt {
+            if let pausedAt = recording.pausedAt {
                 separator
-                Label("Paused at \(Self.position(pausedAt, in: file.duration))", systemImage: "pause.circle.fill")
+                Label("Paused at \(Self.position(pausedAt, in: recording.duration))", systemImage: "pause.circle.fill")
                     .foregroundStyle(.orange)
-            } else if file.transcriptionSeconds > 0 {
+            } else if recording.transcriptionSeconds > 0 {
                 separator
                 // How fast it went is the short version; the tooltip has the rest.
-                let speed = file.duration / file.transcriptionSeconds
+                let speed = recording.duration / recording.transcriptionSeconds
                 Label {
                     Text(verbatim: speed.formatted(.number.precision(.fractionLength(speed < 10 ? 1 : 0))) + "×")
                 } icon: {
                     Image(systemName: "bolt.fill").imageScale(.small)
                 }
                 .labelStyle(.titleAndIcon)
-                .help("Transcribed in \(ImportJobStatus.time(file.transcriptionSeconds)), \(speed.formatted(.number.precision(.fractionLength(1))))× faster than real time")
+                .help("Transcribed in \(ImportJobStatus.time(recording.transcriptionSeconds)), \(speed.formatted(.number.precision(.fractionLength(1))))× faster than real time")
             }
-            if let models = file.transcriptionModelNames, !models.isEmpty {
+            if let models = recording.transcriptionModelNames, !models.isEmpty {
                 separator
                 TranscriptionModelLabel(names: models)
             }
@@ -360,7 +364,7 @@ struct ImportedFileMeta: View {
 
     /// How much text there is, like "9,412 words".
     private var size: String? {
-        let text = file.transcript
+        let text = recording.transcript
         guard !text.isEmpty else { return nil }
         // Words mean little in languages written without spaces.
         if CohereAudio.looksSpaceless(text) {
@@ -378,7 +382,7 @@ struct ImportedFileMeta: View {
         return formatter
     }()
 
-    /// A position in the audio, like "12:30", with hours for a long file.
+    /// A position in the audio, like "12:30", with hours for a long recording.
     static func position(_ seconds: TimeInterval, in duration: TimeInterval) -> String {
         Duration.seconds(seconds.rounded(.down))
             .formatted(.time(pattern: duration >= 3600 ? .hourMinuteSecond : .minuteSecond))
@@ -388,7 +392,7 @@ struct ImportedFileMeta: View {
 /// Shown on a file whose transcription was paused: how far it got, and the
 /// two ways on from there.
 struct PausedTranscriptionCard: View {
-    let file: ImportedFile
+    let recording: any SavedTranscript
     /// Carries on from where it stopped.
     var onResume: () -> Void
     /// Transcribes the whole file again.
@@ -401,7 +405,7 @@ struct PausedTranscriptionCard: View {
             VStack(alignment: .leading, spacing: 1) {
                 Text("Transcription paused")
                     .font(.callout.weight(.medium))
-                Text("Transcribed up to \(ImportedFileMeta.position(file.pausedAt ?? 0, in: file.duration)) of \(ImportedFileMeta.position(file.duration, in: file.duration))")
+                Text("Transcribed up to \(TranscriptMeta.position(recording.pausedAt ?? 0, in: recording.duration)) of \(TranscriptMeta.position(recording.duration, in: recording.duration))")
                     .font(.caption)
                     .foregroundStyle(.secondary)
                     .monospacedDigit()
@@ -417,10 +421,9 @@ struct PausedTranscriptionCard: View {
     }
 }
 
-/// The title of an imported file, which can be clicked and typed over to
-/// rename it.
-struct EditableImportTitle: View {
-    @Bindable var file: ImportedFile
+/// Click a recording title to rename it.
+struct EditableRecordingTitle: View {
+    let recording: any SavedTranscript
 
     @State private var draft = ""
     @State private var isHovered = false
@@ -444,13 +447,13 @@ struct EditableImportTitle: View {
             .help("Rename")
             .onSubmit { isFocused = false }
             .onExitCommand {
-                draft = file.title
+                draft = recording.title
                 isFocused = false
             }
             .onChange(of: isFocused) { _, focused in
                 if !focused { commit() }
             }
-            .onChange(of: file.title, initial: true) { _, title in
+            .onChange(of: recording.title, initial: true) { _, title in
                 if !isFocused { draft = title }
             }
     }
@@ -459,7 +462,7 @@ struct EditableImportTitle: View {
         let title = draft.split(whereSeparator: \.isNewline).joined(separator: " ")
             .trimmingCharacters(in: .whitespaces)
         // An empty title would leave nothing to find the file by.
-        if !title.isEmpty { file.title = title }
-        draft = file.title
+        if !title.isEmpty { recording.title = title }
+        draft = recording.title
     }
 }

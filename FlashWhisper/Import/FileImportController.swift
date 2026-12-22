@@ -8,8 +8,7 @@ import Observation
 import SwiftData
 import UniformTypeIdentifiers
 
-/// Transcribes imported audio and video files, one at a time, and saves each
-/// transcript as an `ImportedFile`.
+/// Transcribes new files and saved recordings one at a time.
 @Observable
 final class FileImportController {
     @Observable
@@ -35,10 +34,8 @@ final class FileImportController {
         /// that does not know it is an error. Otherwise it is the app-wide
         /// choice, and such a model detects the language.
         fileprivate(set) var requiresLanguage = false
-        /// Whether this transcribes the kept audio of a file imported
-        /// earlier, to replace its transcript. Its `id` is then that file's
-        /// `importID`, and `url` its kept audio.
-        fileprivate(set) var replacesTranscript = false
+        /// When set, use this recording's audio and replace only its transcript.
+        let replacement: (any SavedTranscript)?
         /// Seconds of the audio that are already transcribed and kept, when
         /// this carries on a paused transcription. 0 to start at the beginning.
         fileprivate(set) var startOffset: TimeInterval = 0
@@ -61,7 +58,8 @@ final class FileImportController {
 
         var name: String { url.lastPathComponent }
 
-        init(id: UUID = UUID(), url: URL, title: String? = nil) {
+        init(id: UUID = UUID(), url: URL, title: String? = nil, replacement: (any SavedTranscript)? = nil) {
+            self.replacement = replacement
             self.id = id
             self.url = url
             self.title = title ?? Self.title(fromFileName: url.deletingPathExtension().lastPathComponent)
@@ -163,6 +161,10 @@ final class FileImportController {
 
     func job(withID id: Job.ID) -> Job? { queue[id] }
 
+    func job(for recording: any SavedTranscript) -> Job? {
+        jobs.first { $0.replacement === recording }
+    }
+
     @ObservationIgnored private let speechModels: SpeechModelManager
     @ObservationIgnored private let speakers: SpeakerAnalysisController
     @ObservationIgnored private let modelContainer: ModelContainer
@@ -223,35 +225,26 @@ final class FileImportController {
         jobs.contains { $0.recordingFolder?.standardizedFileURL == folder.standardizedFileURL }
     }
 
-    /// Transcribes the kept audio of `file` again, with the model selected
-    /// now, and replaces its transcript once that has worked. Until then, and
-    /// if it fails or is cancelled, the file stays as it is.
-    /// - Parameter language: BCP-47 code of the spoken language, or `nil` to
-    ///   let the model detect it.
-    func retranscribe(_ file: ImportedFile, language: String?) {
-        let id = file.stableID
-        guard queue[id] == nil, let audioURL = ImportedAudioStore.url(forFileNamed: file.audioFileName) else { return }
-        // Its result would be for segments that are about to go.
-        speakers.cancel(file)
-        let job = Job(id: id, url: audioURL, title: file.title)
-        job.language = language
-        job.requiresLanguage = true
-        job.replacesTranscript = true
-        queue.append(job)
-        startWorkerIfNeeded()
+    /// A replacement stays in the queue across navigation. Its original
+    /// recording and transcript remain on disk until the new result is saved.
+    func retranscribe(_ recording: any SavedTranscript, language: String?) {
+        enqueueReplacement(recording, language: language, startOffset: 0)
     }
 
-    /// Carries on the paused transcription of `file` from where it stopped,
-    /// with the model selected now, and adds to the transcript it has.
-    func resume(_ file: ImportedFile) {
-        let id = file.stableID
-        guard let pausedAt = file.pausedAt, queue[id] == nil,
-              let audioURL = ImportedAudioStore.url(forFileNamed: file.audioFileName) else { return }
-        speakers.cancel(file)
-        let job = Job(id: id, url: audioURL, title: file.title)
-        job.language = file.pausedLanguage
-        job.replacesTranscript = true
-        job.startOffset = pausedAt
+    func resume(_ recording: any SavedTranscript) {
+        guard let pausedAt = recording.pausedAt else { return }
+        enqueueReplacement(recording, language: recording.pausedLanguage, startOffset: pausedAt)
+    }
+
+    private func enqueueReplacement(_ recording: any SavedTranscript, language: String?, startOffset: TimeInterval) {
+        guard job(for: recording) == nil, let url = recording.existingAudioURL else { return }
+        let id = (recording as? ImportedFile)?.stableID ?? UUID()
+        guard queue[id] == nil else { return }
+        speakers.cancel(recording)
+        let job = Job(id: id, url: url, title: recording.title, replacement: recording)
+        job.language = language
+        job.requiresLanguage = true
+        job.startOffset = startOffset
         queue.append(job)
         startWorkerIfNeeded()
     }
@@ -296,7 +289,7 @@ final class FileImportController {
         var storedName = ""
         do {
             let audioURL: URL
-            if job.replacesTranscript {
+            if job.replacement != nil {
                 // The audio is already kept. `storedName` stays empty, so
                 // nothing below deletes it.
                 audioURL = job.url
@@ -320,7 +313,7 @@ final class FileImportController {
             let context = modelContainer.mainContext
             // A paused transcription carries on with the audio it has not
             // heard yet; everything the model reports is relative to that.
-            let kept = job.startOffset > 0 ? try existingFile(of: job.id, in: context) : nil
+            let kept = job.startOffset > 0 ? job.replacement : nil
             let keptText = kept?.transcript ?? ""
             if let kept {
                 // Resuming goes straight back to where it was: the text so
@@ -340,8 +333,11 @@ final class FileImportController {
             }
             // While the samples are here: the file's page draws its
             // waveform at once instead of decoding the audio again.
-            Task.detached(priority: .utility) {
-                ImportedAudioStore.keepWaveform(of: samples, forAudioAt: audioURL)
+            // Dictations already store a waveform with the history entry.
+            if !(job.replacement is Dictation) {
+                Task.detached(priority: .utility) {
+                    ImportedAudioStore.keepWaveform(of: samples, forAudioAt: audioURL)
+                }
             }
 
             if kept == nil {
@@ -416,46 +412,60 @@ final class FileImportController {
                     + segments
                 transcriptionSeconds += kept.transcriptionSeconds
             }
-            let file: ImportedFile
-            if job.replacesTranscript {
-                // Deleted while its audio was being transcribed.
-                guard let existing = try existingFile(of: job.id, in: context) else {
-                    remove(job.id)
-                    return
-                }
-                existing.transcript = text
-                existing.segments = segments
-                existing.transcriptionSeconds = transcriptionSeconds
-                existing.pausedAt = pausedAt
-                existing.pausedLanguage = pausedAt == nil ? nil : job.language
-                // The speakers belonged to the old segments.
-                existing.speakerNames = [:]
-                file = existing
-            } else {
-                file = ImportedFile(
-                    importID: job.id,
-                    title: job.title,
-                    duration: audioSeconds,
-                    transcript: text,
-                    audioFileName: storedName,
-                    transcriptionSeconds: transcriptionSeconds,
-                    segments: segments
-                )
-                file.pausedAt = pausedAt
-                file.pausedLanguage = pausedAt == nil ? nil : job.language
-                context.insert(file)
-            }
-            // Only a resume keeps the earlier models. Starting over replaces them with the transcript.
+            // Only a resume keeps earlier model names.
             var names = kept?.transcriptionModelNames ?? []
             if let name = job.modelName, !names.contains(name), pausedAt != offset {
                 names.append(name)
             }
+            let file: any SavedTranscript
+            if let existing = job.replacement {
+                guard existing.modelContext != nil, !existing.isDeleted else {
+                    remove(job.id)
+                    return
+                }
+                if text.isEmpty, !existing.transcript.isEmpty {
+                    // A pause before the first complete segment has nothing to save.
+                    if pausedAt != nil {
+                        remove(job.id)
+                    } else {
+                        setState(.failed(String(localized: "No voice found. The previous transcript was kept.")), of: job)
+                    }
+                    return
+                }
+                file = existing
+            } else {
+                let imported = ImportedFile(
+                    importID: job.id, title: job.title, duration: audioSeconds, audioFileName: storedName
+                )
+                context.insert(imported)
+                file = imported
+            }
+            // Restore just this recording on failure, without rolling back
+            // unrelated changes in the shared context.
+            let previous = (file.transcript, file.segments, file.speakerNames, file.transcriptionModelNames,
+                            file.transcriptionSeconds, file.pausedAt, file.pausedLanguage)
+            file.transcript = text
+            file.segments = segments
+            file.speakerNames = [:]
             file.transcriptionModelNames = names.isEmpty ? nil : names
-            try context.save()
+            file.transcriptionSeconds = transcriptionSeconds
+            file.pausedAt = pausedAt
+            file.pausedLanguage = pausedAt == nil ? nil : job.language
+            do {
+                try context.save()
+            } catch {
+                if job.replacement == nil {
+                    context.delete(file)
+                } else {
+                    (file.transcript, file.segments, file.speakerNames, file.transcriptionModelNames,
+                     file.transcriptionSeconds, file.pausedAt, file.pausedLanguage) = previous
+                }
+                throw error
+            }
             // Carries on after the import is done; the detail screen shows it.
             // Not for a paused file: its segments are not all there yet.
             if pausedAt == nil {
-                if file.isMeeting {
+                if (file as? ImportedFile)?.isMeeting == true {
                     // A meeting is several people by nature, so it is always
                     // worked out who said what.
                     speakers.analyze(file)
@@ -476,12 +486,6 @@ final class FileImportController {
             ErrorLog.record(error, in: job.isMeeting ? "Meeting transcription" : "Import")
             setState(.failed(error.localizedDescription), of: job)
         }
-    }
-
-    /// The saved file a job transcribes again or carries on, if it still exists.
-    private func existingFile(of id: Job.ID, in context: ModelContext) throws -> ImportedFile? {
-        let id: UUID? = id
-        return try context.fetch(FetchDescriptor<ImportedFile>(predicate: #Predicate { $0.importID == id })).first
     }
 
     /// Parts of a transcript as one text, with spaces between them unless
