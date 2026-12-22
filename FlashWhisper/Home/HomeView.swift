@@ -26,30 +26,20 @@ private enum HomeEntry: Identifiable {
     }
 }
 
-/// The Home page: the dictation and import tiles, anything that needs
-/// attention, and everything transcribed so far, newest first. An imported
-/// file opens its detail screen in place of the list.
+/// The Home page: the running imports and everything transcribed so far, newest
+/// first. An imported file opens its detail screen in place of the list.
 ///
 /// The parts that change on their own, the running imports and the history,
 /// are views of their own, so that progress reports several times a second
 /// redraw only the rows they belong to.
 struct HomeView: View {
-    /// Opens Settings on the Models pane.
-    var onOpenModels: () -> Void
-
-    @Environment(FileImportController.self) private var importer
-    @Environment(AppNavigation.self) private var navigation
-
     /// The open item: the id of an import job, which its saved file keeps as
     /// `importID`, so the detail screen survives the job finishing.
     @State private var openID: UUID?
     /// The dictation whose detail screen is open.
     @State private var openDictation: Dictation?
-    @State private var isDropTargeted = false
-    @State private var pickerError: String?
 
     var body: some View {
-        @Bindable var navigation = navigation
         Group {
             if let openID {
                 HomeDetail(id: openID) {
@@ -63,37 +53,6 @@ struct HomeView: View {
                 list
             }
         }
-        .overlay {
-            if isDropTargeted {
-                RoundedRectangle(cornerRadius: 14)
-                    .strokeBorder(Color.accentColor, style: StrokeStyle(lineWidth: 2, dash: [8, 6]))
-                    .background(Color.accentColor.opacity(0.08), in: RoundedRectangle(cornerRadius: 14))
-                    .padding(10)
-                    .allowsHitTesting(false)
-            }
-        }
-        .dropDestination(for: URL.self) { urls, _ in
-            let dropped = urls.filter(\.isFileURL)
-            importer.enqueue(dropped)
-            return !dropped.isEmpty
-        } isTargeted: {
-            isDropTargeted = $0
-        }
-        .fileImporter(
-            isPresented: $navigation.isImportPickerPresented,
-            allowedContentTypes: FileImportController.contentTypes,
-            allowsMultipleSelection: true
-        ) { result in
-            switch result {
-            case .success(let urls):
-                pickerError = nil
-                importer.enqueue(urls)
-            case .failure(let error as CocoaError) where error.code == .userCancelled:
-                break
-            case .failure(let error):
-                pickerError = error.localizedDescription
-            }
-        }
     }
 
     private var list: some View {
@@ -101,27 +60,6 @@ struct HomeView: View {
             VStack(alignment: .leading, spacing: 20) {
                 Text("Home")
                     .font(.title2.weight(.semibold))
-
-                HStack(spacing: 12) {
-                    DictateTile()
-                    HomeTile(
-                        title: "Import Files",
-                        subtitle: "Audio or video, or drop it here",
-                        symbolName: "square.and.arrow.down.fill"
-                    ) {
-                        navigation.isImportPickerPresented = true
-                    } accessory: {
-                        Keycap(label: "⌘O")
-                    }
-                }
-
-                DictationNotices(onOpenModels: onOpenModels)
-
-                if let pickerError {
-                    Text(verbatim: pickerError)
-                        .font(.callout)
-                        .foregroundStyle(.red)
-                }
 
                 HomeImportJobs { openID = $0 }
                 HomeHistory { openID = $0 } onOpenDictation: { openDictation = $0 }
@@ -246,7 +184,7 @@ private struct HomeHistory: View {
 }
 
 #Preview {
-    HomeView {}
+    HomeView()
         .modelContainer(try! .inMemory())
         .environment(SpeechModelManager(engines: []))
         .environment(AppNavigation())

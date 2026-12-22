@@ -16,11 +16,30 @@ struct ContentView: View {
     @Environment(SpeechModelManager.self) private var speechModels
     @Environment(MeetingController.self) private var meetings
     @Environment(PermissionsModel.self) private var permissions
+    @Environment(FileImportController.self) private var importer
+
+    @State private var isDropTargeted = false
+    @State private var pickerError: String?
 
     var body: some View {
         @Bindable var navigation = navigation
         HStack(spacing: 0) {
             SidebarView()
+                // Not on the whole window: a page may have a file picker of its own.
+                .fileImporter(
+                    isPresented: $navigation.isImportPickerPresented,
+                    allowedContentTypes: FileImportController.contentTypes,
+                    allowsMultipleSelection: true
+                ) { result in
+                    switch result {
+                    case .success(let urls):
+                        importFiles(urls)
+                    case .failure(let error as CocoaError) where error.code == .userCancelled:
+                        break
+                    case .failure(let error):
+                        pickerError = error.localizedDescription
+                    }
+                }
 
             Rectangle()
                 .fill(.primary.opacity(0.08))
@@ -31,11 +50,29 @@ struct ContentView: View {
                 // Above every page, not only Home: dictation is broken
                 // wherever the user happens to be.
                 PermissionBar()
+                notices
                 detail
                     .frame(maxWidth: .infinity, maxHeight: .infinity)
             }
             .frame(maxWidth: .infinity, maxHeight: .infinity)
             .background(Color.contentBackground)
+        }
+        .overlay {
+            if isDropTargeted {
+                RoundedRectangle(cornerRadius: 14)
+                    .strokeBorder(Color.accentColor, style: StrokeStyle(lineWidth: 2, dash: [8, 6]))
+                    .background(Color.accentColor.opacity(0.08), in: RoundedRectangle(cornerRadius: 14))
+                    .padding(10)
+                    .allowsHitTesting(false)
+            }
+        }
+        .dropDestination(for: URL.self) { urls, _ in
+            let dropped = urls.filter(\.isFileURL)
+            guard !dropped.isEmpty else { return false }
+            importFiles(dropped)
+            return true
+        } isTargeted: {
+            isDropTargeted = $0
         }
         .ignoresSafeArea()
         .frame(minWidth: 860, minHeight: 640)
@@ -77,11 +114,30 @@ struct ContentView: View {
         }
     }
 
+    /// Queues the files and shows Home, where their progress is.
+    private func importFiles(_ urls: [URL]) {
+        pickerError = nil
+        importer.enqueue(urls)
+        navigation.selection = .home
+    }
+
+    /// Above every page, because dictating and importing work from each of them.
+    private var notices: some View {
+        Group {
+            DictationNotices { navigation.openSettings(.models) }
+            if let pickerError {
+                Notice(text: "\(pickerError)", symbolName: "xmark.octagon.fill", tint: .red)
+            }
+        }
+        .padding(.horizontal, 20)
+        .padding(.top, 10)
+    }
+
     @ViewBuilder
     private var detail: some View {
         switch navigation.selection {
         case .home:
-            HomeView { navigation.openSettings(.models) }
+            HomeView()
         case .meetings:
             MeetingsView()
         case .vocabulary:

@@ -18,7 +18,7 @@ final class AppNavigation {
 
     /// The settings pane showing in the sheet, or `nil` while it is closed.
     var settingsPane: SettingsPane?
-    /// Whether Home's file picker is open.
+    /// Whether the file picker for imports is open.
     var isImportPickerPresented = false
 
     init() {
@@ -32,10 +32,9 @@ final class AppNavigation {
             .flatMap(SettingsPane.init(rawValue:)) ?? .models
     }
 
-    /// Goes to Home and opens its file picker.
+    /// Opens the file picker, over whichever page is showing.
     func importFiles() {
         settingsPane = nil
-        selection = .home
         isImportPickerPresented = true
     }
 }
