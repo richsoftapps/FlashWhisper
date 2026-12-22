@@ -23,7 +23,8 @@ nonisolated struct HaasEngine: TranscriptionEngine {
             summary: String(localized: "Japanese only"),
             downloadSize: HaasEngine.files.reduce(0) { $0 + $1.size },
             languages: ["ja"],
-            staysLoaded: true
+            staysLoaded: true,
+            usesVocabulary: true
         ),
     ]
 

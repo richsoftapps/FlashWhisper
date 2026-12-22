@@ -143,12 +143,9 @@ private actor WhisperKitTranscriber: Transcriber {
         // Guards against repeated or made-up text on silence (Whisper defaults).
         decoding.compressionRatioThreshold = 2.4
         decoding.noSpeechThreshold = 0.6
-        if !options.vocabulary.isEmpty, let tokenizer = kit.tokenizer {
-            // Whisper has no word list; a prompt of the words nudges spelling.
-            decoding.promptTokens = tokenizer
-                .encode(text: " " + options.vocabulary.joined(separator: ", "))
-                .filter { $0 < tokenizer.specialTokens.specialTokenBegin }
-        }
+        // The vocabulary is left out. Whisper has no word list, and a prompt
+        // of the words did harm (2026-12): 14 of 29 words right instead of
+        // 13, at less than half the speed, and whole sentences went missing.
 
         let results = try await kit.transcribe(
             audioArray: samples,

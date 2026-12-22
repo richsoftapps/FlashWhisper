@@ -10,6 +10,7 @@ import UniformTypeIdentifiers
 /// The Vocabulary page: words the model should know, and text replacements.
 struct VocabularyView: View {
     @Environment(\.modelContext) private var modelContext
+    @Environment(SpeechModelManager.self) private var speechModels
     @Query(sort: \VocabularyWord.createdAt, order: .reverse) private var words: [VocabularyWord]
 
     @State private var input = ""
@@ -30,6 +31,14 @@ struct VocabularyView: View {
             inputField
                 .padding(.horizontal, 24)
                 .padding(.top, 18)
+            if let model = speechModels.selectedModel, !model.usesVocabulary {
+                Text("\(model.name) can’t listen for your words. It still applies replacements, and writes words like “FlashWhisper” without extra spaces.")
+                    .font(.caption)
+                    .foregroundStyle(.secondary)
+                    .fixedSize(horizontal: false, vertical: true)
+                    .padding(.horizontal, 40)
+                    .padding(.top, 8)
+            }
             if let importError {
                 Text(verbatim: importError)
                     .font(.callout)
@@ -67,7 +76,7 @@ struct VocabularyView: View {
             .buttonStyle(.plain)
             .accessibilityLabel("About vocabulary")
             .appPopover(isPresented: $showsInfo) {
-                Text("Words help every model recognize names and terms you use. A word that sounds very different from how it is spelled may still need a replacement. Replacements swap one piece of text for another after transcription.")
+                Text("Words help every model except Whisper recognize names and terms you use. A word that sounds very different from how it is spelled may still need a replacement. Replacements swap one piece of text for another after transcription.")
                     .font(.callout)
                     .frame(width: 280, alignment: .leading)
                     .fixedSize(horizontal: false, vertical: true)

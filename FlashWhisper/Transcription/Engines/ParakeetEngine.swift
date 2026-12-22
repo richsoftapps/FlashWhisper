@@ -25,7 +25,8 @@ nonisolated struct ParakeetEngine: TranscriptionEngine {
             summary: String(localized: "25 European languages, fastest"),
             downloadSize: (ParakeetEngine.files + ParakeetEngine.spotterFiles).reduce(0) { $0 + $1.size },
             languages: ParakeetEngine.languages,
-            staysLoaded: true
+            staysLoaded: true,
+            usesVocabulary: true
         ),
     ]
 

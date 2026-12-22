@@ -21,7 +21,8 @@ nonisolated struct GigaAMEngine: TranscriptionEngine {
             summary: String(localized: "Russian and English"),
             downloadSize: (GigaAMEngine.encoderFiles + GigaAMEngine.decoderFiles).reduce(0) { $0 + $1.size },
             languages: ["ru", "en"],
-            staysLoaded: true
+            staysLoaded: true,
+            usesVocabulary: true
         ),
     ]
 
