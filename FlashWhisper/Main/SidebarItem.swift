@@ -35,20 +35,11 @@ enum SidebarItem: String, CaseIterable, Identifiable {
 
     var symbolName: String {
         switch self {
-        case .home: "house.fill"
-        case .meetings: "doc.text.fill"
-        case .vocabulary: "book.closed.fill"
+        case .home: "house"
+        case .meetings: "person.2"
+        case .vocabulary: "book.closed"
         case .help: "questionmark.circle"
         case .whatsNew: "gift"
-        }
-    }
-
-    /// Icon plate color for primary items.
-    var tint: Color {
-        switch self {
-        case .home: .orange
-        case .meetings: .purple
-        default: .blue
         }
     }
 

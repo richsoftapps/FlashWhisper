@@ -18,10 +18,12 @@ struct HomeView: View {
     // Kept here so that they are the same after a detail screen closes.
     @State private var opened: OpenedRecording?
     @State private var search = ""
+    @State private var selection = RecordingSelection()
+    @State private var filter = RecordingFilter.all
     /// Whether the list has moved under the header.
     @State private var isScrolled = false
-    @State private var scrollBarWidth: CGFloat = 0
     @State private var selectedDay: Date?
+    @State private var showsCalendar = false
     @State private var today = Calendar.current.startOfDay(for: .now)
     @AppStorage(SettingsKey.showsSilentRecordings) private var showsSilent = false
 
@@ -35,6 +37,12 @@ struct HomeView: View {
                 list
             }
         }
+        // One without text can be cleaned up while it is open.
+        .onReceive(NotificationCenter.default.publisher(for: ModelContext.didSave)) { _ in
+            if case .dictation(let dictation) = opened, dictation.isDeleted || dictation.modelContext == nil {
+                opened = nil
+            }
+        }
         // The window can stay open past midnight.
         .onReceive(NotificationCenter.default.publisher(for: .NSCalendarDayChanged).receive(on: RunLoop.main)) { _ in
             today = Calendar.current.startOfDay(for: .now)
@@ -44,33 +52,32 @@ struct HomeView: View {
     private var list: some View {
         VStack(spacing: 0) {
             // Stays in place, so search and the calendar are always in reach.
-            HStack(spacing: 8) {
-                Text("Home")
-                    .font(.title2.weight(.semibold))
-                Spacer(minLength: 12)
-                SearchField(prompt: "Search recordings", text: $search)
-                CalendarButton(selectedDay: $selectedDay, today: today)
-                optionsMenu
+            if selection.isActive {
+                SelectionHeader(selection: selection)
+            } else {
+                PageHeader(title: "Home") {
+                    // How to dictate, which is what the app is mostly for and is
+                    // done from other apps, so it is not among the buttons.
+                    DictationHint()
+                } actions: {
+                    HomeActions()
+                    optionsMenu
+                    SearchField(prompt: "Search recordings", text: $search)
+                }
             }
-            .padding(.horizontal, 28)
-            .padding(.top, 28)
-            .padding(.bottom, 14)
-            .frame(maxWidth: 720)
-            .frame(maxWidth: .infinity)
-            // In line with the list, which a scroll bar that is always shown makes narrower.
-            .padding(.trailing, scrollBarWidth)
 
-            Divider().opacity(isScrolled ? 1 : 0)
+            Divider().opacity(isScrolled ? 1 : 0).zIndex(1)
 
             ScrollView {
                 VStack(alignment: .leading, spacing: 20) {
-                    HomeActions()
-
                     HomeImportJobs { opened = .file($0) }
-                    HomeHistory(search: search, selectedDay: $selectedDay, today: today) { opened = $0 }
+                    HomeHistory(
+                        search: search, filter: $filter, selectedDay: $selectedDay, today: today,
+                        selection: selection
+                    ) { opened = $0 }
                 }
                 .padding(.horizontal, 28)
-                .padding(.top, 6)
+                .padding(.top, 20)
                 .padding(.bottom, 28)
                 .frame(maxWidth: 720, alignment: .leading)
                 .frame(maxWidth: .infinity)
@@ -78,30 +85,34 @@ struct HomeView: View {
             .onScrollGeometryChange(for: Bool.self) { $0.contentOffset.y > 1 } action: { _, scrolled in
                 isScrolled = scrolled
             }
-            .onScrollGeometryChange(for: CGFloat.self) {
-                max(0, $0.containerSize.width - $0.contentSize.width)
-            } action: { _, width in
-                scrollBarWidth = width
-            }
         }
     }
 
     private var optionsMenu: some View {
         Menu {
+            Picker("Show", selection: $filter) {
+                ForEach(RecordingFilter.allCases) { Text($0.title).tag($0) }
+            }
+            .pickerStyle(.inline)
+            Button("Choose a Day…") { showsCalendar = true }
+            Divider()
             Toggle("Show Recordings Without Speech", isOn: $showsSilent)
+            Divider()
+            Button("Select Recordings") { selection.begin() }
+                .disabled(selection.entries.isEmpty)
         } label: {
-            Image(systemName: "ellipsis")
-                .foregroundStyle(.secondary)
-                .frame(width: 26, height: 26)
-                .background(.primary.opacity(0.06), in: Circle())
-                .contentShape(Circle())
+            Image(systemName: "line.3.horizontal.decrease")
+                .headerIcon()
         }
         .menuStyle(.button)
         .buttonStyle(.plain)
         .menuIndicator(.hidden)
         .fixedSize()
-        .help("List options")
+        .help("Choose what to list")
         .accessibilityLabel("List options")
+        .popover(isPresented: $showsCalendar, arrowEdge: .bottom) {
+            CalendarPopover(selectedDay: $selectedDay, today: today) { showsCalendar = false }
+        }
     }
 }
 

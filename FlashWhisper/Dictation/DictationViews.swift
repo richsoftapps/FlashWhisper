@@ -3,6 +3,7 @@
 //  FlashWhisper
 //
 
+import SwiftData
 import SwiftUI
 
 /// How to dictate, and what is happening while a dictation runs. It is not a
@@ -17,16 +18,14 @@ struct DictationHint: View {
         switch dictation.phase {
         case .idle:
             Button { navigation.openSettings(.shortcuts) } label: {
-                HStack(spacing: 6) {
+                Group {
                     if let primary = shortcuts.primary {
-                        Text(primary.isHeld ? "Hold" : "Press")
-                        ShortcutKeycaps(shortcut: primary.shortcut)
-                        Text("in any app to dictate")
+                        let key = primary.shortcut.label
+                        Text(primary.isHeld ? "Hold \(key) to dictate" : "Press \(key) to dictate")
                     } else {
-                        Text("Set a shortcut to dictate in any app")
+                        Text("Set a shortcut to dictate")
                     }
                 }
-                .font(.callout)
                 .contentShape(Rectangle())
             }
             .buttonStyle(.plain)
@@ -37,26 +36,25 @@ struct DictationHint: View {
                     Label("No microphone signal", systemImage: "mic.slash")
                 } else {
                     Waveform(levels: dictation.levels, color: .accentColor)
-                        .frame(width: 72, height: 22)
+                        .frame(width: 72, height: 18)
                     Text("Dictating…")
                 }
                 Button("Finish") { dictation.finish() }
                     .controlSize(.small)
             }
-            .font(.callout)
+            .frame(height: 20)
         case .transcribing:
-            HStack(spacing: 8) {
-                ProgressView().controlSize(.small)
+            HStack(spacing: 6) {
+                ProgressView().controlSize(.mini)
                 Text("Transcribing…")
             }
-            .font(.callout)
         }
     }
 
     private var help: LocalizedStringKey {
         switch shortcuts.primary {
-        case (_, true)?: "Release it to insert the text at the cursor. Click to change the shortcut."
-        case (_, false)?: "Press it again to insert the text at the cursor. Click to change the shortcut."
+        case (_, true)?: "Works in any app. Release it to insert the text at the cursor. Click to change the shortcut."
+        case (_, false)?: "Works in any app. Press it again to insert the text at the cursor. Click to change the shortcut."
         case nil: "No shortcut starts a dictation. Click to set one."
         }
     }
@@ -83,6 +81,19 @@ struct DictationNotices: View {
         if let error = dictation.lastError {
             Notice(text: LocalizedStringKey(error), symbolName: "xmark.octagon.fill", tint: .red)
         }
+        if let microphone = dictation.silentMicrophone {
+            Notice(
+                text: "No sound came from \(microphone). Check that it is not muted, or choose another microphone.",
+                symbolName: "mic.slash.fill", tint: .orange
+            ) {
+                Menu("Change Microphone") {
+                    MicrophoneOptions()
+                        .pickerStyle(.inline)
+                        .labelsHidden()
+                }
+                .fixedSize()
+            }
+        }
         if dictation.lastTextIsOnClipboard {
             Notice(
                 text: "The text was copied instead of inserted, because FlashWhisper does not have Accessibility access. Press ⌘V to paste it.",
@@ -93,34 +104,28 @@ struct DictationNotices: View {
 }
 
 /// One past dictation: the start of its text, the app it went into and
-/// how long it is, after the time. Clicking it opens the whole dictation.
+/// how long it is. Clicking it opens the whole dictation.
 struct DictationRow: View {
     let dictation: Dictation
     var onOpen: () -> Void
     var onDelete: () -> Void
 
     @Environment(\.recordingSearchTerm) private var searchTerm
-    @State private var isHovered = false
 
     var body: some View {
-        HStack(spacing: 12) {
-            // Keep the playback and copy buttons outside the detail link.
-            RecordingLink(date: dictation.createdAt, action: onOpen) {
-                VStack(alignment: .leading, spacing: 4) {
-                    if dictation.text.isEmpty {
-                        Text("No voice found in recording")
-                            .italic()
-                            .foregroundStyle(.secondary)
-                    } else {
-                        // A long dictation is read on its own screen.
-                        Text(RecordingSnippet.make(dictation.text, matching: searchTerm))
-                            .lineLimit(2)
-                            .multilineTextAlignment(.leading)
-                    }
-                    DictationMeta(dictation: dictation, showsDate: false)
-                }
+        RecordingRow(id: dictation.persistentModelID, date: dictation.createdAt, onOpen: onOpen) {
+            if dictation.text.isEmpty {
+                Text("No voice found in recording")
+                    .italic()
+                    .foregroundStyle(.secondary)
+            } else {
+                // A long dictation is read on its own screen.
+                Text(RecordingSnippet.make(dictation.text, matching: searchTerm))
+                    .lineLimit(2)
+                    .multilineTextAlignment(.leading)
             }
-
+            DictationMeta(dictation: dictation, showsDate: false)
+        } actions: { isHovered in
             RecordingPlayButton(
                 url: DictationAudioStore.url(forFileNamed: dictation.audioFileName),
                 duration: dictation.duration,
@@ -130,22 +135,22 @@ struct DictationRow: View {
                 CopyButton { dictation.textWithSpeakers }
                     .shownOnHover(isHovered)
             }
+        } menuItems: {
+            menuItems
         }
-        .padding(.horizontal, 16)
-        .padding(.vertical, 10)
-        .background(.primary.opacity(isHovered ? 0.04 : 0))
-        .onHover { isHovered = $0 }
-        .contextMenu {
-            Button("Open", action: onOpen)
-            if !dictation.text.isEmpty {
-                Button("Copy") {
-                    NSPasteboard.general.clearContents()
-                    NSPasteboard.general.setString(dictation.textWithSpeakers, forType: .string)
-                }
+    }
+
+    @ViewBuilder
+    private var menuItems: some View {
+        Button("Open", action: onOpen)
+        if !dictation.text.isEmpty {
+            Button("Copy") {
+                NSPasteboard.general.clearContents()
+                NSPasteboard.general.setString(dictation.textWithSpeakers, forType: .string)
             }
-            Divider()
-            Button("Delete", role: .destructive, action: onDelete)
         }
+        Divider()
+        Button("Delete…", role: .destructive, action: onDelete)
     }
 }
 

@@ -14,6 +14,7 @@ struct MeetingsView: View {
     /// The open meeting: the id of its import job, which its saved file keeps.
     @State private var openID: UUID?
     @State private var search = ""
+    @State private var selection = RecordingSelection()
 
     var body: some View {
         if let openID {
@@ -21,39 +22,45 @@ struct MeetingsView: View {
                 self.openID = nil
             }
         } else {
-            ScrollView {
-                VStack(alignment: .leading, spacing: 20) {
-                    HStack(alignment: .firstTextBaseline) {
-                        Text("Meetings")
-                            .font(.title2.weight(.semibold))
-                        Spacer()
+            VStack(spacing: 0) {
+                if selection.isActive {
+                    SelectionHeader(selection: selection)
+                } else {
+                    PageHeader(title: "Meetings") {
+                        Text("Who said what, written down")
+                    } actions: {
                         SearchField(prompt: "Search meetings", text: $search)
                     }
+                }
+                ScrollView {
+                    VStack(alignment: .leading, spacing: 20) {
+                        MeetingRecorderCard { openID = $0 }
 
-                    MeetingRecorderCard { openID = $0 }
-
-                    let jobs = importer.jobs.filter(\.isMeeting)
-                    if !jobs.isEmpty {
-                        VStack(spacing: 10) {
-                            ForEach(jobs) { job in
-                                ImportJobRow(job: job) {
-                                    openID = job.id
-                                } onPause: {
-                                    importer.pause(job.id)
-                                } onRetry: {
-                                    importer.retry(job.id)
-                                } onRemove: {
-                                    importer.remove(job.id)
+                        let jobs = importer.jobs.filter(\.isMeeting)
+                        if !jobs.isEmpty {
+                            VStack(spacing: 10) {
+                                ForEach(jobs) { job in
+                                    ImportJobRow(job: job) {
+                                        openID = job.id
+                                    } onPause: {
+                                        importer.pause(job.id)
+                                    } onRetry: {
+                                        importer.retry(job.id)
+                                    } onRemove: {
+                                        importer.remove(job.id)
+                                    }
                                 }
                             }
                         }
-                    }
 
-                    MeetingHistory(search: search) { openID = $0 }
+                        MeetingHistory(search: search, selection: selection) { openID = $0 }
+                    }
+                    .padding(.horizontal, 28)
+                    .padding(.top, 20)
+                    .padding(.bottom, 28)
+                    .frame(maxWidth: 720, alignment: .leading)
+                    .frame(maxWidth: .infinity)
                 }
-                .padding(28)
-                .frame(maxWidth: 720, alignment: .leading)
-                .frame(maxWidth: .infinity)
             }
         }
     }
@@ -400,14 +407,16 @@ private struct MeetingWaveform: View {
 /// Meetings recorded before, newest first, a day at a time.
 private struct MeetingHistory: View {
     let search: String
+    let selection: RecordingSelection
     var onOpen: (UUID) -> Void
 
-    @Environment(\.modelContext) private var modelContext
-    @Environment(SpeakerAnalysisController.self) private var speakers
+    /// All rows share one player.
+    @State private var player = ImportedAudioPlayer()
     @Query private var files: [ImportedFile]
 
-    init(search: String, onOpen: @escaping (UUID) -> Void) {
+    init(search: String, selection: RecordingSelection, onOpen: @escaping (UUID) -> Void) {
         self.search = search
+        self.selection = selection
         self.onOpen = onOpen
         let prefix = ImportedAudioStore.meetingPrefix
         _files = Query(
@@ -453,31 +462,21 @@ private struct MeetingHistory: View {
                     .foregroundStyle(.secondary)
                     .padding(.vertical, 8)
             }
-            LazyVStack(alignment: .leading, spacing: 18) {
+            LazyVStack(alignment: .leading, spacing: 28) {
                 ForEach(days, id: \.day) { day in
                     VStack(alignment: .leading, spacing: 8) {
-                        Text(verbatim: Self.heading(for: day.day))
-                            .font(.callout.weight(.semibold))
-                            .foregroundStyle(.secondary)
-                            .padding(.leading, 4)
-                        VStack(spacing: 0) {
-                            ForEach(day.files) { file in
-                                if file.persistentModelID != day.files.first?.persistentModelID {
-                                    Divider().padding(.leading, 86)
-                                }
-                                MeetingRow(file: file) {
-                                    onOpen(file.stableID)
-                                } onDelete: {
-                                    speakers.cancel(file)
-                                    ImportedAudioStore.delete(fileNamed: file.audioFileName)
-                                    modelContext.delete(file)
-                                }
-                            }
+                        RecordingDayTitle(title: Self.heading(for: day.day))
+                        RecordingEntryList(entries: day.files.map(RecordingEntry.file)) { opened in
+                            if case .file(let id) = opened { onOpen(id) }
                         }
-                        .cardBackground()
                     }
                 }
             }
+            .selectable(days.flatMap(\.files).map(RecordingEntry.file), with: selection)
+            .environment(player)
+            .environment(\.recordingSearchTerm, search.trimmingCharacters(in: .whitespaces))
+            .onChange(of: search) { player.unload() }
+            .onDisappear { player.unload() }
         }
     }
 
@@ -486,83 +485,6 @@ private struct MeetingHistory: View {
         if Calendar.current.isDateInToday(day) { return String(localized: "Today") }
         if Calendar.current.isDateInYesterday(day) { return String(localized: "Yesterday") }
         return day.formatted(.dateTime.weekday(.wide).month(.wide).day())
-    }
-}
-
-/// One meeting: when, what it was called, how long, and how many spoke.
-private struct MeetingRow: View {
-    let file: ImportedFile
-    var onOpen: () -> Void
-    var onDelete: () -> Void
-
-    @State private var isHovered = false
-
-    var body: some View {
-        Button(action: onOpen) {
-            HStack(alignment: .firstTextBaseline, spacing: 12) {
-                Text(file.importedAt, format: .dateTime.hour().minute())
-                    .font(.callout)
-                    .monospacedDigit()
-                    .foregroundStyle(.secondary)
-                    .frame(width: 58, alignment: .leading)
-                VStack(alignment: .leading, spacing: 4) {
-                    Text(verbatim: file.title)
-                        .fontWeight(.semibold)
-                        .lineLimit(1)
-                    if file.transcript.isEmpty {
-                        Text(file.pausedAt == nil ? "No voice found in recording" : "Transcription paused")
-                            .italic()
-                            .foregroundStyle(.secondary)
-                    } else {
-                        // One line is shown; an hour of text is not laid out for it.
-                        Text(verbatim: String(file.transcript.prefix(200)))
-                            .lineLimit(1)
-                            .foregroundStyle(.secondary)
-                    }
-                    HStack(spacing: 6) {
-                        Label {
-                            Text(
-                                Duration.seconds(file.duration.rounded()),
-                                format: .units(allowed: [.hours, .minutes, .seconds], width: .narrow, maximumUnitCount: 2)
-                            )
-                        } icon: {
-                            Image(systemName: "clock")
-                        }
-                        let speakerCount = Set(file.segments.compactMap(\.speaker)).count
-                        if speakerCount > 0 {
-                            Text(verbatim: "·").foregroundStyle(.tertiary)
-                            Label("\(speakerCount) speakers", systemImage: "person.2")
-                        }
-                    }
-                    .font(.caption)
-                    .foregroundStyle(.secondary)
-                    .labelStyle(.titleAndIcon)
-                }
-                Spacer(minLength: 8)
-                Image(systemName: "chevron.right")
-                    .font(.caption.weight(.semibold))
-                    .foregroundStyle(.tertiary)
-                    .opacity(isHovered ? 1 : 0)
-            }
-            .padding(.horizontal, 16)
-            .padding(.vertical, 12)
-            .frame(maxWidth: .infinity, alignment: .leading)
-            .background(.primary.opacity(isHovered ? 0.04 : 0))
-            .contentShape(Rectangle())
-        }
-        .buttonStyle(.plain)
-        .onHover { isHovered = $0 }
-        .contextMenu {
-            Button("Open", action: onOpen)
-            if !file.transcript.isEmpty {
-                Button("Copy Transcript") {
-                    NSPasteboard.general.clearContents()
-                    NSPasteboard.general.setString(file.transcript, forType: .string)
-                }
-            }
-            Divider()
-            Button("Delete", role: .destructive, action: onDelete)
-        }
     }
 }
 

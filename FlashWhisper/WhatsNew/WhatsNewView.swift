@@ -70,21 +70,25 @@ extension Release {
 /// The What's New page: release notes, newest first.
 struct WhatsNewView: View {
     var body: some View {
-        ScrollView {
-            VStack(alignment: .leading, spacing: 0) {
-                Text("What's New")
-                    .font(.title2.weight(.semibold))
-                    .padding(.bottom, 20)
-                ForEach(Release.all) { release in
-                    Divider()
-                    ReleaseView(release: release)
-                        .padding(.vertical, 20)
-                }
+        VStack(spacing: 0) {
+            PageHeader(title: "What's New") {
+                Text("Release notes")
             }
-            .frame(maxWidth: 620, alignment: .leading)
-            .padding(.horizontal, 40)
-            .padding(.vertical, 28)
-            .frame(maxWidth: .infinity, alignment: .leading)
+            ScrollView {
+                VStack(alignment: .leading, spacing: 0) {
+                    ForEach(Release.all) { release in
+                        if release.id != Release.all.first?.id {
+                            Divider()
+                        }
+                        ReleaseView(release: release)
+                            .padding(.vertical, 20)
+                    }
+                }
+                .frame(maxWidth: 620, alignment: .leading)
+                .padding(.horizontal, 28)
+                .padding(.bottom, 28)
+                .frame(maxWidth: .infinity, alignment: .leading)
+            }
         }
     }
 }

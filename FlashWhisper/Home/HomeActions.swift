@@ -5,27 +5,40 @@
 
 import SwiftUI
 
-/// The strip at the top of Home: how to dictate, which is done from other
-/// apps, and the buttons for what is done from here.
+/// The end of Home's header: importing, and while a recording runs, started
+/// from the File menu or with its shortcut, the button that stops it.
 struct HomeActions: View {
     @Environment(AppNavigation.self) private var navigation
+    @Environment(VoiceRecordingController.self) private var recording
 
     var body: some View {
         HStack(spacing: 8) {
-            DictationHint()
-            Spacer(minLength: 12)
-            RecordButton()
             Button { navigation.importFiles() } label: {
-                Label("Import", systemImage: "square.and.arrow.down")
+                Image(systemName: "square.and.arrow.down")
+                    .headerIcon()
             }
+            .buttonStyle(.plain)
             .help("Import audio or video files (⌘O). You can also drop them on the window.")
+            .accessibilityLabel("Import")
+            if recording.phase != .idle {
+                RecordButton()
+                    .controlSize(.large)
+            }
         }
-        .controlSize(.large)
         .lineLimit(1)
-        .padding(.leading, 16)
-        .padding(.trailing, 12)
-        .padding(.vertical, 10)
-        .cardBackground()
+        .fixedSize()
+    }
+}
+
+extension View {
+    /// The round, faintly filled look of an icon button in a page's header,
+    /// as tall as the search field next to it.
+    func headerIcon(isHovered: Bool = false) -> some View {
+        font(.system(size: 15, weight: .medium))
+            .foregroundStyle(isHovered ? .primary : .secondary)
+            .frame(width: SearchField.height, height: SearchField.height)
+            .background(.primary.opacity(0.06), in: Circle())
+            .contentShape(Circle())
     }
 }
 

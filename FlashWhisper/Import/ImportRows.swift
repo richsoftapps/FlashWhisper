@@ -3,6 +3,7 @@
 //  FlashWhisper
 //
 
+import SwiftData
 import SwiftUI
 
 // MARK: - Rows
@@ -80,79 +81,39 @@ struct ImportJobRow: View {
 }
 
 /// A finished import, laid out like a dictation's row so the two read as one
-/// list, with its title on top: the start of its text, then an icon and a
-/// name for where it came from and how long it is.
+/// list: its title, unless that is only the date, the start of its text, then
+/// what kind it is and how long.
 struct ImportedFileRow: View {
     let file: ImportedFile
     var onOpen: () -> Void
     var onDelete: () -> Void
 
     @Environment(\.recordingSearchTerm) private var searchTerm
-    @State private var isHovered = false
 
     var body: some View {
         let isNamedByDate = file.isNamedByDate
-        HStack(spacing: 12) {
-            // Keep the playback and copy buttons outside the detail link.
-            RecordingLink(date: file.importedAt, action: onOpen) {
-                VStack(alignment: .leading, spacing: 4) {
-                    // "Meeting, Dec 22, 2026 at 4:18 PM" only repeats the rest of the row.
-                    if !isNamedByDate {
-                        Text(verbatim: file.title)
-                            .fontWeight(.semibold)
-                            .lineLimit(1)
-                            .truncationMode(.middle)
-                    }
-                    if file.transcript.isEmpty {
-                        Text(file.pausedAt == nil ? "No voice found in recording" : "Transcription paused")
-                            .italic()
-                            .foregroundStyle(.secondary)
-                    } else {
-                        Text(RecordingSnippet.make(file.transcript, matching: searchTerm))
-                            .lineLimit(2)
-                            .multilineTextAlignment(.leading)
-                    }
-                    HStack(spacing: 6) {
-                        // Like a dictation's row: an icon and a name for
-                        // where it came from, and how long. A meeting, a
-                        // recording and an imported file are told apart here.
-                        if file.isMeeting {
-                            Label("Meeting", systemImage: "person.2.fill")
-                                .labelStyle(RecordingKindLabelStyle())
-                                .foregroundStyle(.tint)
-                        } else if isNamedByDate {
-                            Label("Recording", systemImage: "mic.fill")
-                                .labelStyle(RecordingKindLabelStyle())
-                        } else {
-                            Label("File", systemImage: "doc.fill")
-                                .labelStyle(RecordingKindLabelStyle())
-                        }
-                        Group {
-                            Text(verbatim: "·").foregroundStyle(.tertiary)
-                            Text(
-                                Duration.seconds(file.duration.rounded()),
-                                format: .units(allowed: [.hours, .minutes, .seconds], width: .narrow, maximumUnitCount: 2)
-                            )
-                            if file.isMeeting {
-                                let speakerCount = Set(file.segments.compactMap(\.speaker)).count
-                                if speakerCount > 0 {
-                                    Text(verbatim: "·").foregroundStyle(.tertiary)
-                                    Text("\(speakerCount) speakers")
-                                }
-                            }
-                            if file.pausedAt != nil {
-                                Text(verbatim: "·").foregroundStyle(.tertiary)
-                                Label("Paused", systemImage: "pause.circle.fill")
-                                    .foregroundStyle(.orange)
-                            }
-                        }
-                    }
-                    .font(.subheadline)
-                    .foregroundStyle(.secondary)
+        RecordingRow(id: file.persistentModelID, date: file.importedAt, onOpen: onOpen) {
+            // "Meeting, Dec 22, 2026 at 4:18 PM" only repeats the rest of
+            // the row, so the text stands in for it.
+            if !isNamedByDate {
+                Text(RecordingSnippet.title(file.title, matching: searchTerm))
+                    .fontWeight(.semibold)
                     .lineLimit(1)
-                }
+                    .truncationMode(.middle)
             }
-
+            if file.transcript.isEmpty {
+                Text(file.pausedAt == nil ? "No voice found in recording" : "Transcription paused")
+                    .italic()
+                    .foregroundStyle(.secondary)
+            } else {
+                // Under a title of its own the text comes second.
+                Text(RecordingSnippet.make(file.transcript, matching: searchTerm))
+                    .foregroundStyle(isNamedByDate ? .primary : .secondary)
+                    .lineLimit(2)
+                    .multilineTextAlignment(.leading)
+            }
+            meta(isNamedByDate: isNamedByDate)
+        } actions: { isHovered in
             RecordingPlayButton(
                 url: ImportedAudioStore.url(forFileNamed: file.audioFileName),
                 duration: file.duration,
@@ -162,41 +123,58 @@ struct ImportedFileRow: View {
                 CopyButton(text: copyText)
                     .shownOnHover(isHovered)
             }
+        } menuItems: {
+            menuItems
         }
-        .padding(.horizontal, 16)
-        .padding(.vertical, 10)
-        // Stands in for a chevron: the row lights up as something to click.
-        .background(.primary.opacity(isHovered ? 0.04 : 0))
-        .onHover { isHovered = $0 }
-        .contextMenu {
-            Button("Open", action: onOpen)
-            if !file.transcript.isEmpty {
-                Button("Copy") {
-                    NSPasteboard.general.clearContents()
-                    NSPasteboard.general.setString(copyText(), forType: .string)
+    }
+
+    /// What kind of recording it is, how long, and how many spoke.
+    private func meta(isNamedByDate: Bool) -> some View {
+        HStack(spacing: 6) {
+            Image(systemName: file.isMeeting ? "person.2.fill" : isNamedByDate ? "mic.fill" : "doc.fill")
+                .font(.caption)
+                .accessibilityHidden(true)
+            Text(file.isMeeting ? "Meeting" : isNamedByDate ? "Recording" : "File")
+            Text(verbatim: "·").foregroundStyle(.tertiary)
+            Text(
+                Duration.seconds(file.duration.rounded()),
+                format: .units(allowed: [.hours, .minutes, .seconds], width: .narrow, maximumUnitCount: 2)
+            )
+            if file.isMeeting {
+                let speakerCount = Set(file.segments.compactMap(\.speaker)).count
+                if speakerCount > 1 {
+                    Text(verbatim: "·").foregroundStyle(.tertiary)
+                    Text("\(speakerCount) speakers")
                 }
             }
-            Divider()
-            Button("Delete", role: .destructive, action: onDelete)
+            if file.pausedAt != nil {
+                Text(verbatim: "·").foregroundStyle(.tertiary)
+                Label("Paused", systemImage: "pause.circle.fill")
+                    .foregroundStyle(.orange)
+            }
         }
+        .font(.subheadline)
+        .foregroundStyle(.secondary)
+        .lineLimit(1)
+    }
+
+    @ViewBuilder
+    private var menuItems: some View {
+        Button("Open", action: onOpen)
+        if !file.transcript.isEmpty {
+            Button("Copy") {
+                NSPasteboard.general.clearContents()
+                NSPasteboard.general.setString(copyText(), forType: .string)
+            }
+        }
+        Divider()
+        Button("Delete…", role: .destructive, action: onDelete)
     }
 
 
     /// The same text as Copy on the detail screen, speaker names included.
     private func copyText() -> String {
         ImportDetailView.fullText(of: file, segments: file.segments)
-    }
-}
-
-/// The kind of a recording in its row: a small icon close to its name.
-struct RecordingKindLabelStyle: LabelStyle {
-    func makeBody(configuration: Configuration) -> some View {
-        HStack(spacing: 4) {
-            configuration.icon
-                .font(.caption)
-                .frame(width: 16)
-            configuration.title
-        }
     }
 }
 

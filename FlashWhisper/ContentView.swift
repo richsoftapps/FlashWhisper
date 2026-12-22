@@ -11,6 +11,7 @@ import SwiftUI
 /// Main window: sidebar menu on the left, the selected destination on the right.
 struct ContentView: View {
     @AppStorage(SettingsKey.theme) private var theme: AppTheme = .auto
+    @Environment(\.accessibilityReduceMotion) private var reduceMotion
     @Environment(DictationController.self) private var dictation
     @Environment(AppNavigation.self) private var navigation
     @Environment(SpeechModelManager.self) private var speechModels
@@ -20,13 +21,29 @@ struct ContentView: View {
     @Environment(FileImportController.self) private var importer
 
     @State private var isDropTargeted = false
-    @State private var pickerError: String?
 
     var body: some View {
         @Bindable var navigation = navigation
         HStack(spacing: 0) {
-            SidebarView()
-                // Not on the whole window: a page may have a file picker of its own.
+            SidebarView(isMeetingRecording: meetings.isRecording)
+
+            detail
+                .frame(maxWidth: .infinity, maxHeight: .infinity)
+            .background(Color.contentBackground)
+        }
+        .animation(reduceMotion ? nil : .easeInOut(duration: 0.2), value: navigation.isSidebarVisible)
+        .background(WindowBarSetup())
+        .overlay(alignment: .topLeading) {
+            SidebarToggle(isMeetingRecording: meetings.isRecording)
+                .frame(height: WindowBar.height)
+                // At the end of the sidebar, in line with its rows, or next
+                // to the window controls while it is hidden.
+                .padding(
+                    .leading,
+                    navigation.isSidebarVisible ? SidebarView.width - SidebarToggle.size - 8 : WindowBar.toggleLeading
+                )
+                .animation(reduceMotion ? nil : .easeInOut(duration: 0.2), value: navigation.isSidebarVisible)
+                // Always available, separate from any page's own file picker.
                 .fileImporter(
                     isPresented: $navigation.isImportPickerPresented,
                     allowedContentTypes: FileImportController.contentTypes,
@@ -38,29 +55,9 @@ struct ContentView: View {
                     case .failure(let error as CocoaError) where error.code == .userCancelled:
                         break
                     case .failure(let error):
-                        pickerError = error.localizedDescription
+                        navigation.importPickerError = error.localizedDescription
                     }
                 }
-
-            Rectangle()
-                .fill(.primary.opacity(0.08))
-                .frame(width: 1)
-
-            VStack(spacing: 0) {
-                // Where the title bar would be, so it moves the window too.
-                Color.clear
-                    .frame(height: 28)
-                    .contentShape(Rectangle())
-                    .gesture(WindowDragGesture())
-                // Above every page, not only Home: dictation is broken
-                // wherever the user happens to be.
-                PermissionBar()
-                notices
-                detail
-                    .frame(maxWidth: .infinity, maxHeight: .infinity)
-            }
-            .frame(maxWidth: .infinity, maxHeight: .infinity)
-            .background(Color.contentBackground)
         }
         .overlay {
             if isDropTargeted {
@@ -121,24 +118,9 @@ struct ContentView: View {
 
     /// Queues the files and shows Home, where their progress is.
     private func importFiles(_ urls: [URL]) {
-        pickerError = nil
+        navigation.importPickerError = nil
         importer.enqueue(urls)
         navigation.selection = .home
-    }
-
-    /// Above every page, because dictating, recording and importing work from each of them.
-    private var notices: some View {
-        Group {
-            DictationNotices { navigation.openSettings(.models) }
-            if let error = voiceRecording.errorMessage {
-                Notice(text: "\(error)", symbolName: "xmark.octagon.fill", tint: .red)
-            }
-            if let pickerError {
-                Notice(text: "\(pickerError)", symbolName: "xmark.octagon.fill", tint: .red)
-            }
-        }
-        .padding(.horizontal, 20)
-        .padding(.top, 10)
     }
 
     @ViewBuilder
@@ -153,7 +135,11 @@ struct ContentView: View {
         case .whatsNew:
             WhatsNewView()
         default:
-            placeholder
+            VStack(spacing: 0) {
+                PageBar { Spacer() }
+                placeholder
+                    .frame(maxHeight: .infinity)
+            }
         }
     }
 
@@ -166,40 +152,6 @@ struct ContentView: View {
             Text(navigation.selection.title)
                 .font(.title2.weight(.semibold))
                 .foregroundStyle(.primary.opacity(0.85))
-        }
-    }
-}
-
-/// The required permissions that are missing, in a bar across the top. Takes no room while there are none.
-private struct PermissionBar: View {
-    @Environment(PermissionsModel.self) private var permissions
-
-    var body: some View {
-        let missing = AppPermission.allCases.filter { !$0.isOptional && permissions.status(of: $0) != .granted }
-        if !missing.isEmpty {
-            VStack(spacing: 0) {
-                ForEach(missing) { permission in
-                    if permission != missing.first {
-                        Divider().padding(.leading, 44)
-                    }
-                    HStack(alignment: .firstTextBaseline, spacing: 8) {
-                        Image(systemName: "exclamationmark.triangle.fill")
-                            .font(.caption)
-                            .foregroundStyle(.yellow)
-                            .frame(width: 16)
-                            .accessibilityHidden(true)
-                        PermissionNotice(permission: permission)
-                            .font(.callout)
-                        Spacer(minLength: 12)
-                        PermissionActionButton(permission: permission)
-                            .controlSize(.small)
-                    }
-                    .padding(.horizontal, 20)
-                    .padding(.vertical, 9)
-                }
-                Divider()
-            }
-            .background(.primary.opacity(0.04))
         }
     }
 }

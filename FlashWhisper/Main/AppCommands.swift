@@ -11,7 +11,7 @@ import SwiftUI
 /// - FlashWhisper › Settings… (⌘,)
 /// - File › Import Files… (⌘O), in place of New Window: there is one window
 /// - File › Start or Stop Recording, whose shortcut is set in Settings
-/// - View › each main destination (⌘1 to ⌘3)
+/// - View › Toggle Sidebar (⌃⌘S) and each main destination (⌘1 to ⌘3)
 /// - Help › Help and What's New
 /// - Debug › Show Onboarding Again (development builds only)
 struct AppCommands: Commands {
@@ -49,6 +49,13 @@ struct AppCommands: Commands {
         }
 
         CommandGroup(before: .toolbar) {
+            Button(navigation.sidebarToggleTitle) {
+                showMainWindow()
+                navigation.isSidebarVisible.toggle()
+            }
+            .keyboardShortcut("s", modifiers: [.control, .command])
+            .disabled(!isEnabled)
+            Divider()
             ForEach(SidebarItem.primary) { item in
                 Button(item.title) { go(to: item) }
                     .keyboardShortcut(item.shortcut ?? "0", modifiers: .command)
