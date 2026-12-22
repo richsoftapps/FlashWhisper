@@ -123,6 +123,7 @@ actor CohereLargeRuntime {
         let headClasses: Int
         let tokenizer: CohereAlignmentTokenizer
         let pieces: [String]
+        let pieceTable: CohereVocabularyBooster.PieceTable
         let embeddings: Data
         let prefill: Function
         let step: Function
@@ -221,7 +222,7 @@ actor CohereLargeRuntime {
             tokenizer: try CohereAlignmentTokenizer.load(
                 from: modelDirectory.appendingPathComponent("alignment_tokenizer.json")
             ),
-            pieces: pieces, embeddings: embeddings, prefill: prefill, step: step,
+            pieces: pieces, pieceTable: CohereVocabularyBooster.PieceTable(pieces: pieces), embeddings: embeddings, prefill: prefill, step: step,
             singlePrefill: single?.prefill, singleStep: single?.step, cosines: cosines, sines: sines
         )
     }
@@ -270,8 +271,9 @@ actor CohereLargeRuntime {
     /// 같은 언어와 스타일의 16kHz 모노 창을 입력 순서대로 전사한다.
     /// 같은 언어와 모드의 창 1~batchSize개를 전사하고 입력 순서대로 돌려준다.
     /// encoderSeconds와 decoderSeconds는 묶음 전체 시간을 입력 창 수로 나눈 값이다.
+    /// - Parameter vocabulary: 우선해서 적을 단어들. `CohereVocabularyBooster` 참고.
     func transcribeWindows(
-        _ group: [[Float]], language: String?, mode: CohereTranscriptMode
+        _ group: [[Float]], language: String?, mode: CohereTranscriptMode, vocabulary: [String] = []
     ) async throws -> [CohereWindowResult] {
         guard (1...batchSize).contains(group.count) else { throw CohereAsrError.invalidInput("batch size") }
         guard let models else { throw CohereRuntimeError.notLoaded }
@@ -323,7 +325,22 @@ actor CohereLargeRuntime {
         // CPU가 현재 구간을 정렬하는 동안 다음 한 구간만 미리 계산한다.
         var pending = heads[0].predict()
         defer { pending.cancel() }
-        let decoded = try decode(models, prefill: prefill, step: step, batch: batch, valid: valids, prompt: promptTokens)
+        var decoded: (tokens: [[Int]], capped: [Bool])
+        if let booster = CohereVocabularyBooster(words: vocabulary, table: models.pieceTable) {
+            let boosted = try decode(models, prefill: prefill, step: step, batch: batch, valid: valids, prompt: promptTokens, booster: booster)
+            decoded = (boosted.tokens, boosted.capped)
+            // 단어장 때문에 바뀐 토큰이 있을 때만 단어장 없이 다시 디코딩해 비교한다.
+            if boosted.changed.contains(true) {
+                let plain = try decode(models, prefill: prefill, step: step, batch: batch, valid: valids, prompt: promptTokens)
+                for index in group.indices where boosted.changed[index] {
+                    decoded.tokens[index] = booster.merge(plain: plain.tokens[index], boosted: boosted.tokens[index])
+                    decoded.capped[index] = plain.capped[index]
+                }
+            }
+        } else {
+            let plain = try decode(models, prefill: prefill, step: step, batch: batch, valid: valids, prompt: promptTokens)
+            decoded = (plain.tokens, plain.capped)
+        }
         let decodedAt = ProcessInfo.processInfo.systemUptime
         var results = [CohereWindowResult]()
         for index in group.indices {
@@ -422,8 +439,9 @@ actor CohereLargeRuntime {
     }
 
     private func decode(
-        _ models: Models, prefill: Function, step: Function, batch: Int, valid: [Int], prompt: [Int]
-    ) throws -> (tokens: [[Int]], capped: [Bool]) {
+        _ models: Models, prefill: Function, step: Function, batch: Int, valid: [Int], prompt: [Int],
+        booster: CohereVocabularyBooster? = nil
+    ) throws -> (tokens: [[Int]], capped: [Bool], changed: [Bool]) {
         let hidden = Self.hidden
         let embeddings = models.embeddings
         let maskHeads = batch == 1 ? 1 : 8
@@ -451,8 +469,9 @@ actor CohereLargeRuntime {
         }
         prefill.edit("cross_mask", mask)
         let state = prefill.model.makeState()
+        var boosting = Array(repeating: CohereVocabularyBooster.State(), count: valid.count)
         var ids = try autoreleasepool {
-            try Self.argmax(prefill.model.prediction(from: prefill.provider, using: state), batch: batch)
+            try Self.argmax(prefill.model.prediction(from: prefill.provider, using: state), batch: batch, booster: booster, boosting: &boosting)
         }
         step.edit("keep") { $0.update(repeating: 1) }
         step.edit("write") { $0.update(repeating: 0) }
@@ -496,15 +515,18 @@ actor CohereLargeRuntime {
             step.edit("write") { $0[at] = 1 }
             step.edit("self_mask") { $0[at] = 0 }
             ids = try autoreleasepool {
-                try Self.argmax(step.model.prediction(from: step.provider, using: state), batch: batch)
+                try Self.argmax(step.model.prediction(from: step.provider, using: state), batch: batch, booster: booster, boosting: &boosting)
             }
             step.edit("keep") { $0[at] = 1 }
             step.edit("write") { $0[at] = 0 }
         }
-        return (tokens, done.map { !$0 })
+        return (tokens, done.map { !$0 }, boosting.map(\.changedToken))
     }
 
-    private static func argmax(_ output: MLFeatureProvider, batch: Int) throws -> [Int] {
+    private static func argmax(
+        _ output: MLFeatureProvider, batch: Int, booster: CohereVocabularyBooster?,
+        boosting: inout [CohereVocabularyBooster.State]
+    ) throws -> [Int] {
         // 1.0 모델은 [1, vocabSize, 1], 1.0.1 모델은 [batch, vocabSize]를 출력한다.
         guard let logits = output.featureValue(for: "logits")?.multiArrayValue,
               logits.dataType == .float16, logits.count == batch * vocabSize,
@@ -524,7 +546,9 @@ actor CohereLargeRuntime {
                     var best: vDSP_Length = 0
                     vDSP_maxvi(to, 1, &bestValue, &best, vDSP_Length(vocabSize))
                     guard bestValue.isFinite else { throw CohereAsrError.decodingFailed("non-finite logits") }
-                    return Int(best)
+                    // 비어 있는 행에는 단어장을 적용하지 않는다.
+                    guard let booster, boosting.indices.contains(lane) else { return Int(best) }
+                    return booster.choose(to, best: Int(best), state: &boosting[lane])
                 }
             }
         }

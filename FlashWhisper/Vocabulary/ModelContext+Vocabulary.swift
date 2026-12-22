@@ -15,6 +15,7 @@ extension ModelContext {
         let hints = words.map { $0.replacement.isEmpty ? $0.term : $0.replacement }.filter { !$0.isEmpty }
         let rules = words.filter { !$0.replacement.isEmpty }
             .map { VocabularyReplacer.Rule(term: $0.term, replacement: $0.replacement) }
-        return (Array(Set(hints)).sorted(), VocabularyReplacer(rules: rules))
+        let spellings = Array(Set(hints)).sorted()
+        return (spellings, VocabularyReplacer(rules: rules, spellings: spellings))
     }
 }

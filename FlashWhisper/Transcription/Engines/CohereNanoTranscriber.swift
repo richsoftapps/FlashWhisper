@@ -96,7 +96,8 @@ private actor CohereNanoTranscriber: Transcriber {
             let audible = group.filter { !CohereAudio.isSilent(samples[$0]) }
             if !audible.isEmpty {
                 let results = try await runtime.transcribeWindows(
-                    audible.map { Array(samples[$0]) }, language: language, mode: .verbatim
+                    audible.map { Array(samples[$0]) }, language: language, mode: .verbatim,
+                    vocabulary: options.vocabulary
                 )
                 for (range, result) in zip(audible, results) {
                     let windowText = result.text.trimmingCharacters(in: .whitespacesAndNewlines)

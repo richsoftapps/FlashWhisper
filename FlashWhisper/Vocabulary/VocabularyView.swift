@@ -67,7 +67,7 @@ struct VocabularyView: View {
             .buttonStyle(.plain)
             .accessibilityLabel("About vocabulary")
             .appPopover(isPresented: $showsInfo) {
-                Text("Words are passed to Whisper models as spelling hints for names and terms. Replacements swap one piece of text for another after transcription, with every model.")
+                Text("Words help every model recognize names and terms you use. A word that sounds very different from how it is spelled may still need a replacement. Replacements swap one piece of text for another after transcription.")
                     .font(.callout)
                     .frame(width: 280, alignment: .leading)
                     .fixedSize(horizontal: false, vertical: true)

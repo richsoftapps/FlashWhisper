@@ -30,7 +30,7 @@
       "kind": "remote",
       "repository": "https://github.com/richsoftapp/CohereNanoKit",
       "version": {
-        "revision": "e558cffdfd79e27539fd8d660ba7bf3789a7cec6",
+        "revision": "8de47caab6b5c4885bedc4ff9f6876fb33dd4155",
       },
     }, {
       "kind": "local",
