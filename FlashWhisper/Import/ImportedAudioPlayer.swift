@@ -54,7 +54,12 @@ final class ImportedAudioPlayer {
         self.url = url
         self.duration = max(duration, 0)
 
-        let item = AVPlayerItem(url: url)
+        // Without precise timing the player only estimates where a moment is
+        // in an MP3 of varying bit rate: it played sound from up to 6 seconds
+        // before the segment it was sent to.
+        let item = AVPlayerItem(
+            asset: AVURLAsset(url: url, options: [AVURLAssetPreferPreciseDurationAndTimingKey: true])
+        )
         // Keeps the pitch of speech when playing faster or slower.
         item.audioTimePitchAlgorithm = .timeDomain
         let player = AVPlayer(playerItem: item)
