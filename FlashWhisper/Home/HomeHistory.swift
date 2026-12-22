@@ -139,10 +139,7 @@ struct HomeHistory: View {
             ContentUnavailableView {
                 Label("No Recordings Yet", systemImage: "waveform")
             } description: {
-                Text("Dictate in any app, record here, or drop an audio or video file on the window.")
-            } actions: {
-                // Once there are recordings, the user knows how.
-                DictationHint()
+                Text("Dictate in any app, or drop an audio or video file on the window.")
             }
         }
     }

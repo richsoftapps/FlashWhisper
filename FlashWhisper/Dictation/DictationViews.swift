@@ -21,9 +21,9 @@ struct DictationHint: View {
                     if let primary = shortcuts.primary {
                         Text(primary.isHeld ? "Hold" : "Press")
                         ShortcutKeycaps(shortcut: primary.shortcut)
-                        Text("in any app to dictate")
+                        Text("to dictate")
                     } else {
-                        Text("Set a shortcut to dictate in any app")
+                        Text("Set a shortcut to dictate")
                     }
                 }
                 .font(.callout)
@@ -55,8 +55,8 @@ struct DictationHint: View {
 
     private var help: LocalizedStringKey {
         switch shortcuts.primary {
-        case (_, true)?: "Release it to insert the text at the cursor. Click to change the shortcut."
-        case (_, false)?: "Press it again to insert the text at the cursor. Click to change the shortcut."
+        case (_, true)?: "Works in any app. Release it to insert the text at the cursor. Click to change the shortcut."
+        case (_, false)?: "Works in any app. Press it again to insert the text at the cursor. Click to change the shortcut."
         case nil: "No shortcut starts a dictation. Click to set one."
         }
     }

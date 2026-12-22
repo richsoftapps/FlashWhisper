@@ -46,13 +46,20 @@ struct HomeView: View {
     private var list: some View {
         VStack(spacing: 0) {
             // Stays in place, so search and the calendar are always in reach.
-            HStack(spacing: 8) {
-                Text("Home")
-                    .font(.title2.weight(.semibold))
-                Spacer(minLength: 12)
-                SearchField(prompt: "Search recordings", text: $search)
-                optionsMenu
-                HomeActions()
+            VStack(alignment: .leading, spacing: 4) {
+                HStack(spacing: 8) {
+                    Text("Home")
+                        .font(.title2.weight(.semibold))
+                    Spacer(minLength: 12)
+                    SearchField(prompt: "Search recordings", text: $search)
+                    optionsMenu
+                    HomeActions()
+                }
+                // How to dictate, which is what the app is mostly for and is
+                // done from other apps, so it is not among the buttons.
+                DictationHint()
+                    .foregroundStyle(.secondary)
+                    .frame(height: 24)
             }
             .padding(.horizontal, 28)
             .padding(.top, 28)

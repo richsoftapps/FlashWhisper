@@ -5,10 +5,11 @@
 
 import SwiftUI
 
-/// The buttons at the end of Home's header, for what is done from here. The
-/// main one is last, where a Mac toolbar has it.
+/// The end of Home's header: importing, and while a recording runs, started
+/// from the File menu or with its shortcut, the button that stops it.
 struct HomeActions: View {
     @Environment(AppNavigation.self) private var navigation
+    @Environment(VoiceRecordingController.self) private var recording
 
     var body: some View {
         HStack(spacing: 8) {
@@ -19,8 +20,10 @@ struct HomeActions: View {
             .buttonStyle(.plain)
             .help("Import audio or video files (⌘O). You can also drop them on the window.")
             .accessibilityLabel("Import")
-            RecordButton()
-                .controlSize(.large)
+            if recording.phase != .idle {
+                RecordButton()
+                    .controlSize(.large)
+            }
         }
         .lineLimit(1)
         .fixedSize()
