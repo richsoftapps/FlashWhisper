@@ -20,6 +20,11 @@ struct LanguagePicker: View {
     var body: some View {
         let resolved = Self.resolved(selection, for: model)
         Menu {
+            // At the top: the end of a hundred languages is out of sight.
+            Button { editsFavorites = true } label: {
+                Label("Edit Favorites…", systemImage: "star")
+            }
+            Divider()
             Picker("Language", selection: Binding { resolved } set: { selection = $0 }) {
                 Text("Auto-detect").tag("")
                 let groups = groups
@@ -39,8 +44,6 @@ struct LanguagePicker: View {
             }
             .pickerStyle(.inline)
             .labelsHidden()
-            Divider()
-            Button("Edit Favorites…") { editsFavorites = true }
         } label: {
             if resolved.isEmpty {
                 Text("Auto-detect")
@@ -53,7 +56,10 @@ struct LanguagePicker: View {
         .accessibilityLabel("Language")
         .accessibilityValue(resolved.isEmpty ? Text("Auto-detect") : Text(verbatim: SpokenLanguage(code: resolved).name))
         .appPopover(isPresented: $editsFavorites) {
-            FavoriteLanguagesEditor(languages: SpokenLanguage.all(of: model), favorites: $favorites)
+            FavoritesEditor(
+                title: "Favorite Languages", othersTitle: "Other Languages", items: SpokenLanguage.all(of: model),
+                name: \.name, matches: { $0.matches($1) }, favorites: $favorites
+            ) { Text(verbatim: $0.name) }
         }
     }
 

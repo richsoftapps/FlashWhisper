@@ -13,10 +13,23 @@ struct ModelsSettingsView: View {
 
     @Environment(SpeechModelManager.self) private var manager
     @AppStorage(SettingsKey.favoriteModels) private var favorites = Favorites()
+    @State private var editsFavorites = false
     @State private var deleteError: String?
 
     var body: some View {
         VStack(alignment: .leading, spacing: 10) {
+            HStack(spacing: 12) {
+                Text("Favorites come first in menus.")
+                    .font(.callout)
+                    .foregroundStyle(.secondary)
+                Spacer(minLength: 0)
+                Button { editsFavorites = true } label: {
+                    Label("Edit Favorites…", systemImage: "star.fill")
+                }
+                .appPopover(isPresented: $editsFavorites) { favoritesEditor }
+            }
+            .padding(.horizontal, 4)
+
             VStack(spacing: 0) {
                 ForEach(manager.models) { model in
                     if model.id != manager.models.first?.id {
@@ -55,6 +68,18 @@ struct ModelsSettingsView: View {
             }
         }
         .task { await manager.refresh() }
+    }
+
+    private var favoritesEditor: some View {
+        FavoritesEditor(
+            title: "Favorite Models", othersTitle: "Other Models", items: manager.models, name: \.name,
+            matches: { $0.name.localizedStandardContains($1) }, favorites: $favorites
+        ) { model in
+            HStack(spacing: 8) {
+                EngineIcon(engineID: model.engineID, size: 18)
+                Text(verbatim: model.name)
+            }
+        }
     }
 
     private func isInUse(_ model: SpeechModel) -> Bool {
