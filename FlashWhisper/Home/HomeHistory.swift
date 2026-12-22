@@ -79,6 +79,7 @@ struct HomeHistory: View {
                 }
                 .font(.caption)
                 .frame(maxWidth: .infinity)
+                .help("Dictations without speech are deleted after \(RecordingCleaner.daysWithoutText) days.")
             }
         }
         .environment(player)

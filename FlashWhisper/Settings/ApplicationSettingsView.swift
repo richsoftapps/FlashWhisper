@@ -45,7 +45,7 @@ struct ApplicationSettingsView: View {
             SettingsSection(title: "Storage") {
                 SettingsRow(
                     title: "Keep recordings for",
-                    help: "How long the audio of dictations and meetings stays on this Mac. Older audio is deleted; the text stays in your history. Files you imported are not touched."
+                    help: "How long the audio of dictations and meetings stays on this Mac. Older audio is deleted; the text stays in your history. Dictations without speech are deleted after 7 days. Files you imported are not touched."
                 ) {
                     Picker("Keep recordings for", selection: Binding { retention } set: { choose($0) }) {
                         ForEach(RecordingRetention.allCases) { option in

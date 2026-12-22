@@ -16,7 +16,7 @@ final class RecordingOverlay {
         let style = UserDefaults.standard.string(forKey: SettingsKey.recordingWindowStyle)
             .flatMap(RecordingWindowStyle.init(rawValue:)) ?? .classic
 
-        guard controller.phase != .idle, style != .none else {
+        guard controller.phase != .idle || controller.unheard != nil, style != .none else {
             panel?.orderOut(nil)
             return
         }
@@ -25,6 +25,8 @@ final class RecordingOverlay {
         self.panel = panel
         let view = NSHostingView(rootView: RecordingOverlayView(controller: controller, style: style))
         panel.contentView = view
+        // Only a message with a button takes clicks; the rest lets them through.
+        panel.ignoresMouseEvents = controller.phase != .idle || controller.unheard?.reason != .noSound
         panel.setContentSize(view.fittingSize)
         position(panel)
         panel.orderFrontRegardless()
@@ -39,7 +41,6 @@ final class RecordingOverlay {
         panel.isOpaque = false
         panel.backgroundColor = .clear
         panel.hasShadow = false
-        panel.ignoresMouseEvents = true
         panel.hidesOnDeactivate = false
         panel.collectionBehavior = [.canJoinAllSpaces, .fullScreenAuxiliary, .ignoresCycle]
         return panel
@@ -59,7 +60,9 @@ private struct RecordingOverlayView: View {
 
     var body: some View {
         Group {
-            if style == .mini {
+            if controller.phase == .idle, let unheard = controller.unheard {
+                UnheardMessage(controller: controller, unheard: unheard, isCompact: style == .mini)
+            } else if style == .mini {
                 mini
             } else {
                 classic
@@ -150,6 +153,80 @@ private struct RecordingOverlayView: View {
         .background(.black.opacity(0.88), in: Capsule())
         .overlay {
             Capsule().strokeBorder(.white.opacity(0.14))
+        }
+    }
+}
+
+/// Takes the place of the waveform when a dictation ended without text.
+private struct UnheardMessage: View {
+    let controller: DictationController
+    let unheard: UnheardDictation
+    let isCompact: Bool
+
+    var body: some View {
+        let isSilent = unheard.reason == .noSound
+        HStack(spacing: isCompact ? 8 : 12) {
+            Image(systemName: isSilent ? "mic.slash.fill" : "waveform.slash")
+                .font(.system(size: isCompact ? 12 : 16, weight: .medium))
+                .foregroundStyle(isSilent ? AnyShapeStyle(.orange) : AnyShapeStyle(.white.opacity(0.7)))
+                .accessibilityHidden(true)
+            VStack(alignment: .leading, spacing: 2) {
+                // The name below says from which microphone, where there is room for it.
+                Text(!isSilent ? "Didn't catch that" : isCompact ? "No sound from the microphone" : "No sound heard from")
+                    .font(.system(size: isCompact ? 12 : 13, weight: .semibold))
+                    .foregroundStyle(.white)
+                if !isCompact {
+                    Text(verbatim: unheard.microphone)
+                        .font(.system(size: 12))
+                        .foregroundStyle(.white.opacity(0.55))
+                        .truncationMode(.middle)
+                }
+            }
+            .lineLimit(1)
+            if isSilent {
+                if !isCompact { Spacer(minLength: 8) }
+                Menu {
+                    MicrophoneOptions()
+                        .pickerStyle(.inline)
+                        .labelsHidden()
+                } label: {
+                    Text("Change…")
+                        .font(.system(size: 12, weight: .medium))
+                        .foregroundStyle(.white)
+                        .padding(.horizontal, 10)
+                        .frame(height: isCompact ? 20 : 26)
+                        .background(.white.opacity(0.16), in: Capsule())
+                        .contentShape(Capsule())
+                }
+                .menuStyle(.button)
+                .buttonStyle(.plain)
+                .menuIndicator(.hidden)
+                .fixedSize()
+                .accessibilityLabel("Change Microphone")
+            }
+        }
+        .padding(.leading, isCompact ? 12 : 18)
+        .padding(.trailing, isCompact ? (isSilent ? 5 : 12) : (isSilent ? 14 : 18))
+        .frame(height: isCompact ? 30 : 60)
+        .frame(width: isSilent && !isCompact ? 320 : nil)
+        .frame(maxWidth: 360)
+        .fixedSize()
+        .background(Color(white: 0.07).opacity(0.97), in: RoundedRectangle(cornerRadius: isCompact ? 15 : 18))
+        .overlay {
+            RoundedRectangle(cornerRadius: isCompact ? 15 : 18).strokeBorder(.white.opacity(0.12))
+        }
+        .shadow(color: .black.opacity(isCompact ? 0 : 0.45), radius: 12, y: 6)
+        // It must not go away under an open menu.
+        .onReceive(NotificationCenter.default.publisher(for: NSMenu.didBeginTrackingNotification)) { _ in
+            controller.keepUnheard()
+        }
+        .onReceive(NotificationCenter.default.publisher(for: NSMenu.didEndTrackingNotification)) { _ in
+            controller.hideUnheard(after: .seconds(1))
+        }
+        .onAppear {
+            let message = isSilent
+                ? String(localized: "No sound from the microphone") : String(localized: "Didn't catch that")
+            AccessibilityNotification.Announcement(message).post()
         }
     }
 }

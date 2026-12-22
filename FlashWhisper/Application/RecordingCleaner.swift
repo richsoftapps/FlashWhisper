@@ -53,6 +53,7 @@ enum RecordingRetention: String, CaseIterable, Identifiable {
 
 /// Deletes the audio of dictations and meetings that are older than the
 /// "Keep recordings for" setting allows. Their text stays in the history.
+/// Dictations without any text go altogether after `daysWithoutText`.
 ///
 /// Files the user imported are left alone: they are copies of the user's own
 /// files and not recordings.
@@ -65,6 +66,9 @@ final class RecordingCleaner {
 
     /// The app runs for days at a time, so launch alone is not often enough.
     private static let interval = Duration.seconds(3600)
+    /// How long a dictation in which no words were found is kept, to listen
+    /// to in case they were missed.
+    static let daysWithoutText = 7
 
     init(modelContainer: ModelContainer, importer: FileImportController, speakers: SpeakerAnalysisController) {
         self.modelContainer = modelContainer
@@ -78,6 +82,7 @@ final class RecordingCleaner {
         schedule = Task { [weak self] in
             while !Task.isCancelled {
                 self?.sweep()
+                self?.deleteDictationsWithoutText()
                 try? await Task.sleep(for: Self.interval)
             }
         }
@@ -105,6 +110,25 @@ final class RecordingCleaner {
         }
         do {
             try modelContainer.mainContext.save()
+        } catch {
+            ErrorLog.record(error, in: "Recording cleanup")
+        }
+    }
+
+    /// Deletes the dictations that have had no text for `daysWithoutText`,
+    /// with their recordings. Meetings and imported files are never deleted.
+    func deleteDictationsWithoutText(now: Date = .now) {
+        guard let cutoff = Calendar.current.date(byAdding: .day, value: -Self.daysWithoutText, to: now) else { return }
+        let context = modelContainer.mainContext
+        do {
+            let old = try context.fetch(FetchDescriptor<Dictation>(
+                predicate: #Predicate { $0.text == "" && $0.createdAt < cutoff }
+            ))
+            guard !old.isEmpty else { return }
+            let audioFileNames = old.map(\.audioFileName)
+            old.forEach(context.delete)
+            try context.save()
+            audioFileNames.forEach(DictationAudioStore.delete(fileNamed:))
         } catch {
             ErrorLog.record(error, in: "Recording cleanup")
         }

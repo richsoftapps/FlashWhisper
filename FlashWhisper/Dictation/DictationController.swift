@@ -27,6 +27,10 @@ final class DictationController {
     private(set) var lastError: String?
     /// Set when the last text could not be typed and was left on the clipboard.
     private(set) var lastTextIsOnClipboard = false
+    /// Set for a moment after a dictation in which nothing was heard.
+    private(set) var unheard: UnheardDictation?
+    /// The microphone that sent no sound in the last dictation, until the next one starts.
+    private(set) var silentMicrophone: String?
 
     static let levelCount = 72
 
@@ -36,6 +40,7 @@ final class DictationController {
     @ObservationIgnored private let keyMonitor = ShortcutMonitor()
     @ObservationIgnored private let recorder = MicrophoneRecorder()
     @ObservationIgnored private var meterTask: Task<Void, Never>?
+    @ObservationIgnored private var unheardTask: Task<Void, Never>?
     /// Only transcription and insertion wait in line. The next press can
     /// record as soon as the previous one has released the microphone.
     @ObservationIgnored private var transcription: (id: UUID, task: Task<Void, Never>)?
@@ -43,6 +48,9 @@ final class DictationController {
     @ObservationIgnored private let soundControl = RecordingSoundControl()
     /// The app that was in front when the current recording started.
     @ObservationIgnored private var targetApp: NSRunningApplication?
+    /// The microphone of the current recording, and when it started.
+    @ObservationIgnored private var microphoneName = ""
+    @ObservationIgnored private var startTime = ContinuousClock.now
 
     /// - Parameter onToggleRecording: What the Record shortcut does. The
     ///   shortcuts are all watched in one place, here.
@@ -82,6 +90,8 @@ final class DictationController {
         guard phase != .recording else { return }
         lastError = nil
         lastTextIsOnClipboard = false
+        silentMicrophone = nil
+        hideUnheard()
 
         guard speechModels.selectedModel != nil else {
             lastError = TranscriptionError.noModelSelected.localizedDescription
@@ -110,6 +120,8 @@ final class DictationController {
             return
         }
         targetApp = NSWorkspace.shared.frontmostApplication
+        microphoneName = microphone.flatMap(AudioDevices.name(of:)) ?? String(localized: "the microphone")
+        startTime = .now
         levels = Array(repeating: 0, count: Self.levelCount)
         SoundEffects.shared.play(.start)
         setPhase(.recording)
@@ -137,16 +149,21 @@ final class DictationController {
         guard phase == .recording else { return }
         let recording = recorder.stop()
         endSound()
+        let heldTime = ContinuousClock.now - startTime
         guard !recording.samples.isEmpty, recording.sampleRate > 0 else {
             setPhase(transcription == nil ? .idle : .transcribing)
+            if transcription == nil {
+                showUnheard(UnheardDictation(samples: [], heldTime: heldTime, microphone: microphoneName))
+            }
             return
         }
 
         setPhase(.transcribing)
         let previous = transcription?.task
         let id = UUID()
-        let task = Task { [targetApp] in
+        let task = Task { [targetApp, microphoneName] in
             await previous?.value
+            var unheard: UnheardDictation?
             do {
                 let replacer = modelContainer.mainContext.vocabularyReplacer()
                 let options = TranscriptionOptions(
@@ -164,6 +181,11 @@ final class DictationController {
                 let replaced = replacer.apply(to: transcript.text)
                     .trimmingCharacters(in: .whitespacesAndNewlines)
                 let text = Autocapitalization.apply(to: replaced, after: preceding)
+                if text.isEmpty {
+                    unheard = UnheardDictation(
+                        samples: recording.samples, heldTime: heldTime, microphone: microphoneName
+                    )
+                }
                 if inTarget, !text.isEmpty {
                     let isInserted = TextInserter.insert(text)
                     if transcription?.id == id, phase != .recording {
@@ -178,21 +200,24 @@ final class DictationController {
                     }
                 }
                 // After the text is in place, so keeping the recording does
-                // not hold it up. A dictation is saved even when empty, so
-                // the history shows that nothing was heard, and even if its
-                // recording could not be written.
-                let audioFileName = try? await DictationAudioStore.store(
-                    recording.samples, sampleRate: recording.sampleRate
-                )
+                // not hold it up. One in which there was sound but no words
+                // is kept for a while too: if the words were missed, this is
+                // the only copy. One of silence or a slip of the finger is not.
+                let isWorthKeeping = !text.isEmpty || unheard?.reason == .noSpeech
+                let audioFileName = isWorthKeeping
+                    ? try? await DictationAudioStore.store(recording.samples, sampleRate: recording.sampleRate) : nil
                 var segments = replacer.timedSegments(of: transcript)
                 if !segments.isEmpty {
                     segments[0].text = Autocapitalization.apply(to: segments[0].text, after: preceding)
                 }
-                try save(
-                    text, segments: segments, modelName: modelName, targetApp: targetApp, duration: recording.duration,
-                    audioFileName: audioFileName ?? "",
-                    waveform: audioFileName == nil ? nil : DictationAudioStore.waveform(of: recording.samples)
-                )
+                // Text is saved even if its recording could not be written.
+                if !text.isEmpty || audioFileName != nil {
+                    try save(
+                        text, segments: segments, modelName: modelName, targetApp: targetApp,
+                        duration: recording.duration, audioFileName: audioFileName ?? "",
+                        waveform: audioFileName == nil ? nil : DictationAudioStore.waveform(of: recording.samples)
+                    )
+                }
             } catch {
                 ErrorLog.record(error, in: "Dictation")
                 if transcription?.id == id, phase != .recording {
@@ -201,9 +226,45 @@ final class DictationController {
             }
             guard transcription?.id == id else { return }
             transcription = nil
-            if phase == .transcribing { setPhase(.idle) }
+            if phase == .transcribing {
+                setPhase(.idle)
+                showUnheard(unheard)
+            }
         }
         transcription = (id, task)
+    }
+
+    // MARK: Nothing heard
+
+    /// Says so where the user is looking, which is mostly another app: without
+    /// it the recording window would just go away.
+    private func showUnheard(_ unheard: UnheardDictation?) {
+        guard let unheard else { return }
+        self.unheard = unheard
+        silentMicrophone = unheard.reason == .noSound ? unheard.microphone : nil
+        overlay.update(for: self)
+        hideUnheard(after: unheard.visibleTime)
+    }
+
+    /// Keeps the message while the user is choosing another microphone in it.
+    func keepUnheard() {
+        unheardTask?.cancel()
+    }
+
+    func hideUnheard(after delay: Duration) {
+        unheardTask?.cancel()
+        unheardTask = Task { [weak self] in
+            try? await Task.sleep(for: delay)
+            guard !Task.isCancelled, let self else { return }
+            hideUnheard()
+            overlay.update(for: self)
+        }
+    }
+
+    private func hideUnheard() {
+        unheardTask?.cancel()
+        unheardTask = nil
+        unheard = nil
     }
 
     private static var autocapitalizes: Bool {

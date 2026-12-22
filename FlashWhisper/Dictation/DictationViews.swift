@@ -81,6 +81,19 @@ struct DictationNotices: View {
             Notice(text: LocalizedStringKey(error), symbolName: "xmark.octagon.fill", tint: .red)
         }
         if dictation.lastTextIsOnClipboard {
+        if let microphone = dictation.silentMicrophone {
+            Notice(
+                text: "No sound came from \(microphone). Check that it is not muted, or choose another microphone.",
+                symbolName: "mic.slash.fill", tint: .orange
+            ) {
+                Menu("Change Microphone") {
+                    MicrophoneOptions()
+                        .pickerStyle(.inline)
+                        .labelsHidden()
+                }
+                .fixedSize()
+            }
+        }
             Notice(
                 text: "The text was copied instead of inserted, because FlashWhisper does not have Accessibility access. Press ⌘V to paste it.",
                 symbolName: "doc.on.clipboard", tint: .orange

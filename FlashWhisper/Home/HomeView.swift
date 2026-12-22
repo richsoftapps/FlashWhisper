@@ -37,6 +37,12 @@ struct HomeView: View {
             }
         }
         // The window can stay open past midnight.
+        // One without text can be cleaned up while it is open.
+        .onReceive(NotificationCenter.default.publisher(for: ModelContext.didSave)) { _ in
+            if case .dictation(let dictation) = opened, dictation.isDeleted || dictation.modelContext == nil {
+                opened = nil
+            }
+        }
         .onReceive(NotificationCenter.default.publisher(for: .NSCalendarDayChanged).receive(on: RunLoop.main)) { _ in
             today = Calendar.current.startOfDay(for: .now)
         }
