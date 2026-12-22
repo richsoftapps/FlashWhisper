@@ -5,10 +5,10 @@
 
 import SwiftUI
 
-/// The end of Home's header: importing, and while a recording runs, started
+/// The end of Home's header: transcribing files, and while a recording runs, started
 /// from the File menu or with its shortcut, the button that stops it.
 struct HomeActions<Options: View>: View {
-    /// Goes on the same glass as importing.
+    /// Goes on the same glass as transcribing files.
     @ViewBuilder var options: Options
 
     @Environment(AppNavigation.self) private var navigation
@@ -25,7 +25,7 @@ struct HomeActions<Options: View>: View {
                     Image(systemName: "square.and.arrow.down")
                 }
                 .barTip(
-                    "Import audio or video files", detail: "You can also drop them on the window.", keys: "⌘O"
+                    "Transcribe audio or video files", detail: "You can also drop them on the window.", keys: "⌘O"
                 )
                 options
             }
