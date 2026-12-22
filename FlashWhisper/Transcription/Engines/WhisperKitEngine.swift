@@ -121,11 +121,13 @@ private actor WhisperKitTranscriber: Transcriber {
         onProgress: @escaping @Sendable (TranscriptionUpdate) -> Void
     ) async throws -> Transcript {
         guard let kit else { throw TranscriptionError.modelNotInstalled(name: model.name) }
+        guard let tokenizer = kit.tokenizer else { throw WhisperError.tokenizerUnavailable() }
         let samples = try audio.modelSamples()
-        let live = LiveTranscript(
-            audioSeconds: Double(samples.count) / AudioSource.modelSampleRate, onProgress: onProgress
-        )
         onProgress(TranscriptionUpdate(fraction: 0, text: ""))
+        if CohereAudio.isSilent(samples[...]) {
+            onProgress(TranscriptionUpdate(fraction: 1, text: ""))
+            return Transcript(text: "", language: options.language)
+        }
 
         // Left at WhisperKit's defaults for speed, on purpose. Measured on
         // an M4 Pro with ten minutes of speech (WhisperKit 1.1.1, 2026-12):
@@ -140,23 +142,29 @@ private actor WhisperKitTranscriber: Transcriber {
         decoding.language = options.language
         decoding.detectLanguage = options.language == nil
         decoding.skipSpecialTokens = true
-        // Guards against repeated or made-up text on silence (Whisper defaults).
-        decoding.compressionRatioThreshold = 2.4
-        decoding.noSpeechThreshold = 0.6
+        // WhisperKit can reject an entire window on its first token. In
+        // Japanese, a mid-sentence cut can start at -2.46 even when the
+        // window averages -0.07. Keep the whole-window quality checks.
+        if options.language == nil || options.language == "ja" {
+            decoding.firstTokenLogProbThreshold = -3.5
+        }
         // The vocabulary is left out. Whisper has no word list, and a prompt
         // of the words did harm (2026-12): 14 of 29 words right instead of
         // 13, at less than half the speed, and whole sentences went missing.
 
+        let live = LiveTranscript(
+            audioSeconds: Double(samples.count) / AudioSource.modelSampleRate,
+            tokenizer: tokenizer, decoding: decoding, onProgress: onProgress
+        )
+        defer { live.finish() }
         let results = try await kit.transcribe(
             audioArray: samples,
             decodeOptions: decoding,
             callback: { progress in
-                live.setPending(progress.text)
+                live.setPending(progress)
                 return nil
             },
-            segmentCallback: { segments in
-                live.add(segments.map { (start: Double($0.start), end: Double($0.end), text: $0.text) })
-            }
+            segmentCallback: { live.add($0) }
         )
         let segments = results.flatMap(\.segments).map { segment in
             Transcript.Segment(
@@ -189,6 +197,8 @@ nonisolated extension SpeechModel {
 /// Collects what WhisperKit reports while it works into one growing text.
 private nonisolated final class LiveTranscript: @unchecked Sendable {
     private let audioSeconds: Double
+    private let tokenizer: any WhisperTokenizer
+    private let decoding: DecodingOptions
     private let onProgress: @Sendable (TranscriptionUpdate) -> Void
     private let lock = NSLock()
     /// Finished segments by start time. A window can be decoded again, which
@@ -197,54 +207,114 @@ private nonisolated final class LiveTranscript: @unchecked Sendable {
     /// A token only changes the pending text. Reuse the ordered segments
     /// and their text until the decoder finishes another window.
     private var completed = TranscriptionUpdate(fraction: 0, text: "")
-    private var lastEmit = Date.distantPast
+    // WhisperKit dispatches token callbacks in detached tasks. A callback can
+    // arrive after its window was committed, or after decoding restarted.
+    private var committedAt: CFAbsoluteTime = 0
+    private var attempt: CFAbsoluteTime?
+    private var tokenCount = 0
+    private var lastEmit: ContinuousClock.Instant?
+    private var awaitingSegments = false
 
-    init(audioSeconds: Double, onProgress: @escaping @Sendable (TranscriptionUpdate) -> Void) {
+    init(
+        audioSeconds: Double, tokenizer: any WhisperTokenizer, decoding: DecodingOptions,
+        onProgress: @escaping @Sendable (TranscriptionUpdate) -> Void
+    ) {
         self.audioSeconds = audioSeconds
+        self.tokenizer = tokenizer
+        self.decoding = decoding
         self.onProgress = onProgress
     }
 
-    /// Token-level changes are reported at most 15 times a second.
-    func setPending(_ text: String) {
-        let update: TranscriptionUpdate? = lock.withLock {
-            let now = Date.now
-            guard now.timeIntervalSince(lastEmit) > 1.0 / 15 else { return nil }
-            lastEmit = now
-            let pending = Self.withoutSpecialTokens(text)
-            var update = completed
-            if !pending.isEmpty {
-                if !update.text.isEmpty { update.text += " " }
-                update.text += pending
+    func setPending(_ progress: TranscriptionProgress) {
+        lock.withLock {
+            let start = progress.timings.firstTokenTime
+            guard !awaitingSegments, start > committedAt, start < .greatestFiniteMagnitude else { return }
+            if let attempt, start != attempt {
+                // A new first-token time within a window means a fallback.
+                // Wait for the winning decode rather than flashing each guess.
+                if start > attempt { withdrawDraft() }
+                return
             }
-            return update
+            guard progress.tokens.count > tokenCount else { return }
+            let now = ContinuousClock.now
+            if let lastEmit, now - lastEmit < .milliseconds(100) { return }
+
+            // progress.text includes the vocabulary prompt, even with
+            // skipSpecialTokens. Match WhisperKit's final token boundary.
+            let special = tokenizer.specialTokens
+            guard let sot = progress.tokens.firstIndex(of: special.startOfTranscriptToken) else { return }
+            let words = progress.tokens[(sot + 1)...].filter { $0 < special.specialTokenBegin }
+            guard !words.isEmpty else { return }
+            attempt = start
+            tokenCount = progress.tokens.count
+            if let threshold = decoding.logProbThreshold, let score = progress.avgLogprob, score < threshold {
+                withdrawDraft()
+                return
+            }
+            if let threshold = decoding.compressionRatioThreshold,
+               TextUtilities.compressionRatio(of: words) > threshold || Self.isLooping(words) {
+                withdrawDraft()
+                return
+            }
+
+            // A UTF-8 character can span several Whisper tokens.
+            let pending = tokenizer.decode(tokens: words)
+            guard !pending.isEmpty, !pending.contains("\u{FFFD}") else { return }
+            var update = completed
+            update.text += pending
+            lastEmit = now
+            onProgress(update)
         }
-        if let update { onProgress(update) }
     }
 
-    func add(_ newSegments: [(start: Double, end: Double, text: String)]) {
-        let update = lock.withLock {
-            for segment in newSegments {
-                segments[segment.start] = (segment.end, Self.withoutSpecialTokens(segment.text))
+    /// Catch short phrases repeated three times before the whole window
+    /// reaches the compression threshold. Confirmed repetitions are kept.
+    private static func isLooping(_ words: [Int]) -> Bool {
+        guard words.count >= 6 else { return false }
+        for period in 1...min(16, words.count / 3) {
+            var matched = 0
+            for i in period..<words.count {
+                matched = words[i] == words[i - period] ? matched + 1 : 0
+                if matched + period >= max(6, period * 3) { return true }
             }
-            lastEmit = .now
+        }
+        return false
+    }
+
+    private func withdrawDraft() {
+        awaitingSegments = true
+        if lastEmit != nil { onProgress(completed) }
+    }
+
+    func add(_ newSegments: [TranscriptionSegment]) {
+        lock.withLock {
+            committedAt = CFAbsoluteTimeGetCurrent()
+            attempt = nil
+            tokenCount = 0
+            lastEmit = nil
+            awaitingSegments = false
+            for segment in newSegments {
+                segments[Double(segment.start)] = (Double(segment.end), segment.text)
+            }
             let ordered = segments.sorted { $0.key < $1.key }
-            let text = ordered.map(\.value.text).filter { !$0.isEmpty }.joined(separator: " ")
+            // Tokens carry their own spaces. Inserting one per segment
+            // breaks words in languages such as Japanese.
+            let text = ordered.map(\.value.text).joined().trimmingCharacters(in: .whitespacesAndNewlines)
             let reached = ordered.last?.value.end ?? 0
             completed = TranscriptionUpdate(
                 fraction: audioSeconds > 0 ? min(1, reached / audioSeconds) : 0,
                 text: text,
                 segments: ordered.compactMap { start, segment in
-                    guard !segment.text.isEmpty else { return nil }
-                    return Transcript.Segment(text: segment.text, start: start, end: segment.end)
+                    let text = segment.text.trimmingCharacters(in: .whitespacesAndNewlines)
+                    guard !text.isEmpty else { return nil }
+                    return Transcript.Segment(text: text, start: start, end: segment.end)
                 }
             )
-            return completed
+            onProgress(completed)
         }
-        onProgress(update)
     }
 
-    /// Drops markers such as `<|0.00|>` and `<|en|>` from partial text.
-    private static func withoutSpecialTokens(_ text: String) -> String {
-        text.replacing(/<\|[^|]*\|>/, with: "").trimmingCharacters(in: .whitespacesAndNewlines)
+    func finish() {
+        lock.withLock { awaitingSegments = true }
     }
 }

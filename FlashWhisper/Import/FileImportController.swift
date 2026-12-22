@@ -165,11 +165,6 @@ final class FileImportController {
     /// The live text of the running job with vocabulary applied, kept so each
     /// report only works on what is new.
     @ObservationIgnored private var liveText = GrowingReplacement()
-    /// When the running job's live text last changed on screen.
-    @ObservationIgnored private var lastReport: ContinuousClock.Instant?
-    /// Reports that only change the words being decoded are shown this often
-    /// at most. Each one redraws the whole live text.
-    private static let reportInterval: Duration = .milliseconds(200)
 
     init(speechModels: SpeechModelManager, speakers: SpeakerAnalysisController, modelContainer: ModelContainer) {
         self.speechModels = speechModels
@@ -484,7 +479,6 @@ final class FileImportController {
             text: textBefore, resumedAt: offset, textBefore: textBefore
         )
         liveText = GrowingReplacement()
-        lastReport = nil
     }
 
     private func setState(_ state: Job.State, of job: Job) {
@@ -492,7 +486,6 @@ final class FileImportController {
         job.modelName = nil
         job.live = nil
         liveText = GrowingReplacement()
-        lastReport = nil
     }
 
     private func report(
@@ -509,11 +502,9 @@ final class FileImportController {
         // A resumed job shows the whole file: what was done before the pause
         // counts, and its text comes first.
         let fraction = doneBefore + update.fraction * (1 - doneBefore)
-        // Reports hop to the main actor one by one and can arrive out of order.
-        guard fraction >= live.fraction else { return }
-        let now = ContinuousClock.now
-        if fraction == live.fraction, let lastReport, now - lastReport < Self.reportInterval { return }
-        lastReport = now
+        // Whisper throttles its drafts before reporting them. A correction
+        // can have the same fraction and must supersede any late draft.
+        guard fraction > live.fraction || (fraction == live.fraction && elapsed >= live.elapsed) else { return }
         live.fraction = fraction
         live.text = Self.joined([textBefore, liveText.apply(replacer, to: update.text)])
         live.elapsed = max(live.elapsed, elapsed)
