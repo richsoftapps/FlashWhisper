@@ -4,7 +4,6 @@
 //
 
 import Accelerate
-import CohereNanoKit
 import CoreML
 import Foundation
 
@@ -12,8 +11,8 @@ import Foundation
 /// RNN-T decoder, which are small enough for plain Accelerate.
 ///
 /// Written after the Swift sources in beshkenadze/gigaam-v4-coreml, which are
-/// under the MIT license, © 2026 Aleksandr Beshkenadze. Added are word times, the vocabulary and reuse of
-/// buffers.
+/// under the MIT license, © 2026 Aleksandr Beshkenadze. Added are
+/// word times and reuse of buffers.
 nonisolated final class GigaAMRuntime {
     /// A piece of a word, and the encoder frame at which it was written.
     struct Token: Equatable {
@@ -38,13 +37,6 @@ nonisolated final class GigaAMRuntime {
     private let features: GigaAMFeatures
     private let pieces: [String]
     private let head: Head
-    /// Built when the first vocabulary comes, and kept.
-    private lazy var pieceTable = CohereVocabularyBooster.PieceTable(
-        pieces: Array(repeating: "", count: Self.tableOffset + 1) + pieces.dropFirst()
-    )
-    /// The table takes the first five ids for control tokens, as in Cohere's
-    /// models. GigaAM has words there, so its ids are moved up.
-    private static let tableOffset = 5
 
     init(folder: URL, computeUnits: MLComputeUnits) async throws {
         let configuration = MLModelConfiguration()
@@ -59,20 +51,9 @@ nonisolated final class GigaAMRuntime {
     }
 
     /// The words said in up to `windowSeconds` of audio, with their times in it.
-    func words(in samples: ArraySlice<Float>, vocabulary: [String]) throws -> [CohereAudio.TimedWord] {
+    func words(in samples: ArraySlice<Float>) throws -> [CohereAudio.TimedWord] {
         let (encoded, frames) = try encode(samples)
-        guard let booster = CohereVocabularyBooster(words: vocabulary, table: pieceTable) else {
-            return words(from: try decode(encoded, frames: frames, booster: nil).tokens)
-        }
-        let boosted = try decode(encoded, frames: frames, booster: booster)
-        guard boosted.changed else { return words(from: boosted.tokens) }
-        // The vocabulary changed something: only take over what sounds like
-        // the text without it.
-        let plain = try decode(encoded, frames: frames, booster: nil).tokens
-        let merged = booster.merge(
-            plain: plain.map { $0.id + Self.tableOffset }, boosted: boosted.tokens.map { $0.id + Self.tableOffset }
-        ).map { $0 - Self.tableOffset }
-        return words(from: Self.timed(merged, plain: plain, boosted: boosted.tokens))
+        return words(from: try decode(encoded, frames: frames))
     }
 
     // MARK: - Encoder
@@ -108,55 +89,24 @@ nonisolated final class GigaAMRuntime {
 
     // MARK: - Decoder
 
-    private func decode(
-        _ encoded: [Float], frames: Int, booster: CohereVocabularyBooster?
-    ) throws -> (tokens: [Token], changed: Bool) {
+    private func decode(_ encoded: [Float], frames: Int) throws -> [Token] {
         var tokens: [Token] = []
         var state = Head.State()
-        var boosting = CohereVocabularyBooster.State()
-        // The scores, after room for the ids the piece table keeps free.
-        var scores = [Float](repeating: -.infinity, count: Self.tableOffset + Self.blank + 1)
+        var scores = [Float](repeating: 0, count: Self.blank + 1)
         var prediction = head.predict(after: nil, state: &state)
         for frame in 0..<frames {
             let audio = head.audio(encoded[(frame * Self.encoderSize)..<((frame + 1) * Self.encoderSize)])
             for _ in 0..<Self.tokensPerFrame {
-                head.score(audio: audio, prediction: prediction, to: &scores, at: Self.tableOffset)
+                head.score(audio: audio, prediction: prediction, to: &scores)
                 let (index, value) = vDSP.indexOfMaximum(scores)
-                var best = Int(index)
+                let id = Int(index)
                 guard value.isFinite else { throw CocoaError(.fileReadCorruptFile) }
-                // Silence stays silence, whatever the vocabulary.
-                if best == Self.tableOffset + Self.blank { break }
-                if let booster { best = booster.choose(scores, best: best, state: &boosting) }
-                let id = best - Self.tableOffset
+                if id == Self.blank { break }
                 tokens.append(Token(id: id, frame: frame))
                 prediction = head.predict(after: id, state: &state)
             }
         }
-        return (tokens, boosting.changedToken)
-    }
-
-    /// `merged` with the times its tokens had where they came from.
-    static func timed(_ merged: [Int], plain: [Token], boosted: [Token]) -> [Token] {
-        var frames = [Int?](repeating: nil, count: merged.count)
-        for source in [plain, boosted] {
-            var isNew = [Bool](repeating: false, count: merged.count)
-            var isGone = [Bool](repeating: false, count: source.count)
-            for change in merged.difference(from: source.map(\.id)) {
-                switch change {
-                case .insert(let offset, _, _): isNew[offset] = true
-                case .remove(let offset, _, _): isGone[offset] = true
-                }
-            }
-            let kept = source.indices.filter { !isGone[$0] }
-            for (index, origin) in zip(merged.indices.filter { !isNew[$0] }, kept) where frames[index] == nil {
-                frames[index] = source[origin].frame
-            }
-        }
-        var last = 0
-        return zip(merged, frames).map { id, frame in
-            last = max(last, frame ?? last)
-            return Token(id: id, frame: last)
-        }
+        return tokens
     }
 
     private func words(from tokens: [Token]) -> [CohereAudio.TimedWord] {
@@ -268,12 +218,12 @@ private nonisolated struct Head {
         return state.hidden.withUnsafeBufferPointer { textLayer($0) }
     }
 
-    /// Writes the score of every token to `scores`, from `position` on.
-    func score(audio: [Float], prediction: [Float], to scores: inout [Float], at position: Int) {
+    /// Writes the score of every token to `scores`.
+    func score(audio: [Float], prediction: [Float], to scores: inout [Float]) {
         var joint = vDSP.add(audio, prediction)
         vDSP.threshold(joint, to: 0, with: .zeroFill, result: &joint)
         scores.withUnsafeMutableBufferPointer { scores in
-            joint.withUnsafeBufferPointer { output.write($0, to: scores.baseAddress! + position) }
+            joint.withUnsafeBufferPointer { output.write($0, to: scores.baseAddress!) }
         }
     }
 }

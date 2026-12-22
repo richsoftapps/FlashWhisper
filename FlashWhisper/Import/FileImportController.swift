@@ -326,7 +326,7 @@ final class FileImportController {
             if kept == nil {
                 setState(.transcribing, of: job)
             }
-            let vocabulary = context.vocabulary()
+            let replacer = context.vocabularyReplacer()
             let audioSeconds = Double(samples.count) / AudioSource.modelSampleRate
             let offset = kept == nil ? 0 : min(max(job.startOffset, 0), audioSeconds)
             let remainingSeconds = audioSeconds - offset
@@ -341,7 +341,7 @@ final class FileImportController {
             let task = Task { [weak self, speechModels] in
                 try await speechModels.transcribe(
                     .samples(remainingSamples, sampleRate: AudioSource.modelSampleRate),
-                    options: TranscriptionOptions(language: job.language, vocabulary: vocabulary.hints),
+                    options: TranscriptionOptions(language: job.language),
                     onModel: { model in
                         guard self?.queue[job.id] === job else { return }
                         job.modelName = model.name
@@ -355,7 +355,7 @@ final class FileImportController {
                         self?.report(
                             update, elapsed: (now - start).seconds, audioSeconds: remainingSeconds,
                             doneBefore: audioSeconds > 0 ? offset / audioSeconds : 0, textBefore: keptText,
-                            replacer: vocabulary.replacer, for: job
+                            replacer: replacer, for: job
                         )
                     }
                 }
@@ -383,9 +383,9 @@ final class FileImportController {
                 return
             }
 
-            var text = vocabulary.replacer.apply(to: transcript.text)
+            var text = replacer.apply(to: transcript.text)
                 .trimmingCharacters(in: .whitespacesAndNewlines)
-            var segments = vocabulary.replacer.timedSegments(of: transcript, offset: offset)
+            var segments = replacer.timedSegments(of: transcript, offset: offset)
             if let kept {
                 // Added to what was transcribed before the pause.
                 text = Self.joined([kept.transcript, text])

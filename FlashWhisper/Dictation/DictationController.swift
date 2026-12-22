@@ -146,8 +146,8 @@ final class DictationController {
         let task = Task { [targetApp] in
             await previous?.value
             do {
-                let vocabulary = modelContainer.mainContext.vocabulary()
-                let options = TranscriptionOptions(language: Self.language(for: speechModels.selectedModel), vocabulary: vocabulary.hints)
+                let replacer = modelContainer.mainContext.vocabularyReplacer()
+                let options = TranscriptionOptions(language: Self.language(for: speechModels.selectedModel))
                 var modelName: String?
                 let transcript = try await speechModels.transcribe(
                     .samples(recording.samples, sampleRate: recording.sampleRate), options: options,
@@ -157,7 +157,7 @@ final class DictationController {
                 // Keep this result in history without typing into that app.
                 let inTarget = targetApp == NSWorkspace.shared.frontmostApplication
                 let preceding = inTarget && Self.autocapitalizes ? Autocapitalization.textBeforeCursor() : nil
-                let replaced = vocabulary.replacer.apply(to: transcript.text)
+                let replaced = replacer.apply(to: transcript.text)
                     .trimmingCharacters(in: .whitespacesAndNewlines)
                 let text = Autocapitalization.apply(to: replaced, after: preceding)
                 if inTarget, !text.isEmpty {
@@ -180,7 +180,7 @@ final class DictationController {
                 let audioFileName = try? await DictationAudioStore.store(
                     recording.samples, sampleRate: recording.sampleRate
                 )
-                var segments = vocabulary.replacer.timedSegments(of: transcript)
+                var segments = replacer.timedSegments(of: transcript)
                 if !segments.isEmpty {
                     segments[0].text = Autocapitalization.apply(to: segments[0].text, after: preceding)
                 }

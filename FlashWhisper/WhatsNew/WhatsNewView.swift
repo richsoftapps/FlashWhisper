@@ -52,7 +52,7 @@ extension Release {
                 ),
                 Change(
                     title: "Vocabulary",
-                    detail: "Add names and terms you use often, so they come out right."
+                    detail: "Replace words that come out wrong with the text you want."
                 ),
                 Change(
                     title: "Export",

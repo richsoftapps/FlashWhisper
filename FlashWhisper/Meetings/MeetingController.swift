@@ -279,7 +279,7 @@ final class MeetingController {
     /// What it writes is only for reading along: the transcript that is kept
     /// is made from the whole recording when the meeting ends.
     private func transcribeLive() async {
-        let vocabulary = modelContainer.mainContext.vocabulary()
+        let replacer = modelContainer.mainContext.vocabularyReplacer()
         while !Task.isCancelled, phase == .recording {
             guard let chunk = live.next(flush: isPaused) else {
                 try? await Task.sleep(for: .milliseconds(100))
@@ -289,7 +289,7 @@ final class MeetingController {
             let language = speechModels.selectedModel?.selectableLanguages.contains(stored) == true ? stored : nil
             let transcript = try? await speechModels.transcribe(
                 .samples(chunk.samples, sampleRate: MeetingAudio.sampleRate),
-                options: TranscriptionOptions(language: language, vocabulary: vocabulary.hints)
+                options: TranscriptionOptions(language: language)
             )
             guard !Task.isCancelled, phase == .recording else { return }
             guard let transcript else {
@@ -299,7 +299,7 @@ final class MeetingController {
                 isLiveTranscriptOn = false
                 return
             }
-            let text = vocabulary.replacer.apply(to: transcript.text).trimmingCharacters(in: .whitespacesAndNewlines)
+            let text = replacer.apply(to: transcript.text).trimmingCharacters(in: .whitespacesAndNewlines)
             let line = LiveLine(id: liveLines.count, start: chunk.start, isUser: chunk.isUser, text: text)
             if chunk.isPreview {
                 if !text.isEmpty { liveDraft = line }

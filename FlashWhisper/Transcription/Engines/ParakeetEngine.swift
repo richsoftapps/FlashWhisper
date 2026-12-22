@@ -23,10 +23,9 @@ nonisolated struct ParakeetEngine: TranscriptionEngine {
             engineID: ParakeetEngine.engineID,
             name: "Parakeet Ultra",
             summary: String(localized: "25 European languages, fastest"),
-            downloadSize: (ParakeetEngine.files + ParakeetEngine.spotterFiles).reduce(0) { $0 + $1.size },
+            downloadSize: ParakeetEngine.files.reduce(0) { $0 + $1.size },
             languages: ParakeetEngine.languages,
-            staysLoaded: true,
-            usesVocabulary: true
+            staysLoaded: true
         ),
     ]
 
@@ -66,54 +65,15 @@ nonisolated struct ParakeetEngine: TranscriptionEngine {
         .init(path: "parakeet_vocab.json", size: 151_122),
     ]
 
-    /// A second, small model that listens for the user's vocabulary: NVIDIA's
-    /// Parakeet CTC 110M, also in FluidInference's conversion. Parakeet takes
-    /// no word list itself.
-    private static let spotterURL = URL(
-        string: "https://huggingface.co/FluidInference/parakeet-ctc-110m-coreml/resolve/accdafd8cf8a2ff1cabe3c11e54416b405d409aa/"
-    )!
-
-    private static let spotterFiles: [ModelFileDownloader.File] = [
-        .init(path: "AudioEncoder.mlmodelc/analytics/coremldata.bin", size: 243),
-        .init(path: "AudioEncoder.mlmodelc/coremldata.bin", size: 505),
-        .init(path: "AudioEncoder.mlmodelc/metadata.json", size: 3_456),
-        .init(path: "AudioEncoder.mlmodelc/model.mil", size: 1_060_924),
-        .init(path: "AudioEncoder.mlmodelc/weights/weight.bin", size: 100_778_304),
-        .init(path: "MelSpectrogram.mlmodelc/analytics/coremldata.bin", size: 243),
-        .init(path: "MelSpectrogram.mlmodelc/coremldata.bin", size: 330),
-        .init(path: "MelSpectrogram.mlmodelc/metadata.json", size: 1_962),
-        .init(path: "MelSpectrogram.mlmodelc/model.mil", size: 12_584),
-        .init(path: "MelSpectrogram.mlmodelc/weights/weight.bin", size: 567_712),
-        .init(path: "tokenizer.json", size: 360_106),
-        .init(path: "vocab.json", size: 16_086),
-    ]
-
-    private static func spotterFolder(in folder: URL) -> URL {
-        folder.appending(path: "vocabulary", directoryHint: .isDirectory)
-    }
-
-    /// A folder from before the vocabulary model was part of the download is
-    /// not complete.
     func isInstalled(_ model: SpeechModel) async -> Bool {
-        guard let folder = SpeechModelStorage.installedFolder(of: model) else { return false }
-        let spotter = Self.spotterFolder(in: folder)
-        return Self.spotterFiles.allSatisfy {
-            FileManager.default.fileExists(atPath: spotter.appending(path: $0.path).path(percentEncoded: false))
-        }
+        SpeechModelStorage.installedFolder(of: model) != nil
     }
 
     @concurrent
     func download(_ model: SpeechModel, onProgress: @escaping @Sendable (Double) -> Void) async throws {
         guard model.id == Self.ultraID else { throw TranscriptionError.unknownModel(id: model.id) }
         let directory = SpeechModelStorage.directory(for: model)
-        let size = Double(Self.files.reduce(0) { $0 + $1.size })
-        let share = size / Double(model.downloadSize)
-        try await ModelFileDownloader.download(Self.files, from: Self.baseURL, to: directory) {
-            onProgress($0 * share)
-        }
-        try await ModelFileDownloader.download(
-            Self.spotterFiles, from: Self.spotterURL, to: Self.spotterFolder(in: directory)
-        ) { onProgress($0 == 1 ? 1 : share + $0 * (1 - share)) }
+        try await ModelFileDownloader.download(Self.files, from: Self.baseURL, to: directory, onProgress: onProgress)
         try Task.checkCancellation()
         try SpeechModelStorage.markInstalled(model, folder: directory)
     }
@@ -128,19 +88,11 @@ nonisolated struct ParakeetEngine: TranscriptionEngine {
         guard let folder = SpeechModelStorage.installedFolder(of: model) else {
             throw TranscriptionError.modelNotInstalled(name: model.name)
         }
+        // Earlier versions also downloaded a second model here, which is no longer used.
+        try? FileManager.default.removeItem(at: folder.appending(path: "vocabulary", directoryHint: .isDirectory))
         // `loadLocal` never downloads anything by itself.
         let manager = AsrManager(models: try AsrModels.loadLocal(from: folder, version: .ultra))
-        return ParakeetTranscriber(model: model, manager: manager, spotterFolder: Self.spotterFolder(in: folder))
-    }
-
-    /// Also loads the vocabulary model once, which is otherwise only loaded
-    /// for the first transcription with a vocabulary.
-    @concurrent
-    func prepare(_ model: SpeechModel) async throws {
-        try await loadTranscriber(for: model).unload()
-        if let folder = SpeechModelStorage.installedFolder(of: model) {
-            _ = try await CtcModels.loadDirect(from: Self.spotterFolder(in: folder))
-        }
+        return ParakeetTranscriber(model: model, manager: manager)
     }
 }
 
@@ -159,42 +111,9 @@ private actor ParakeetTranscriber: Transcriber {
     /// The model refuses audio under 0.3 seconds; silence fills it up.
     private static let minimumSamples = Int(AudioSource.modelSampleRate)
 
-    /// Where the vocabulary model is, and what is loaded of it.
-    private let spotterFolder: URL
-    private var spotter: CtcModels?
-    /// Set up for one list of words, and kept until the list changes.
-    private var boosting: (words: [String], session: VocabularyBoostingSession)?
-
-    init(model: SpeechModel, manager: AsrManager, spotterFolder: URL) {
+    init(model: SpeechModel, manager: AsrManager) {
         self.model = model
         self.manager = manager
-        self.spotterFolder = spotterFolder
-    }
-
-    /// Finds the user's words in the audio. `nil` if there are none, or if
-    /// setting it up failed: the transcript is then only without them.
-    private func boostingSession(for words: [String]) async -> VocabularyBoostingSession? {
-        guard !words.isEmpty else { return nil }
-        if let boosting, boosting.words == words { return boosting.session }
-        do {
-            let models: CtcModels
-            if let spotter {
-                models = spotter
-            } else {
-                models = try await CtcModels.loadDirect(from: spotterFolder)
-                spotter = models
-            }
-            let session = try await VocabularyBoostingSession(
-                vocabulary: CustomVocabularyContext(terms: words.map { CustomVocabularyTerm(text: $0) }),
-                ctcModels: models,
-                config: VocabularyRescorer.Config(spotterRescueEnabled: false),
-                thresholds: .init(cbw: 2, minSimilarity: 0.6)
-            )
-            boosting = (words, session)
-            return session
-        } catch {
-            return nil
-        }
     }
 
     func transcribe(
@@ -212,10 +131,6 @@ private actor ParakeetTranscriber: Transcriber {
             return language
         }
         let samples = try audio.modelSamples()
-        // Loads the vocabulary model the first time. The first report comes
-        // after that: the time a transcription takes counts from there.
-        let boosting = await boostingSession(for: options.vocabulary)
-        try Task.checkCancellation()
         onProgress(TranscriptionUpdate(fraction: 0, text: ""))
 
         var text = ""
@@ -232,19 +147,8 @@ private actor ParakeetTranscriber: Transcriber {
                 }
                 var state = try TdtDecoderState()
                 let result = try await manager.transcribe(piece, decoderState: &state, language: language)
-                var pieceText = result.text.trimmingCharacters(in: .whitespacesAndNewlines)
-                let tokens = result.tokenTimings ?? []
-                var words = Self.wordTimings(from: tokens)
-                if let boosting,
-                   boosting.hasCTCRescoringCandidates(text: pieceText, tokenTimings: tokens),
-                   let found = await boosting.rescore(text: pieceText, tokenTimings: tokens, audioSamples: piece),
-                   found.wasModified {
-                    let replacements = found.replacements.filter { Self.wasUnsure(of: $0, in: tokens) }
-                    if !replacements.isEmpty {
-                        words = Self.replacing(replacements, in: words)
-                        pieceText = words.map(\.word).joined(separator: " ")
-                    }
-                }
+                let pieceText = result.text.trimmingCharacters(in: .whitespacesAndNewlines)
+                let words = Self.wordTimings(from: result.tokenTimings ?? [])
                 if !pieceText.isEmpty {
                     let offset = Double(range.lowerBound) / AudioSource.modelSampleRate
                     let end = Double(range.upperBound) / AudioSource.modelSampleRate
@@ -284,47 +188,8 @@ private actor ParakeetTranscriber: Transcriber {
         })
     }
 
-    /// Whether Parakeet had doubts about the words a listed one would replace.
-    ///
-    /// The vocabulary model knows only English, and takes sure words of other
-    /// languages for listed ones that look like them. Parakeet is hardly ever
-    /// unsure of an ordinary word, and nearly always of a name it got wrong:
-    /// 6 of 7 such names had a token at 0.88 or less, while 8 of 10 ordinary
-    /// words wrongly replaced had nothing below 0.99.
-    private static func wasUnsure(of result: VocabularyRescorer.RescoringResult, in tokens: [TokenTiming]) -> Bool {
-        guard let range = result.tokenRange, range.upperBound <= tokens.count else { return false }
-        return tokens[range].contains { token in
-            token.confidence < 0.9 && token.token.contains { $0.isLetter || $0.isNumber }
-        }
-    }
-
-    /// The words with the listed ones put in, which may each stand for
-    /// several. The marks around the replaced words stay.
-    private static func replacing(
-        _ replacements: [VocabularyRescorer.RescoringResult], in words: [WordTiming]
-    ) -> [WordTiming] {
-        var words = words
-        // From the end, so that the places of earlier ones stay right.
-        let ordered = replacements.filter(\.shouldReplace)
-            .compactMap { result in result.wordRange.flatMap { range in result.replacementWord.map { (range, $0) } } }
-            .sorted { $0.0.lowerBound > $1.0.lowerBound }
-        for (range, word) in ordered where !range.isEmpty && range.upperBound <= words.count {
-            let isMark = { (character: Character) in !character.isLetter && !character.isNumber }
-            let first = words[range.lowerBound], last = words[range.upperBound - 1]
-            let before = first.word.prefix(while: isMark)
-            let after = String(last.word.reversed().prefix(while: isMark).reversed())
-            words.replaceSubrange(range, with: [WordTiming(
-                word: before + word + (word.hasSuffix(after) ? "" : after),
-                startTime: first.startTime, endTime: last.endTime
-            )])
-        }
-        return words
-    }
-
     func unload() async {
         await manager?.cleanup()
         manager = nil
-        spotter = nil
-        boosting = nil
     }
 }

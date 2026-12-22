@@ -33,7 +33,7 @@ struct ModelLicensesView: View {
                 ModelLicenseRow(
                     logo: .nvidiaLogo, name: "Parakeet Ultra",
                     license: "[CC BY 4.0](https://creativecommons.org/licenses/by/4.0/)",
-                    credit: "[Moondream](https://huggingface.co/moondream/parakeet-ultra) further trained [NVIDIA Parakeet TDT 0.6B v3](https://huggingface.co/nvidia/parakeet-tdt-0.6b-v3) to create Parakeet Ultra. [FluidInference](https://huggingface.co/FluidInference/parakeet-ultra-coreml) converted it to Core ML. It comes with NVIDIA Parakeet CTC 110M, [converted by FluidInference](https://huggingface.co/FluidInference/parakeet-ctc-110m-coreml), which finds words from your vocabulary."
+                    credit: "[Moondream](https://huggingface.co/moondream/parakeet-ultra) further trained [NVIDIA Parakeet TDT 0.6B v3](https://huggingface.co/nvidia/parakeet-tdt-0.6b-v3) to create Parakeet Ultra. [FluidInference](https://huggingface.co/FluidInference/parakeet-ultra-coreml) converted it to Core ML."
                 )
                 Divider().padding(.horizontal, 16)
                 ModelLicenseRow(

@@ -27,10 +27,6 @@ nonisolated struct SpeechModel: Identifiable, Hashable, Codable, Sendable {
     /// that going back to it is instant. For the models people switch
     /// between; a model of several gigabytes gives its memory back instead.
     var staysLoaded = false
-    /// Whether giving the model the user's vocabulary helps it recognize the
-    /// words. Only for models where that was measured, and where text without
-    /// the words stays as it was.
-    var usesVocabulary = false
 
     func supports(language: String) -> Bool {
         languages.isEmpty || languages.contains(language)

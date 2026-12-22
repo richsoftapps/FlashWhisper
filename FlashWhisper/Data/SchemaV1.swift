@@ -183,12 +183,12 @@ nonisolated enum SchemaV1: VersionedSchema {
         }
     }
 
-    /// A word or name the transcriber should spell exactly this way.
+    /// A text replacement for transcripts.
     @Model
     final class VocabularyWord {
         var term: String = ""
-        /// Text that replaces `term` in transcripts. Empty for a plain word,
-        /// which is only a spelling hint for the model.
+        /// Text that replaces `term` in transcripts. Empty for a plain
+        /// word from an earlier version, which no longer does anything.
         var replacement: String = ""
         var createdAt: Date = Date.now
 

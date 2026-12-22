@@ -7,11 +7,12 @@ import SwiftData
 import SwiftUI
 import UniformTypeIdentifiers
 
-/// The Vocabulary page: words the model should know, and text replacements.
+/// The Vocabulary page: text replacements for transcripts.
 struct VocabularyView: View {
     @Environment(\.modelContext) private var modelContext
-    @Environment(SpeechModelManager.self) private var speechModels
-    @Query(sort: \VocabularyWord.createdAt, order: .reverse) private var words: [VocabularyWord]
+    /// Leaves out plain words from earlier versions, which had no replacement.
+    @Query(filter: #Predicate<VocabularyWord> { $0.replacement != "" }, sort: \VocabularyWord.createdAt, order: .reverse)
+    private var words: [VocabularyWord]
 
     @State private var input = ""
     /// Set while the field is asking what to replace this term with.
@@ -31,14 +32,6 @@ struct VocabularyView: View {
             inputField
                 .padding(.horizontal, 24)
                 .padding(.top, 18)
-            if let model = speechModels.selectedModel, !model.usesVocabulary {
-                Text("\(model.name) can’t listen for your words. It still applies replacements, and writes words like “FlashWhisper” without extra spaces.")
-                    .font(.caption)
-                    .foregroundStyle(.secondary)
-                    .fixedSize(horizontal: false, vertical: true)
-                    .padding(.horizontal, 40)
-                    .padding(.top, 8)
-            }
             if let importError {
                 Text(verbatim: importError)
                     .font(.callout)
@@ -76,7 +69,7 @@ struct VocabularyView: View {
             .buttonStyle(.plain)
             .accessibilityLabel("About vocabulary")
             .appPopover(isPresented: $showsInfo) {
-                Text("Words help every model except Whisper recognize names and terms you use. A word that sounds very different from how it is spelled may still need a replacement. Replacements swap one piece of text for another after transcription.")
+                Text("Replacements swap one piece of text for another after transcription.")
                     .font(.callout)
                     .frame(width: 280, alignment: .leading)
                     .fixedSize(horizontal: false, vertical: true)
@@ -93,7 +86,7 @@ struct VocabularyView: View {
                     .contentShape(Circle())
             }
             .buttonStyle(.plain)
-            .help("Import from a text file: one word per line, or “from -> to”")
+            .help("Import from a text file: one “from -> to” per line")
             .accessibilityLabel("Import")
         }
         .padding(.horizontal, 24)
@@ -109,17 +102,14 @@ struct VocabularyView: View {
                     .font(.system(size: 11, weight: .semibold))
                     .foregroundStyle(.secondary)
             }
-            TextField(termToReplace == nil ? "New word or replacement" : "Replace with…", text: $input)
+            TextField(termToReplace == nil ? "Text to replace" : "Replace with…", text: $input)
                 .textFieldStyle(.plain)
                 .focused($isInputFocused)
                 .onSubmit(submit)
                 .onExitCommand(perform: cancelReplacement)
 
             if termToReplace == nil {
-                ShortcutButton(title: "Add word", keys: ["return"], action: submit)
-                    .disabled(trimmedInput.isEmpty)
-                ShortcutButton(title: "Replace with…", keys: ["command", "return"], action: beginReplacement)
-                    .keyboardShortcut(.return, modifiers: .command)
+                ShortcutButton(title: "Replace with…", keys: ["return"], action: submit)
                     .disabled(trimmedInput.isEmpty)
             } else {
                 ShortcutButton(title: "Add replacement", keys: ["return"], action: submit)
@@ -144,15 +134,8 @@ struct VocabularyView: View {
             add(term: termToReplace, replacement: trimmedInput)
             self.termToReplace = nil
         } else {
-            add(term: trimmedInput, replacement: "")
+            termToReplace = trimmedInput
         }
-        input = ""
-        isInputFocused = true
-    }
-
-    private func beginReplacement() {
-        guard !trimmedInput.isEmpty else { return }
-        termToReplace = trimmedInput
         input = ""
         isInputFocused = true
     }
@@ -163,20 +146,9 @@ struct VocabularyView: View {
         self.termToReplace = nil
     }
 
-    /// A plain word and a replacement rule may share a term.
-    private struct EntryKey: Hashable {
-        let term: String
-        let isRule: Bool
-
-        init(_ term: String, _ replacement: String) {
-            self.term = VocabularyReplacer.key(for: term)
-            isRule = !replacement.isEmpty
-        }
-    }
-
     private func add(term: String, replacement: String) {
-        let key = EntryKey(term, replacement)
-        let existing = words.first { EntryKey($0.term, $0.replacement) == key }
+        let key = VocabularyReplacer.key(for: term)
+        let existing = words.first { VocabularyReplacer.key(for: $0.term) == key }
         save(term: term, replacement: replacement, existing: existing)
     }
 
@@ -198,14 +170,17 @@ struct VocabularyView: View {
             let hasAccess = url.startAccessingSecurityScopedResource()
             defer { if hasAccess { url.stopAccessingSecurityScopedResource() } }
             let rules = VocabularyReplacer.parse(try String(contentsOf: url, encoding: .utf8))
-            guard !rules.isEmpty else { return }
-            // Match the first (newest) entry, including words added earlier in this file.
+            guard !rules.isEmpty else {
+                importError = String(localized: "No replacements found. Write one “from -> to” per line.")
+                return
+            }
+            // Match the first (newest) entry, including ones added earlier in this file.
             var entries = Dictionary(
-                words.lazy.map { (EntryKey($0.term, $0.replacement), $0) },
+                words.lazy.map { (VocabularyReplacer.key(for: $0.term), $0) },
                 uniquingKeysWith: { first, _ in first }
             )
             for rule in rules {
-                let key = EntryKey(rule.term, rule.replacement)
+                let key = VocabularyReplacer.key(for: rule.term)
                 entries[key] = save(term: rule.term, replacement: rule.replacement, existing: entries[key])
             }
         } catch {
@@ -253,15 +228,13 @@ private struct VocabularyRow: View {
             Text(verbatim: word.term)
                 .lineLimit(1)
                 .frame(width: 150, alignment: .leading)
-            if !word.replacement.isEmpty {
-                Image(systemName: "arrow.right")
-                    .font(.system(size: 9, weight: .bold))
-                    .frame(width: 18, height: 18)
-                    .background(.primary.opacity(0.14), in: RoundedRectangle(cornerRadius: 4))
-                    .accessibilityLabel("is replaced with")
-                Text(verbatim: word.replacement)
-                    .lineLimit(1)
-            }
+            Image(systemName: "arrow.right")
+                .font(.system(size: 9, weight: .bold))
+                .frame(width: 18, height: 18)
+                .background(.primary.opacity(0.14), in: RoundedRectangle(cornerRadius: 4))
+                .accessibilityLabel("is replaced with")
+            Text(verbatim: word.replacement)
+                .lineLimit(1)
             Spacer(minLength: 8)
             Button(action: onDelete) {
                 Image(systemName: "xmark")

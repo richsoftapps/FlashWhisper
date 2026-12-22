@@ -23,8 +23,7 @@ nonisolated struct HaasEngine: TranscriptionEngine {
             summary: String(localized: "Japanese only"),
             downloadSize: HaasEngine.files.reduce(0) { $0 + $1.size },
             languages: ["ja"],
-            staysLoaded: true,
-            usesVocabulary: true
+            staysLoaded: true
         ),
     ]
 
@@ -114,8 +113,6 @@ private actor HaasJapaneseTranscriber: Transcriber {
             throw TranscriptionError.unsupportedLanguage(language: language, modelName: model.name)
         }
         let samples = try audio.modelSamples()
-        // Words the model cannot spell are no reason not to transcribe.
-        let vocabulary = options.vocabulary.isEmpty ? nil : try? Vocabulary(options.vocabulary)
         onProgress(TranscriptionUpdate(fraction: 0, text: ""))
 
         var text = ""
@@ -131,7 +128,7 @@ private actor HaasJapaneseTranscriber: Transcriber {
             guard let recognizer else { throw TranscriptionError.modelNotInstalled(name: model.name) }
             if !CohereAudio.isSilent(samples[range]) {
                 let offset = Double(range.lowerBound) / AudioSource.modelSampleRate
-                for sentence in try recognizer.timedSentences(in: Array(samples[range]), vocabulary: vocabulary) {
+                for sentence in try recognizer.timedSentences(in: Array(samples[range])) {
                     text += sentence.text
                     segments.append(Transcript.Segment(
                         text: sentence.text, start: offset + sentence.start, end: offset + sentence.end

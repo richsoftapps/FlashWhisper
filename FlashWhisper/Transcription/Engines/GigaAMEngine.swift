@@ -21,8 +21,7 @@ nonisolated struct GigaAMEngine: TranscriptionEngine {
             summary: String(localized: "Russian and English"),
             downloadSize: (GigaAMEngine.encoderFiles + GigaAMEngine.decoderFiles).reduce(0) { $0 + $1.size },
             languages: ["ru", "en"],
-            staysLoaded: true,
-            usesVocabulary: true
+            staysLoaded: true
         ),
     ]
 
@@ -86,7 +85,7 @@ nonisolated struct GigaAMEngine: TranscriptionEngine {
         // get a quarter more words wrong.
         let runtime = try await GigaAMRuntime(folder: folder, computeUnits: .cpuAndGPU)
         // The first run is slow; get it over with before someone is waiting.
-        _ = try runtime.words(in: [Float](repeating: 0, count: Int(AudioSource.modelSampleRate))[...], vocabulary: [])
+        _ = try runtime.words(in: [Float](repeating: 0, count: Int(AudioSource.modelSampleRate))[...])
         return GigaAMTranscriber(model: model, runtime: runtime)
     }
 }
@@ -129,7 +128,7 @@ private actor GigaAMTranscriber: Transcriber {
                 let offset = Double(range.lowerBound) / AudioSource.modelSampleRate
                 let end = Double(range.upperBound) / AudioSource.modelSampleRate
                 let words = try autoreleasepool {
-                    try runtime.words(in: samples[range], vocabulary: options.vocabulary)
+                    try runtime.words(in: samples[range])
                 }.map {
                     CohereAudio.TimedWord(text: $0.text, start: min($0.start + offset, end), end: min($0.end + offset, end))
                 }

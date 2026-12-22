@@ -148,9 +148,6 @@ private actor WhisperKitTranscriber: Transcriber {
         if options.language == nil || options.language == "ja" {
             decoding.firstTokenLogProbThreshold = -3.5
         }
-        // The vocabulary is left out. Whisper has no word list, and a prompt
-        // of the words did harm (2026-12): 14 of 29 words right instead of
-        // 13, at less than half the speed, and whole sentences went missing.
 
         let live = LiveTranscript(
             audioSeconds: Double(samples.count) / AudioSource.modelSampleRate,
@@ -239,7 +236,7 @@ private nonisolated final class LiveTranscript: @unchecked Sendable {
             let now = ContinuousClock.now
             if let lastEmit, now - lastEmit < .milliseconds(100) { return }
 
-            // progress.text includes the vocabulary prompt, even with
+            // progress.text includes the prompt, even with
             // skipSpecialTokens. Match WhisperKit's final token boundary.
             let special = tokenizer.specialTokens
             guard let sot = progress.tokens.firstIndex(of: special.startOfTranscriptToken) else { return }

@@ -271,9 +271,6 @@ final class SpeechModelManager {
             running[model.id, default: 0] += 1
             defer { transcriptionEnded(on: model.id) }
             onModel(transcriber.model)
-            // Goes by the model that runs: the selection can change while one loads.
-            var options = options
-            if !transcriber.model.usesVocabulary { options.vocabulary = [] }
             return try await transcriber.transcribe(audio, options: options, onProgress: onProgress)
         }
     }

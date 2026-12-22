@@ -23,18 +23,9 @@ nonisolated struct VocabularyReplacer: Sendable {
 
     var isEmpty: Bool { rules.isEmpty }
 
-    /// - Parameter spellings: Words to write exactly like this where a model
-    ///   wrote them with other spaces, such as "Flash Whisper" for
-    ///   "FlashWhisper". The rules come first.
-    init(rules: [Rule], spellings: [String] = []) {
-        let ruled = Self.orderedRules(rules)
-        let terms = Set(ruled.map { Self.key(for: $0.term) })
-        let spelled = Self.orderedRules(spellings.map { Rule(term: $0, replacement: $0) })
-            .filter { !terms.contains(Self.key(for: $0.term)) }
-            .compactMap { rule in Self.spacingPattern(for: rule.term).map { (rule, $0) } }
-        let usable = ruled + spelled.map(\.0)
-        let pattern = (ruled.map { Self.pattern(for: $0.term) } + spelled.map(\.1))
-            .map { "(" + $0 + ")" }.joined(separator: "|")
+    init(rules: [Rule]) {
+        let usable = Self.orderedRules(rules)
+        let pattern = usable.map { "(" + Self.pattern(for: $0.term) + ")" }.joined(separator: "|")
         let regex = usable.isEmpty ? nil : try? NSRegularExpression(pattern: pattern, options: .caseInsensitive)
         self.regex = regex
         self.rules = regex == nil ? [] : usable
@@ -85,7 +76,8 @@ nonisolated struct VocabularyReplacer: Sendable {
         collapsingWhitespace(term).lowercased()
     }
 
-    /// Reads one entry per line: `word`, or `from -> to` (also `→`, a comma or a tab).
+    /// Reads one replacement per line: `from -> to` (also `→`, a comma or a tab).
+    /// Skips lines without both sides.
     static func parse(_ contents: String) -> [Rule] {
         contents.split(whereSeparator: \.isNewline).compactMap { line in
             var parts = [String(line)]
@@ -95,7 +87,7 @@ nonisolated struct VocabularyReplacer: Sendable {
             }
             let term = collapsingWhitespace(parts[0])
             let replacement = parts.dropFirst().joined(separator: " ").trimmingCharacters(in: .whitespaces)
-            return term.isEmpty ? nil : Rule(term: term, replacement: replacement)
+            return term.isEmpty || replacement.isEmpty ? nil : Rule(term: term, replacement: replacement)
         }
     }
 
@@ -141,42 +133,6 @@ nonisolated struct VocabularyReplacer: Sendable {
             pattern += "(?!\(wordCharacter))"
         }
         return pattern
-    }
-
-    /// A pattern that matches `word` with or without spaces where it could
-    /// have them: between its words, before a capital inside it ("RevenueCat"),
-    /// and between any two Hangul letters. `nil` for a word without such a
-    /// place, or one so short that its parts may be words of their own.
-    private static func spacingPattern(for word: String) -> String? {
-        let characters = Array(collapsingWhitespace(word))
-        guard characters.count(where: { !$0.isWhitespace }) >= 4 else { return nil }
-        var pattern = ""
-        var hasGap = false
-        for (index, character) in characters.enumerated() {
-            if character.isWhitespace {
-                pattern += #"\s*"#
-                hasGap = true
-                continue
-            }
-            if index > 0 {
-                let previous = characters[index - 1]
-                if (previous.isLowercase && character.isUppercase) || (isHangul(previous) && isHangul(character)) {
-                    pattern += #"\s*"#
-                    hasGap = true
-                }
-            }
-            pattern += NSRegularExpression.escapedPattern(for: String(character))
-        }
-        guard hasGap else { return nil }
-        // Hangul has no word edge for `wordCharacter`, but such a word still
-        // has to begin where one begins; particles may follow it.
-        let start = #"(?<![\p{L}\p{N}])"#
-        let end = characters.last.map(isWordCharacter) == true ? "(?!\(wordCharacter))" : ""
-        return start + pattern + end
-    }
-
-    private static func isHangul(_ character: Character) -> Bool {
-        character.unicodeScalars.allSatisfy { (0xAC00...0xD7A3).contains($0.value) }
     }
 
     private static func isWordCharacter(_ character: Character) -> Bool {
