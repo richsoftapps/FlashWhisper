@@ -7,38 +7,31 @@ import SwiftUI
 
 /// The end of Home's header: importing, and while a recording runs, started
 /// from the File menu or with its shortcut, the button that stops it.
-struct HomeActions: View {
+struct HomeActions<Options: View>: View {
+    /// Goes on the same glass as importing.
+    @ViewBuilder var options: Options
+
     @Environment(AppNavigation.self) private var navigation
     @Environment(VoiceRecordingController.self) private var recording
 
     var body: some View {
         HStack(spacing: 8) {
-            Button { navigation.importFiles() } label: {
-                Image(systemName: "square.and.arrow.down")
-                    .headerIcon()
-            }
-            .buttonStyle(.plain)
-            .help("Import audio or video files (⌘O). You can also drop them on the window.")
-            .accessibilityLabel("Import")
             if recording.phase != .idle {
                 RecordButton()
                     .controlSize(.large)
             }
+            BarGroup {
+                Button { navigation.importFiles() } label: {
+                    Image(systemName: "square.and.arrow.down")
+                }
+                .barTip(
+                    "Import audio or video files", detail: "You can also drop them on the window.", keys: "⌘O"
+                )
+                options
+            }
         }
         .lineLimit(1)
         .fixedSize()
-    }
-}
-
-extension View {
-    /// The round, faintly filled look of an icon button in a page's header,
-    /// as tall as the search field next to it.
-    func headerIcon(isHovered: Bool = false) -> some View {
-        font(.system(size: 15, weight: .medium))
-            .foregroundStyle(isHovered ? .primary : .secondary)
-            .frame(width: SearchField.height, height: SearchField.height)
-            .background(.primary.opacity(0.06), in: Circle())
-            .contentShape(Circle())
     }
 }
 

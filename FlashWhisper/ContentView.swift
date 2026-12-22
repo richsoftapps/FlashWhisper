@@ -59,6 +59,7 @@ struct ContentView: View {
                     }
                 }
         }
+        .showsBarTips()
         .overlay {
             if isDropTargeted {
                 RoundedRectangle(cornerRadius: 14)

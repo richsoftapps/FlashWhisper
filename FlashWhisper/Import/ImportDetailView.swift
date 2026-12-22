@@ -24,6 +24,8 @@ struct TranscriptDetailView: View {
     @State private var waveform: [UInt8] = []
     @State private var exportError: String?
     @State private var isRetranscribing = false
+    @State private var copies = 0
+    @State private var isCopied = false
 
     var body: some View {
         VStack(alignment: .leading, spacing: 0) {
@@ -58,96 +60,120 @@ struct TranscriptDetailView: View {
 
     private var toolbar: some View {
         PageBar {
-            Button(action: onBack) {
-                Label("Home", systemImage: "chevron.left")
+            BarGroup {
+                Button(action: onBack) {
+                    Image(systemName: "chevron.left")
+                }
+                .keyboardShortcut(.cancelAction)
+                .barTip("Back to Home", keys: "esc")
             }
-            .keyboardShortcut(.cancelAction)
             Spacer()
             if let job {
-                if case .failed = job.state {
-                    Button("Try Again") { importer.retry(job.id) }
-                    Button("Dismiss") {
-                        importer.remove(job.id)
-                        // A file transcribed again is still there to go back to.
-                        if recording == nil { onBack() }
-                    }
-                } else {
-                    // Pausing keeps what is transcribed so far; cancelling does not.
-                    if job.state == .transcribing, job.live != nil {
-                        Button {
-                            importer.pause(job.id)
-                        } label: {
-                            Label("Pause", systemImage: "pause.fill")
-                        }
-                    }
-                    Button("Cancel") {
-                        importer.remove(job.id)
-                        if recording == nil { onBack() }
-                    }
-                    .disabled(job.state == .pausing)
-                }
+                BarGroup { jobActions(job) }
             } else if let recording {
-                let audioURL = recording.existingAudioURL
-                if audioURL != nil {
-                    Button {
-                        isRetranscribing = true
-                    } label: {
-                        Label("Transcribe Again…", systemImage: "arrow.triangle.2.circlepath")
-                    }
-                }
-                Button {
-                    NSPasteboard.general.clearContents()
-                    NSPasteboard.general.setString(recording.textWithSpeakers, forType: .string)
-                } label: {
-                    Label("Copy", systemImage: "doc.on.doc")
-                }
-                .disabled(recording.transcript.isEmpty)
-                Menu {
-                    let formats = TranscriptExport.allCases.filter { $0.isAvailable(for: recording) }
-                    ForEach(formats) { format in
-                        // The audio is a different kind of thing from the texts.
-                        if format == .audio, formats.count > 1 { Divider() }
-                        Button {
-                            Task { exportError = await format.save(recording) }
-                        } label: {
-                            Label(format.title, systemImage: format.symbolName)
-                        }
-                    }
-                } label: {
-                    Label("Export", systemImage: "square.and.arrow.up")
-                }
-                .fixedSize()
-                .disabled(!TranscriptExport.allCases.contains { $0.isAvailable(for: recording) })
-                // The rarely used actions stay out of the way.
-                Menu {
-                    if let audioURL {
-                        Button {
-                            NSWorkspace.shared.activateFileViewerSelecting([audioURL])
-                        } label: {
-                            Label("Show Audio", systemImage: "waveform")
-                        }
-                        Divider()
-                    }
-                    Button(role: .destructive) {
-                        player.unload()
-                        speakers.cancel(recording)
-                        recording.delete()
-                        onBack()
-                    } label: {
-                        Label("Delete", systemImage: "trash")
-                    }
-                } label: {
-                    Label("More", systemImage: "ellipsis")
-                        .labelStyle(.iconOnly)
-                        .headerIcon()
-                }
-                .menuStyle(.button)
-                .buttonStyle(.plain)
-                .menuIndicator(.hidden)
-                .fixedSize()
-                .help("More")
+                BarGroup { recordingActions(recording) }
             }
         }
+    }
+
+    @ViewBuilder
+    private func jobActions(_ job: FileImportController.Job) -> some View {
+        if case .failed = job.state {
+            Button("Try Again") { importer.retry(job.id) }
+            BarDivider()
+            Button("Dismiss") {
+                importer.remove(job.id)
+                // A file transcribed again is still there to go back to.
+                if recording == nil { onBack() }
+            }
+        } else {
+            // Pausing keeps what is transcribed so far; cancelling does not.
+            if job.state == .transcribing, job.live != nil {
+                Button {
+                    importer.pause(job.id)
+                } label: {
+                    Label("Pause", systemImage: "pause.fill")
+                }
+                .barTip("Pause", detail: "Keeps what is transcribed so far.")
+                BarDivider()
+            }
+            Button("Cancel") {
+                importer.remove(job.id)
+                if recording == nil { onBack() }
+            }
+            .disabled(job.state == .pausing)
+            .barTip("Cancel", detail: "Discards what is transcribed so far.")
+        }
+    }
+
+    @ViewBuilder
+    private func recordingActions(_ recording: any SavedTranscript) -> some View {
+        let audioURL = recording.existingAudioURL
+        if audioURL != nil {
+            Button {
+                isRetranscribing = true
+            } label: {
+                Image(systemName: "arrow.triangle.2.circlepath")
+            }
+            .barTip("Transcribe Again…", detail: "With another model or language.")
+            BarDivider()
+        }
+        Button {
+            NSPasteboard.general.clearContents()
+            NSPasteboard.general.setString(recording.textWithSpeakers, forType: .string)
+            copies += 1
+        } label: {
+            Image(systemName: isCopied ? "checkmark" : "doc.on.doc")
+                .contentTransition(.symbolEffect(.replace))
+        }
+        .disabled(recording.transcript.isEmpty)
+        .barTip("Copy the text")
+        // The icon is all there is to say that it was copied.
+        .task(id: copies) {
+            guard copies > 0 else { return }
+            isCopied = true
+            try? await Task.sleep(for: .seconds(1.5))
+            if !Task.isCancelled { isCopied = false }
+        }
+        Menu {
+            let formats = TranscriptExport.allCases.filter { $0.isAvailable(for: recording) }
+            ForEach(formats) { format in
+                // The audio is a different kind of thing from the texts.
+                if format == .audio, formats.count > 1 { Divider() }
+                Button {
+                    Task { exportError = await format.save(recording) }
+                } label: {
+                    Label(format.title, systemImage: format.symbolName)
+                }
+            }
+        } label: {
+            Image(systemName: "square.and.arrow.up")
+        }
+        .disabled(!TranscriptExport.allCases.contains { $0.isAvailable(for: recording) })
+        .barTip("Export", detail: "Save the text or the audio as a file.")
+        BarDivider()
+        // The rarely used actions stay out of the way.
+        Menu {
+            if let audioURL {
+                Button {
+                    NSWorkspace.shared.activateFileViewerSelecting([audioURL])
+                } label: {
+                    Label("Show Audio", systemImage: "waveform")
+                }
+                Divider()
+            }
+            Button(role: .destructive) {
+                player.unload()
+                speakers.cancel(recording)
+                recording.delete()
+                onBack()
+            } label: {
+                Label("Delete", systemImage: "trash")
+            }
+        } label: {
+            Image(systemName: "ellipsis")
+        }
+        .barTip("More")
     }
 
     private func finished(_ recording: any SavedTranscript) -> some View {
