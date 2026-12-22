@@ -60,8 +60,7 @@ struct HomeView: View {
                     // done from other apps, so it is not among the buttons.
                     DictationHint()
                 } actions: {
-                    HomeActions()
-                    optionsMenu
+                    HomeActions { optionsMenu }
                     SearchField(prompt: "Search recordings", text: $search)
                 }
             }
@@ -102,14 +101,10 @@ struct HomeView: View {
                 .disabled(selection.entries.isEmpty)
         } label: {
             Image(systemName: "line.3.horizontal.decrease")
-                .headerIcon()
         }
-        .menuStyle(.button)
-        .buttonStyle(.plain)
-        .menuIndicator(.hidden)
-        .fixedSize()
-        .help("Choose what to list")
-        .accessibilityLabel("List options")
+        // Lit while something is left out of the list.
+        .buttonStyle(BarButtonStyle(isOn: filter != .all || selectedDay != nil))
+        .barTip("Choose what to list")
         .popover(isPresented: $showsCalendar, arrowEdge: .bottom) {
             CalendarPopover(selectedDay: $selectedDay, today: today) { showsCalendar = false }
         }

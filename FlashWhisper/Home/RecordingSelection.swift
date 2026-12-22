@@ -113,32 +113,34 @@ struct SelectionHeader: View {
         PageHeader(title: count == 0 ? "Select Recordings" : "\(count) Selected") {
             Text("Click to add or remove, ⇧-click for a range")
         } actions: {
-            Button("Select All") { selection.selectAll() }
-                .keyboardShortcut("a", modifiers: .command)
-                .disabled(selection.hasAll)
-                .help("Select everything in the list (⌘A)")
-            Button {
-                selection.copy()
-                isCopied = true
-            } label: {
-                Image(systemName: isCopied ? "checkmark" : "doc.on.doc").headerIcon()
+            BarGroup {
+                Button("Select All") { selection.selectAll() }
+                    .keyboardShortcut("a", modifiers: .command)
+                    .disabled(selection.hasAll)
+                    .barTip("Select everything in the list", keys: "⌘A")
+                BarDivider()
+                Button {
+                    selection.copy()
+                    isCopied = true
+                } label: {
+                    Image(systemName: isCopied ? "checkmark" : "doc.on.doc")
+                        .contentTransition(.symbolEffect(.replace))
+                }
+                .keyboardShortcut("c", modifiers: .command)
+                .disabled(count == 0)
+                .barTip("Copy the text", keys: "⌘C")
+                Button { selection.confirmsDeletion = true } label: {
+                    Image(systemName: "trash")
+                }
+                .keyboardShortcut(.delete, modifiers: [])
+                .disabled(count == 0)
+                .barTip("Delete", keys: "⌫")
             }
-            .buttonStyle(.plain)
-            .keyboardShortcut("c", modifiers: .command)
-            .disabled(count == 0)
-            .help("Copy the text (⌘C)")
-            .accessibilityLabel("Copy")
-            Button { selection.confirmsDeletion = true } label: {
-                Image(systemName: "trash").headerIcon()
+            BarGroup {
+                Button("Done") { selection.end() }
+                    .keyboardShortcut(.cancelAction)
+                    .barTip("Stop selecting", keys: "esc")
             }
-            .buttonStyle(.plain)
-            .keyboardShortcut(.delete, modifiers: [])
-            .disabled(count == 0)
-            .help("Delete (⌫)")
-            .accessibilityLabel("Delete")
-            Button("Done") { selection.end() }
-                .keyboardShortcut(.cancelAction)
-                .help("Stop selecting (esc)")
         }
         .onChange(of: count) { isCopied = false }
     }

@@ -41,7 +41,7 @@ struct SearchField: View {
         .font(.body)
         .padding(.horizontal, 12)
         .frame(width: 220, height: Self.height)
-        .background(.primary.opacity(0.06), in: Capsule())
+        .barSurface()
         .overlay {
             Capsule().strokeBorder(Color.accentColor.opacity(isFocused ? 0.6 : 0), lineWidth: 2)
         }
