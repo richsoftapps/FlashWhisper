@@ -6,15 +6,17 @@
 import CoreAudio
 import SwiftUI
 
-/// The Sound pane: the microphone FlashWhisper records from, how loud the
-/// Mac plays, and what happens to the Mac's own sound while recording.
+/// The Sound pane: the microphone FlashWhisper records from, the sounds it
+/// makes, how loud the Mac plays, and what happens to the Mac's own sound
+/// while recording.
 struct SoundSettingsView: View {
+    @AppStorage(SettingsKey.soundEffectStyle) private var effectStyle: SoundEffectStyle = .simple
+    @AppStorage(SettingsKey.soundEffectVolume) private var effectVolume = SettingsDefault.soundEffectVolume
     @AppStorage(SettingsKey.microphoneUID) private var microphoneUID = ""
     @AppStorage(SettingsKey.soundWhileRecording) private var soundWhileRecording: SoundWhileRecording = .keepPlaying
     @AppStorage(SettingsKey.boostMicrophoneVolume) private var boostsMicrophone = false
 
     @State private var microphones: [AudioDevices.Microphone] = []
-    @State private var showsBoostHelp = false
     @State private var levels = MicrophoneLevelMonitor()
     /// The microphone's own volume, or `nil` if it has none to set.
     @State private var inputVolume: Float?
@@ -28,19 +30,14 @@ struct SoundSettingsView: View {
     }
 
     var body: some View {
-        VStack(alignment: .leading, spacing: 10) {
-            Text("Input")
-                .font(.callout.weight(.semibold))
-                .padding(.leading, 2)
-
-            MicrophoneList(
-                microphones: microphones,
-                defaultName: AudioDevices.defaultDevice(.input).flatMap(AudioDevices.name(of:)),
-                selection: $microphoneUID
-            )
-
-            SoundSettingsCard {
-                SoundSettingsRow(title: "Input volume") {
+        VStack(spacing: settingsSectionSpacing) {
+            SettingsSection(title: "Microphone") {
+                MicrophoneList(
+                    microphones: microphones,
+                    defaultName: AudioDevices.defaultDevice(.input).flatMap(AudioDevices.name(of:)),
+                    selection: $microphoneUID
+                )
+                SettingsRow(title: "Input volume") {
                     Slider(
                         value: Binding { Double(inputVolume ?? 0) } set: { volume in
                             guard let microphone, AudioDevices.setVolume(Float(volume), of: microphone, .input) else { return }
@@ -61,20 +58,48 @@ struct SoundSettingsView: View {
                     .disabled(inputVolume == nil)
                     .help(inputVolume == nil ? "This microphone has no volume to set." : "")
                 }
-                Divider().padding(.horizontal, 16)
-                SoundSettingsRow(title: "Input level") {
+                SettingsRow(title: "Input level") {
                     InputLevelMeter(level: levels.level)
                         .frame(width: 260)
                 }
             }
 
-            Text("Output")
-                .font(.callout.weight(.semibold))
-                .padding(.top, 12)
-                .padding(.leading, 2)
+            SettingsSection(title: "Start and stop sounds") {
+                SettingsRow(title: "Style") {
+                    // Set through the binding, so that only a choice made
+                    // here plays: it is chosen by ear.
+                    Picker("Sound effects", selection: Binding { effectStyle } set: { style in
+                        effectStyle = style
+                        SoundEffects.shared.play(.start, style: style)
+                    }) {
+                        ForEach(SoundEffectStyle.allCases) { style in
+                            Text(style.title).tag(style)
+                        }
+                    }
+                    .pickerStyle(.segmented)
+                    .labelsHidden()
+                    .fixedSize()
+                }
+                if effectStyle != .off {
+                    SettingsRow(title: "Volume") {
+                        Slider(value: $effectVolume, in: 0...1) {
+                            Text("Volume")
+                        } minimumValueLabel: {
+                            Image(systemName: "speaker.fill")
+                        } maximumValueLabel: {
+                            Image(systemName: "speaker.wave.3.fill")
+                        } onEditingChanged: { isEditing in
+                            if !isEditing { SoundEffects.shared.play(.start) }
+                        }
+                        .labelsHidden()
+                        .foregroundStyle(.secondary)
+                        .frame(width: 260)
+                    }
+                }
+            }
 
-            SoundSettingsCard {
-                SoundSettingsRow(title: "Output volume") {
+            SettingsSection(title: "Output") {
+                SettingsRow(title: "Output volume") {
                     Slider(
                         value: Binding { Double(outputVolume ?? 0) } set: { volume in
                             guard let output = AudioDevices.defaultDevice(.output),
@@ -98,14 +123,14 @@ struct SoundSettingsView: View {
                 }
             }
 
-            Text("While Recording")
-                .font(.callout.weight(.semibold))
-                .padding(.top, 12)
-                .padding(.leading, 2)
-
-            SoundSettingsCard {
-                SoundSettingsRow(title: "Sound while recording") {
-                    Picker("Sound while recording", selection: $soundWhileRecording) {
+            SettingsSection(
+                title: "While recording",
+                footer: soundWhileRecording == .pause
+                    ? "Pause presses the Play/Pause key when sound is playing as a recording starts, and again when it ends."
+                    : nil
+            ) {
+                SettingsRow(title: "Other sound on this Mac") {
+                    Picker("Other sound on this Mac", selection: $soundWhileRecording) {
                         ForEach(SoundWhileRecording.allCases) { mode in
                             Label(mode.title, systemImage: mode.symbolName).tag(mode)
                         }
@@ -113,40 +138,11 @@ struct SoundSettingsView: View {
                     .labelsHidden()
                     .fixedSize()
                 }
-                Divider().padding(.horizontal, 16)
-                SoundSettingsRow {
-                    HStack(spacing: 6) {
-                        Text("Automatically increase microphone volume")
-                            .font(.callout.weight(.medium))
-                        Button {
-                            showsBoostHelp = true
-                        } label: {
-                            Image(systemName: "questionmark.circle")
-                                .foregroundStyle(.secondary)
-                        }
-                        .buttonStyle(.plain)
-                        .accessibilityLabel("About this setting")
-                        .appPopover(isPresented: $showsBoostHelp) {
-                            Text("Turns the microphone's input volume all the way up while recording, and back afterwards. Has no effect on microphones without a volume of their own.")
-                                .font(.callout)
-                                .fixedSize(horizontal: false, vertical: true)
-                                .padding(14)
-                                .frame(width: 300)
-                        }
-                    }
-                } control: {
-                    Toggle("Automatically increase microphone volume", isOn: $boostsMicrophone)
-                        .toggleStyle(.switch)
-                        .labelsHidden()
-                }
-            }
-
-            if soundWhileRecording == .pause {
-                Text("Pause presses the Play/Pause key when sound is playing as a recording starts, and again when it ends.")
-                    .font(.caption)
-                    .foregroundStyle(.secondary)
-                    .fixedSize(horizontal: false, vertical: true)
-                    .padding(.horizontal, 4)
+                SettingsToggle(
+                    title: "Turn microphone volume all the way up",
+                    help: "Turns the microphone's input volume all the way up while recording, and back afterwards. Has no effect on microphones without a volume of their own.",
+                    isOn: $boostsMicrophone
+                )
             }
         }
         // Read when the pane opens: microphones come and go.
@@ -192,11 +188,8 @@ private struct MicrophoneList: View {
                 row(uid: selection, name: Text("Not Connected"), type: "")
             }
         }
-        .clipShape(RoundedRectangle(cornerRadius: 14))
-        .background(.primary.opacity(0.05), in: RoundedRectangle(cornerRadius: 14))
-        .overlay {
-            RoundedRectangle(cornerRadius: 14).strokeBorder(.primary.opacity(0.08))
-        }
+        // Follows the card's corners where it touches them.
+        .clipShape(UnevenRoundedRectangle(topLeadingRadius: 14, topTrailingRadius: 14))
     }
 
     private func row(uid: String, name: Text, type: String) -> some View {
@@ -247,40 +240,6 @@ private struct InputLevelMeter: View {
 
     private var litBars: Int {
         Int((level * Float(Self.barCount)).rounded())
-    }
-}
-
-private struct SoundSettingsCard<Content: View>: View {
-    @ViewBuilder var content: Content
-
-    var body: some View {
-        VStack(spacing: 0) { content }
-            .background(.primary.opacity(0.05), in: RoundedRectangle(cornerRadius: 14))
-            .overlay {
-                RoundedRectangle(cornerRadius: 14).strokeBorder(.primary.opacity(0.08))
-            }
-    }
-}
-
-/// A label on the left and its control on the right.
-private struct SoundSettingsRow<Title: View, Control: View>: View {
-    @ViewBuilder var title: Title
-    @ViewBuilder var control: Control
-
-    var body: some View {
-        HStack(spacing: 12) {
-            title
-            Spacer(minLength: 12)
-            control
-        }
-        .padding(.horizontal, 16)
-        .padding(.vertical, 12)
-    }
-}
-
-extension SoundSettingsRow where Title == Text {
-    init(title: LocalizedStringKey, @ViewBuilder control: () -> Control) {
-        self.init(title: { Text(title).font(.callout.weight(.medium)) }, control: control)
     }
 }
 

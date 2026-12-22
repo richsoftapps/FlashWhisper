@@ -26,8 +26,10 @@ final class AppNavigation {
             .flatMap(SidebarItem.init(rawValue:)) ?? .home
     }
 
-    func openSettings(_ pane: SettingsPane = .appearance) {
-        settingsPane = pane
+    /// Opens Settings at `pane`, or where the user last was.
+    func openSettings(_ pane: SettingsPane? = nil) {
+        settingsPane = pane ?? UserDefaults.standard.string(forKey: SettingsKey.lastSettingsPane)
+            .flatMap(SettingsPane.init(rawValue:)) ?? .models
     }
 
     /// Goes to Home and opens its file picker.

@@ -5,8 +5,8 @@
 
 import SwiftUI
 
-/// The Dictation pane: which model listens, in which language, and how the
-/// text is put into the app in front.
+/// The Dictation pane: which model listens, in which language, how the text
+/// is put into the app in front, and whether speakers are told apart.
 struct DictationSettingsView: View {
     /// Switches Settings to the Models pane.
     var onOpenModels: () -> Void
@@ -14,20 +14,18 @@ struct DictationSettingsView: View {
     @Environment(SpeechModelManager.self) private var models
     @AppStorage(SettingsKey.dictationLanguage) private var language = ""
     @AppStorage(SettingsKey.autocapitalizeInsert) private var autocapitalizes = SettingsDefault.autocapitalizeInsert
+    @AppStorage(SettingsKey.identifySpeakersOnImport) private var identifiesSpeakers = false
 
     var body: some View {
-        VStack(spacing: 10) {
-            DictationSettingsCard {
-                DictationSettingsRow(
-                    title: "Transcription Model",
+        VStack(spacing: settingsSectionSpacing) {
+            SettingsSection(title: "Transcription") {
+                SettingsRow(
+                    title: "Model",
                     help: "The model that turns speech into text, for dictation and imported files. Download more in Models, and star the ones you switch between to have them first in the menu."
                 ) {
                     modelPicker
                 }
-
-                Divider().padding(.leading, 16)
-
-                DictationSettingsRow(
+                SettingsRow(
                     title: "Language",
                     help: "The language you speak. With Auto-detect the model works it out, which can go wrong in a short dictation."
                 ) {
@@ -35,19 +33,22 @@ struct DictationSettingsView: View {
                 }
             }
 
-            DictationSettingsCard {
-                DictationSettingsRow(
-                    title: "Autocapitalize Insert",
-                    help: "Starts the text with a capital letter at the beginning of a sentence, and with a small letter when it continues one. Needs an app that lets FlashWhisper read the text before the cursor; elsewhere the text is inserted as the model wrote it."
-                ) {
-                    Toggle("Autocapitalize Insert", isOn: $autocapitalizes)
-                        .toggleStyle(.switch)
-                        .controlSize(.small)
-                        .labelsHidden()
-                }
+            SettingsSection(title: "Text") {
+                SettingsToggle(
+                    title: "Match capitalization to the text before",
+                    help: "Starts the text with a capital letter at the beginning of a sentence, and with a small letter when it continues one. Needs an app that lets FlashWhisper read the text before the cursor; elsewhere the text is inserted as the model wrote it.",
+                    isOn: $autocapitalizes
+                )
             }
 
-            SpeakerIdentificationSetting()
+            SettingsSection(title: "Speakers") {
+                SettingsToggle(
+                    title: "Identify speakers automatically",
+                    detail: "Labels who is speaking in dictations and imported files, in your history. Needs a one-time download of about 190 MB.",
+                    help: "Dictated text is still inserted at once, without labels. Meetings always have their speakers identified, whatever is chosen here.",
+                    isOn: $identifiesSpeakers
+                )
+            }
         }
         .task { await models.refresh() }
     }
@@ -78,65 +79,6 @@ struct DictationSettingsView: View {
             }
             .labelsHidden()
             .fixedSize()
-        }
-    }
-}
-
-struct DictationSettingsCard<Content: View>: View {
-    @ViewBuilder var content: Content
-
-    var body: some View {
-        VStack(spacing: 0) { content }
-            .background(.primary.opacity(0.05), in: RoundedRectangle(cornerRadius: 14))
-            .overlay {
-                RoundedRectangle(cornerRadius: 14).strokeBorder(.primary.opacity(0.08))
-            }
-    }
-}
-
-/// A title with an optional ⓘ on the left, and its control on the right.
-struct DictationSettingsRow<Control: View>: View {
-    let title: LocalizedStringKey
-    var help: LocalizedStringKey?
-    @ViewBuilder var control: Control
-
-    var body: some View {
-        HStack(spacing: 8) {
-            Text(title)
-                .font(.callout.weight(.medium))
-            if let help {
-                InfoButton(text: help)
-            }
-            Spacer(minLength: 12)
-            control
-        }
-        .frame(minHeight: 24)
-        .padding(.horizontal, 16)
-        .padding(.vertical, 10)
-    }
-}
-
-/// A small ⓘ that explains a setting in a popover.
-struct InfoButton: View {
-    let text: LocalizedStringKey
-    @State private var isShown = false
-
-    var body: some View {
-        Button {
-            isShown = true
-        } label: {
-            Image(systemName: "info.circle")
-                .font(.system(size: 12))
-                .foregroundStyle(.secondary)
-        }
-        .buttonStyle(.plain)
-        .accessibilityLabel("About this setting")
-        .appPopover(isPresented: $isShown) {
-            Text(text)
-                .font(.callout)
-                .fixedSize(horizontal: false, vertical: true)
-                .padding(14)
-                .frame(width: 300)
         }
     }
 }

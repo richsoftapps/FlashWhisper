@@ -10,28 +10,31 @@ import SwiftUI
 struct ShortcutsSettingsView: View {
     @State private var store = ShortcutStore.shared
     @State private var capture = ShortcutCapture()
+    /// An action that just lost its shortcut to another one.
+    @State private var takeover: (from: ShortcutAction, by: ShortcutAction)?
+    @State private var fnKeyUse = FnKeyUse.current
 
     var body: some View {
         VStack(alignment: .leading, spacing: 10) {
-            VStack(spacing: 0) {
+            SettingsSection {
                 ForEach(ShortcutAction.allCases) { action in
-                    if action != ShortcutAction.allCases.first {
-                        Divider().padding(.horizontal, 16)
-                    }
                     ShortcutRow(
                         action: action,
                         shortcut: store.shortcut(for: action),
-                        isCapturing: store.capturingAction == action
+                        isCapturing: store.capturingAction == action,
+                        takenBy: takeover?.from == action ? takeover?.by : nil
                     ) {
                         store.capturingAction = action
                     } onClear: {
-                        store.set(nil, for: action)
+                        set(nil, for: action)
+                    } onReset: {
+                        set(action.defaultShortcut, for: action)
                     }
                 }
             }
-            .background(.primary.opacity(0.05), in: RoundedRectangle(cornerRadius: 14))
-            .overlay {
-                RoundedRectangle(cornerRadius: 14).strokeBorder(.primary.opacity(0.08))
+
+            if usesFnKey, fnKeyUse != .nothing {
+                FnKeyNote(use: fnKeyUse)
             }
 
             HStack(alignment: .top, spacing: 12) {
@@ -42,6 +45,7 @@ struct ShortcutsSettingsView: View {
                 Spacer(minLength: 12)
                 Button("Restore Defaults") {
                     store.capturingAction = nil
+                    takeover = nil
                     store.restoreDefaults()
                 }
                 .controlSize(.small)
@@ -55,7 +59,7 @@ struct ShortcutsSettingsView: View {
                 return
             }
             capture.begin(for: action) { shortcut in
-                store.set(shortcut, for: action)
+                set(shortcut, for: action)
                 store.capturingAction = nil
             } onCancel: {
                 store.capturingAction = nil
@@ -65,6 +69,18 @@ struct ShortcutsSettingsView: View {
         .onReceive(NotificationCenter.default.publisher(for: NSApplication.didResignActiveNotification)) { _ in
             stopCapturing()
         }
+        // It may have been changed in System Settings meanwhile.
+        .onReceive(NotificationCenter.default.publisher(for: NSApplication.didBecomeActiveNotification)) { _ in
+            fnKeyUse = .current
+        }
+    }
+
+    private var usesFnKey: Bool {
+        store.action(for: .modifier(keyCode: Shortcut.fnKeyCode)) != nil
+    }
+
+    private func set(_ shortcut: Shortcut?, for action: ShortcutAction) {
+        takeover = store.set(shortcut, for: action).map { (from: $0, by: action) }
     }
 
     private func stopCapturing() {
@@ -77,8 +93,11 @@ private struct ShortcutRow: View {
     let action: ShortcutAction
     let shortcut: Shortcut?
     let isCapturing: Bool
+    /// The action this one's shortcut has just gone to.
+    let takenBy: ShortcutAction?
     var onCapture: () -> Void
     var onClear: () -> Void
+    var onReset: () -> Void
 
     var body: some View {
         HStack(spacing: 12) {
@@ -88,8 +107,26 @@ private struct ShortcutRow: View {
                 Text(action.detail)
                     .font(.caption)
                     .foregroundStyle(.secondary)
+                if let takenBy, shortcut == nil {
+                    Text("Its shortcut is now used for “\(Text(takenBy.title))”.")
+                        .font(.caption)
+                        .foregroundStyle(.orange)
+                }
             }
             Spacer(minLength: 12)
+
+            if !isCapturing, let original = action.defaultShortcut, shortcut != original {
+                Button(action: onReset) {
+                    Image(systemName: "arrow.counterclockwise")
+                        .font(.system(size: 10, weight: .semibold))
+                        .foregroundStyle(.secondary)
+                        .frame(width: 22, height: 22)
+                        .contentShape(Rectangle())
+                }
+                .buttonStyle(.plain)
+                .accessibilityLabel("Reset shortcut")
+                .help("Reset to \(original.label)")
+            }
 
             if isCapturing {
                 // Not a button: a click anywhere, here included, stops recording.
@@ -106,6 +143,7 @@ private struct ShortcutRow: View {
                 }
                 .buttonStyle(.plain)
                 .accessibilityLabel("Remove shortcut")
+                .help("Remove shortcut")
 
                 Button(action: onCapture) {
                     ShortcutKeycaps(shortcut: shortcut)
@@ -114,15 +152,39 @@ private struct ShortcutRow: View {
                 .accessibilityLabel(Text(verbatim: shortcut.label))
                 .accessibilityHint("Records a new shortcut")
             } else {
-                Button("Record shortcut", action: onCapture)
-                    .buttonStyle(.plain)
-                    .font(.callout.weight(.medium))
-                    .foregroundStyle(.tertiary)
+                Button("Record Shortcut", action: onCapture)
+                    .controlSize(.small)
             }
         }
         .frame(minHeight: 26)
-        .padding(.horizontal, 16)
-        .padding(.vertical, 12)
+        .settingsRowPadding()
+    }
+}
+
+/// Says that macOS acts on the fn key too, and where to turn that off.
+private struct FnKeyNote: View {
+    let use: FnKeyUse
+
+    var body: some View {
+        HStack(spacing: 10) {
+            Image(systemName: "globe")
+                .foregroundStyle(.orange)
+                .accessibilityHidden(true)
+            VStack(alignment: .leading, spacing: 3) {
+                Text(use.warning)
+                    .font(.callout.weight(.medium))
+                Text("In Keyboard settings, set “Press fn key to” or “Press 🌐 key to” to Do Nothing.")
+                    .font(.caption)
+                    .foregroundStyle(.secondary)
+            }
+            .fixedSize(horizontal: false, vertical: true)
+            Spacer(minLength: 12)
+            Button("Open Keyboard Settings…") { NSWorkspace.shared.open(FnKeyUse.settingsURL) }
+                .controlSize(.small)
+                .fixedSize()
+        }
+        .settingsRowPadding()
+        .cardBackground()
     }
 }
 

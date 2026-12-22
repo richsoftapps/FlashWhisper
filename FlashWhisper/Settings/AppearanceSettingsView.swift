@@ -10,7 +10,7 @@ struct AppearanceSettingsView: View {
     @AppStorage(SettingsKey.recordingWindowStyle) private var recordingWindowStyle: RecordingWindowStyle = .classic
 
     var body: some View {
-        VStack(spacing: 0) {
+        SettingsSection {
             SettingsRow(title: "Theme") {
                 ForEach(AppTheme.allCases) { option in
                     OptionTile(title: option.title, isSelected: theme == option) {
@@ -20,10 +20,10 @@ struct AppearanceSettingsView: View {
                     }
                 }
             }
-
-            Divider().padding(.horizontal, 16)
-
-            SettingsRow(title: "Recording window") {
+            SettingsRow(
+                title: "Recording window",
+                help: "The small window that floats over other apps while you dictate."
+            ) {
                 ForEach(RecordingWindowStyle.allCases) { option in
                     OptionTile(title: option.title, isSelected: recordingWindowStyle == option) {
                         recordingWindowStyle = option
@@ -33,28 +33,6 @@ struct AppearanceSettingsView: View {
                 }
             }
         }
-        .background(.primary.opacity(0.05), in: RoundedRectangle(cornerRadius: 14))
-        .overlay {
-            RoundedRectangle(cornerRadius: 14).strokeBorder(.primary.opacity(0.08))
-        }
-    }
-}
-
-/// A label on the left and its options on the right.
-private struct SettingsRow<Options: View>: View {
-    let title: LocalizedStringKey
-    @ViewBuilder var options: Options
-
-    var body: some View {
-        HStack(alignment: .top, spacing: 12) {
-            Text(title)
-                .font(.callout.weight(.medium))
-                .padding(.top, 4)
-            Spacer(minLength: 12)
-            options
-        }
-        .padding(.horizontal, 16)
-        .padding(.vertical, 12)
     }
 }
 

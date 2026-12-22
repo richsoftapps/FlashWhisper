@@ -18,9 +18,9 @@ enum ShortcutAction: String, CaseIterable, Identifiable {
 
     var title: LocalizedStringKey {
         switch self {
-        case .pushToTalk: "Push to Talk"
-        case .toggleRecording: "Start and Stop"
-        case .cancelRecording: "Cancel Recording"
+        case .pushToTalk: "Push to talk"
+        case .toggleRecording: "Start and stop"
+        case .cancelRecording: "Cancel recording"
         case .send: "Send"
         case .mouse: "Mouse shortcut"
         }

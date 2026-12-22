@@ -27,47 +27,23 @@ struct ApplicationSettingsView: View {
     }
 
     var body: some View {
-        VStack(alignment: .leading, spacing: 10) {
-            DictationSettingsCard {
-                DictationSettingsRow(
-                    title: "Launch on login",
-                    help: "Opens FlashWhisper when you log in to your Mac, so dictation is ready without starting it yourself."
-                ) {
-                    Toggle("Launch on login", isOn: Binding { launchesAtLogin } set: { setLaunchesAtLogin($0) })
-                        .toggleStyle(.switch)
-                        .controlSize(.small)
-                        .labelsHidden()
-                }
+        VStack(spacing: settingsSectionSpacing) {
+            SettingsSection(title: "General") {
+                SettingsToggle(
+                    title: "Open at login",
+                    help: "Opens FlashWhisper when you log in to your Mac, so dictation is ready without starting it yourself.",
+                    error: loginItemError,
+                    isOn: Binding { launchesAtLogin } set: { setLaunchesAtLogin($0) }
+                )
+                SettingsToggle(
+                    title: "Show in Dock",
+                    help: "Without a Dock icon, FlashWhisper stays in the menu bar. Open its window from the icon there.",
+                    isOn: $showsInDock
+                )
+            }
 
-                if let loginItemError {
-                    Text(verbatim: loginItemError)
-                        .font(.caption)
-                        .foregroundStyle(.red)
-                        .fixedSize(horizontal: false, vertical: true)
-                        .frame(maxWidth: .infinity, alignment: .leading)
-                        .padding(.horizontal, 16)
-                        .padding(.bottom, 10)
-                }
-
-                Divider().padding(.leading, 16)
-
-                DictationSettingsRow(
-                    title: "Error logging",
-                    help: "Writes what went wrong to a file on this Mac, to send along when you report an issue. It never holds what you said, and nothing is sent anywhere."
-                ) {
-                    if logsErrors {
-                        Button("Show Log") { showLog() }
-                            .controlSize(.small)
-                    }
-                    Toggle("Error logging", isOn: $logsErrors)
-                        .toggleStyle(.switch)
-                        .controlSize(.small)
-                        .labelsHidden()
-                }
-
-                Divider().padding(.leading, 16)
-
-                DictationSettingsRow(
+            SettingsSection(title: "Storage") {
+                SettingsRow(
                     title: "Keep recordings for",
                     help: "How long the audio of dictations and meetings stays on this Mac. Older audio is deleted; the text stays in your history. Files you imported are not touched."
                 ) {
@@ -81,17 +57,16 @@ struct ApplicationSettingsView: View {
                 }
             }
 
-            Text("Behavior")
-                .font(.callout.weight(.semibold))
-                .padding(.top, 12)
-                .padding(.leading, 2)
-
-            DictationSettingsCard {
-                DictationSettingsRow(
-                    title: "Show in Dock",
-                    help: "Without a Dock icon, FlashWhisper stays in the menu bar. Open its window from the icon there."
+            SettingsSection(title: "Troubleshooting") {
+                SettingsRow(
+                    title: "Error logging",
+                    help: "Writes what went wrong to a file on this Mac, to send along when you report an issue. It never holds what you said, and nothing is sent anywhere."
                 ) {
-                    Toggle("Show in Dock", isOn: $showsInDock)
+                    if logsErrors {
+                        Button("Show Log") { showLog() }
+                            .controlSize(.small)
+                    }
+                    Toggle("Error logging", isOn: $logsErrors)
                         .toggleStyle(.switch)
                         .controlSize(.small)
                         .labelsHidden()

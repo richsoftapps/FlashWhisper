@@ -14,6 +14,8 @@ struct ModelsSettingsView: View {
     @Environment(SpeechModelManager.self) private var manager
     @AppStorage(SettingsKey.favoriteModels) private var favorites = Favorites()
     @State private var editsFavorites = false
+    /// A model waiting for the user to agree to delete it.
+    @State private var pendingDelete: SpeechModel?
     @State private var deleteError: String?
 
     var body: some View {
@@ -45,7 +47,7 @@ struct ModelsSettingsView: View {
                         onCancel: { manager.cancelDownload(of: model) },
                         onSelect: { manager.selectedModelID = model.id },
                         onReload: { manager.preloadSelectedModel() },
-                        onDelete: { delete(model) }
+                        onDelete: { pendingDelete = model }
                     )
                     .background(
                         Color.accentColor.opacity(isInUse(model) ? 0.08 : 0),
@@ -68,6 +70,16 @@ struct ModelsSettingsView: View {
             }
         }
         .task { await manager.refresh() }
+        .confirmationDialog(
+            pendingDelete.map { Text("Delete \($0.name)?") } ?? Text(verbatim: ""),
+            isPresented: Binding { pendingDelete != nil } set: { if !$0 { pendingDelete = nil } },
+            presenting: pendingDelete
+        ) { model in
+            Button("Delete", role: .destructive) { delete(model) }
+            Button("Cancel", role: .cancel) {}
+        } message: { model in
+            Text("To use it again you have to download \(model.downloadSize.formatted(.byteCount(style: .file))).")
+        }
     }
 
     private var favoritesEditor: some View {

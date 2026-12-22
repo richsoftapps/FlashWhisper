@@ -7,20 +7,8 @@ import SwiftUI
 
 /// Model credits and license links remain available even after a model is removed.
 struct ModelLicensesView: View {
-    var onBack: () -> Void
-
     var body: some View {
         VStack(alignment: .leading, spacing: 10) {
-            Button(action: onBack) {
-                Label("Models", systemImage: "chevron.left")
-                    .font(.callout)
-                    .foregroundStyle(.secondary)
-                    .contentShape(Rectangle())
-            }
-            .buttonStyle(.plain)
-            .accessibilityLabel("Back to Models")
-            .padding(.bottom, 4)
-
             Text("Transcription")
                 .font(.headline)
             VStack(spacing: 0) {
@@ -109,7 +97,7 @@ private struct ModelLicenseRow: View {
 }
 
 #Preview {
-    ModelLicensesView {}
+    ModelLicensesView()
         .padding()
         .frame(width: 620)
 }

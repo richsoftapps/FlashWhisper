@@ -9,23 +9,13 @@ import SwiftUI
 /// and the way to get back anything that is missing.
 struct PermissionsSettingsView: View {
     var body: some View {
-        VStack(alignment: .leading, spacing: 10) {
-            Text("Dictation")
-                .font(.callout.weight(.semibold))
-                .padding(.leading, 2)
-
-            DictationSettingsCard {
+        VStack(alignment: .leading, spacing: settingsSectionSpacing) {
+            SettingsSection(title: "Dictation") {
                 PermissionSettingsRow(permission: .microphone)
-                Divider().padding(.leading, 16)
                 PermissionSettingsRow(permission: .accessibility)
             }
 
-            Text("Meetings")
-                .font(.callout.weight(.semibold))
-                .padding(.top, 12)
-                .padding(.leading, 2)
-
-            DictationSettingsCard {
+            SettingsSection(title: "Meetings") {
                 PermissionSettingsRow(permission: .systemAudio)
             }
 
@@ -38,8 +28,7 @@ struct PermissionsSettingsView: View {
                 .buttonStyle(.link)
             }
             .font(.caption)
-            .padding(.top, 6)
-            .padding(.leading, 2)
+            .padding(.leading, 4)
         }
     }
 

@@ -12,13 +12,13 @@ struct MeetingsSettingsView: View {
     @AppStorage(SettingsKey.meetingLiveTranscript) private var showsLiveTranscript = SettingsDefault.meetingLiveTranscript
 
     var body: some View {
-        VStack(spacing: 10) {
-            DictationSettingsCard {
-                DictationSettingsRow(
-                    title: "When a Call Starts",
+        VStack(spacing: settingsSectionSpacing) {
+            SettingsSection {
+                SettingsRow(
+                    title: "When a call starts",
                     help: "FlashWhisper notices when Zoom, Teams, FaceTime, Slack or a browser starts using the microphone. It only sees that the app is listening, and nothing of the call."
                 ) {
-                    Picker("When a Call Starts", selection: $detection) {
+                    Picker("When a call starts", selection: $detection) {
                         ForEach(MeetingDetectionMode.allCases) { mode in
                             Text(mode.title).tag(mode)
                         }
@@ -26,25 +26,16 @@ struct MeetingsSettingsView: View {
                     .labelsHidden()
                     .fixedSize()
                 }
-
-                Divider().padding(.leading, 16)
-
-                DictationSettingsRow(
-                    title: "Live Transcript",
-                    help: "Shows what is being said while the meeting is recorded. The full transcript, with speakers, is written when the meeting ends either way."
-                ) {
-                    Toggle("Live Transcript", isOn: $showsLiveTranscript)
-                        .toggleStyle(.switch)
-                        .controlSize(.small)
-                        .labelsHidden()
-                }
+                SettingsToggle(
+                    title: "Live transcript",
+                    help: "Shows what is being said while the meeting is recorded. The full transcript, with speakers, is written when the meeting ends either way.",
+                    isOn: $showsLiveTranscript
+                )
             }
-
-            SpeakerIdentificationSetting()
 
             // Here as well as under Permissions: it is the one permission
             // that only meetings need, and without it half a call is missing.
-            DictationSettingsCard {
+            SettingsSection(title: "Permission") {
                 PermissionSettingsRow(permission: .systemAudio)
             }
         }

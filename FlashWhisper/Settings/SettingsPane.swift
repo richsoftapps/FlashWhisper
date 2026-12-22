@@ -5,7 +5,8 @@
 
 import SwiftUI
 
-enum SettingsPane: Identifiable {
+enum SettingsPane: String, Identifiable {
+    case models
     case dictation
     case meetings
     case appearance
@@ -13,15 +14,14 @@ enum SettingsPane: Identifiable {
     case shortcuts
     case application
     case permissions
-    case models
 
     var id: Self { self }
 
     /// Sidebar sections, top to bottom.
     static let groups: [[SettingsPane]] = [
-        [.dictation, .meetings],
+        [.models, .dictation, .meetings],
         [.appearance, .sound, .shortcuts],
-        [.application, .permissions, .models],
+        [.application, .permissions],
     ]
 
     var title: LocalizedStringKey {

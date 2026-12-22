@@ -69,8 +69,7 @@ struct PermissionSettingsRow: View {
                 .controlSize(.small)
                 .fixedSize()
         }
-        .padding(.horizontal, 16)
-        .padding(.vertical, 11)
+        .settingsRowPadding()
     }
 
     private var statusTitle: LocalizedStringKey {

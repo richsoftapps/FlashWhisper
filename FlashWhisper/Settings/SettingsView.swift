@@ -12,7 +12,7 @@ struct SettingsView: View {
     /// Whether the Models pane has opened its licenses page.
     @State private var showsModelLicenses = false
 
-    init(initialPane: SettingsPane = .appearance) {
+    init(initialPane: SettingsPane = .models) {
         _pane = State(initialValue: initialPane)
     }
 
@@ -23,6 +23,9 @@ struct SettingsView: View {
         }
         .frame(width: 840, height: 620)
         .background(Color.sidebarBackground)
+        .onChange(of: pane, initial: true) { _, pane in
+            UserDefaults.standard.set(pane.rawValue, forKey: SettingsKey.lastSettingsPane)
+        }
     }
 
     private var sidebar: some View {
@@ -44,8 +47,11 @@ struct SettingsView: View {
 
             Spacer(minLength: 12)
 
-            SettingsFooterRow(symbolName: "exclamationmark.bubble.fill", title: "Report issue")
-            SettingsFooterRow(symbolName: "arrow.down.circle", title: "Check updates", detail: versionText)
+            Text(verbatim: versionText)
+                .font(.caption)
+                .foregroundStyle(.secondary)
+                .textSelection(.enabled)
+                .padding(.horizontal, 8)
         }
         .padding(.horizontal, 10)
         .padding(.vertical, 16)
@@ -55,7 +61,24 @@ struct SettingsView: View {
 
     private var content: some View {
         VStack(spacing: 0) {
-            HStack {
+            HStack(spacing: 6) {
+                if isShowingLicenses {
+                    Button {
+                        showsModelLicenses = false
+                    } label: {
+                        Image(systemName: "chevron.left")
+                            .font(.system(size: 13, weight: .semibold))
+                            .foregroundStyle(.secondary)
+                            .frame(width: 24, height: 28)
+                            .contentShape(Rectangle())
+                    }
+                    .buttonStyle(.plain)
+                    .accessibilityLabel("Back to Models")
+                    .help("Back to Models")
+                }
+                Text(isShowingLicenses ? "Model Licenses" : pane.title)
+                    .font(.title3.weight(.semibold))
+                    .accessibilityAddTraits(.isHeader)
                 Spacer()
                 Button {
                     dismiss()
@@ -70,8 +93,10 @@ struct SettingsView: View {
                 .keyboardShortcut(.cancelAction)
                 .accessibilityLabel("Close")
             }
-            .padding(.top, 8)
-            .padding(.trailing, 10)
+            .padding(.leading, 28)
+            .padding(.trailing, 12)
+            .padding(.top, 12)
+            .padding(.bottom, 10)
 
             ScrollView {
                 Group {
@@ -92,18 +117,23 @@ struct SettingsView: View {
                         PermissionsSettingsView()
                     case .models:
                         if showsModelLicenses {
-                            ModelLicensesView { showsModelLicenses = false }
+                            ModelLicensesView()
                         } else {
                             ModelsSettingsView { showsModelLicenses = true }
                         }
                     }
                 }
                 .padding(.horizontal, 28)
+                .padding(.top, 4)
                 .padding(.bottom, 24)
             }
+            // Each page starts at its top, wherever the last was scrolled to.
+            .id(isShowingLicenses ? "licenses" : pane.rawValue)
         }
         .frame(maxWidth: .infinity, maxHeight: .infinity)
     }
+
+    private var isShowingLicenses: Bool { pane == .models && showsModelLicenses }
 
     private var versionText: String {
         let version = Bundle.main.object(forInfoDictionaryKey: "CFBundleShortVersionString") as? String ?? ""
@@ -142,30 +172,6 @@ private struct SettingsSidebarRow: View {
         .buttonStyle(.plain)
         .onHover { isHovered = $0 }
         .accessibilityAddTraits(isSelected ? .isSelected : [])
-    }
-}
-
-/// Bottom-of-sidebar entries. They have no action yet.
-private struct SettingsFooterRow: View {
-    let symbolName: String
-    let title: LocalizedStringKey
-    var detail: String?
-
-    var body: some View {
-        HStack(spacing: 8) {
-            Image(systemName: symbolName)
-                .font(.system(size: 13))
-                .frame(width: 20, height: 20)
-            VStack(alignment: .leading, spacing: 1) {
-                Text(title).font(.callout.weight(.medium))
-                if let detail {
-                    Text(detail).font(.caption).opacity(0.7)
-                }
-            }
-        }
-        .foregroundStyle(.secondary)
-        .padding(.horizontal, 8)
-        .padding(.vertical, 5)
     }
 }
 

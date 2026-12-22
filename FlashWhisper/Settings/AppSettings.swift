@@ -21,6 +21,7 @@ enum SettingsKey {
     static let favoriteModels = "favoriteModels"
     static let favoriteLanguages = "favoriteLanguages"
     static let lastDestination = "lastDestination"
+    static let lastSettingsPane = "lastSettingsPane"
     static let importTranscriptLayout = "importTranscriptLayout"
     static let playbackRate = "playbackRate"
     static let playerShowsRemainingTime = "playerShowsRemainingTime"

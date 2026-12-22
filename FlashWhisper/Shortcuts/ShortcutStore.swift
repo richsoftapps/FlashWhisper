@@ -43,12 +43,17 @@ final class ShortcutStore {
 
     /// Gives the action a shortcut, or none. A shortcut does one thing: it is
     /// taken away from whichever action had it.
-    func set(_ shortcut: Shortcut?, for action: ShortcutAction) {
+    /// - Returns: The action it was taken from, if any.
+    @discardableResult
+    func set(_ shortcut: Shortcut?, for action: ShortcutAction) -> ShortcutAction? {
+        var loser: ShortcutAction?
         if let shortcut, let previous = self.action(for: shortcut), previous != action {
             shortcuts[previous] = nil
+            loser = previous
         }
         shortcuts[action] = shortcut
         save()
+        return loser
     }
 
     func restoreDefaults() {
