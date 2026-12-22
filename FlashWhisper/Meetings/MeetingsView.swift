@@ -342,7 +342,7 @@ private struct MeetingDetail: View {
 
     var body: some View {
         TranscriptDetailView(
-            job: importer.job(withID: id), recording: files.first, backTitle: "Meetings", onBack: onBack
+            job: importer.job(withID: id), recording: files.first, backTip: "Back to Meetings", onBack: onBack
         )
     }
 }

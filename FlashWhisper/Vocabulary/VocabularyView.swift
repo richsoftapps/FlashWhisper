@@ -59,15 +59,14 @@ struct VocabularyView: View {
         PageHeader(title: "Vocabulary") {
             Text("Replaces text after transcription")
         } actions: {
-            Button {
-                showsImporter = true
-            } label: {
-                Image(systemName: "square.and.arrow.down")
-                    .headerIcon()
+            BarGroup {
+                Button {
+                    showsImporter = true
+                } label: {
+                    Image(systemName: "square.and.arrow.down")
+                }
+                .barTip("Import from a text file", detail: "One “from -> to” per line.")
             }
-            .buttonStyle(.plain)
-            .help("Import from a text file: one “from -> to” per line")
-            .accessibilityLabel("Import")
         }
     }
 

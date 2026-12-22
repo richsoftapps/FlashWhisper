@@ -64,6 +64,9 @@ struct FlashWhisperApp: App {
                 OnboardingView {
                     hasCompletedOnboarding = true
                 }
+                // Trying the shortcut there must not start a dictation. They
+                // are only on already when onboarding is shown again.
+                .onAppear { dictation.stopMonitoring() }
             }
         }
         .environment(speechModels)
@@ -80,6 +83,13 @@ struct FlashWhisperApp: App {
         .modelContainer(modelContainer)
         .commands {
             AppCommands(navigation: navigation, voiceRecording: voiceRecording, isEnabled: hasCompletedOnboarding)
+            #if DEBUG
+            DebugCommands(
+                navigation: navigation, permissions: permissions, hasCompletedOnboarding: $hasCompletedOnboarding
+            ) {
+                dictation.phase == .idle && voiceRecording.phase == .idle && meetings.phase == .idle
+            }
+            #endif
         }
 
         // The way back to the window while there is no Dock icon. Dragging

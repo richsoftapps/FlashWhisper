@@ -20,13 +20,18 @@ struct MeetingLiveView: View {
         @Bindable var meetings = meetings
         VStack(spacing: 0) {
             PageBar {
-                Button(action: onBack) {
-                    Label("Meetings", systemImage: "chevron.left")
+                BarGroup {
+                    Button(action: onBack) {
+                        Image(systemName: "chevron.left")
+                    }
+                    .barTip("Back to Meetings", detail: "The recording goes on.")
                 }
-                .help("Show all meetings. The recording goes on.")
                 Spacer()
-                Button("Discard…", role: .destructive) { confirmsDiscard = true }
-                    .disabled(!meetings.isRecording)
+                BarGroup {
+                    Button("Discard…", role: .destructive) { confirmsDiscard = true }
+                        .disabled(!meetings.isRecording)
+                        .barTip("Discard…", detail: "Ends the recording and deletes it.")
+                }
             }
 
             VStack(alignment: .leading, spacing: 10) {

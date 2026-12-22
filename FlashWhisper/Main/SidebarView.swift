@@ -96,31 +96,29 @@ struct SidebarView: View {
 }
 
 struct SidebarToggle: View {
-    static let size = SearchField.height
+    /// Its width.
+    static let size: CGFloat = 42
 
     let isMeetingRecording: Bool
 
     @Environment(AppNavigation.self) private var navigation
-    @State private var isHovered = false
 
     var body: some View {
         let showsRecording = !navigation.isSidebarVisible && isMeetingRecording
-        Button {
-            navigation.isSidebarVisible.toggle()
-        } label: {
-            Image(systemName: "sidebar.left")
-                .headerIcon(isHovered: isHovered)
-                .overlay(alignment: .topTrailing) {
-                    if showsRecording {
-                        RecordingDot()
-                    }
-                }
+        BarGroup {
+            Button {
+                navigation.isSidebarVisible.toggle()
+            } label: {
+                Image(systemName: "sidebar.left")
+            }
+            .barTip("\(navigation.sidebarToggleTitle)", keys: "⌃⌘S")
+            .accessibilityValue("Recording", isEnabled: showsRecording)
         }
-        .buttonStyle(.plain)
-        .onHover { isHovered = $0 }
-        .accessibilityLabel(navigation.sidebarToggleTitle)
-        .accessibilityValue("Recording", isEnabled: showsRecording)
-        .help("\(navigation.sidebarToggleTitle) (⌃⌘S)")
+        .overlay(alignment: .topTrailing) {
+            if showsRecording {
+                RecordingDot()
+            }
+        }
     }
 }
 
