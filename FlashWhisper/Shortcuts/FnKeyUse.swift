@@ -24,6 +24,9 @@ enum FnKeyUse: Int {
         return value.flatMap(FnKeyUse.init(rawValue:)) ?? .unknown
     }
 
+    /// Whether macOS is sure to do something of its own with the key.
+    var isKnownConflict: Bool { self != .nothing && self != .unknown }
+
     var warning: LocalizedStringKey {
         switch self {
         case .inputSource: "The fn key also changes the input source"
@@ -34,4 +37,9 @@ enum FnKeyUse: Int {
     }
 
     static let settingsURL = URL(string: "x-apple.systempreferences:com.apple.Keyboard-Settings.extension")!
+}
+
+extension ShortcutStore {
+    /// Whether fn on its own is the shortcut of anything.
+    var usesFnKey: Bool { action(for: .modifier(keyCode: Shortcut.fnKeyCode)) != nil }
 }

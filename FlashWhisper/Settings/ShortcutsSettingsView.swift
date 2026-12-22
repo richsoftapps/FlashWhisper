@@ -33,7 +33,7 @@ struct ShortcutsSettingsView: View {
                 }
             }
 
-            if usesFnKey, fnKeyUse != .nothing {
+            if store.usesFnKey, fnKeyUse != .nothing {
                 FnKeyNote(use: fnKeyUse)
             }
 
@@ -73,10 +73,6 @@ struct ShortcutsSettingsView: View {
         .onReceive(NotificationCenter.default.publisher(for: NSApplication.didBecomeActiveNotification)) { _ in
             fnKeyUse = .current
         }
-    }
-
-    private var usesFnKey: Bool {
-        store.action(for: .modifier(keyCode: Shortcut.fnKeyCode)) != nil
     }
 
     private func set(_ shortcut: Shortcut?, for action: ShortcutAction) {

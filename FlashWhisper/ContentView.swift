@@ -130,6 +130,7 @@ struct ContentView: View {
     private var notices: some View {
         Group {
             DictationNotices { navigation.openSettings(.models) }
+            FnKeyNotice()
             if let error = voiceRecording.errorMessage {
                 Notice(text: "\(error)", symbolName: "xmark.octagon.fill", tint: .red)
             }
