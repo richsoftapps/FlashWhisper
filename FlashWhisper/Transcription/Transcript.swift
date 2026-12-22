@@ -16,6 +16,9 @@ nonisolated enum AudioSource: Sendable {
 nonisolated struct TranscriptionOptions: Sendable {
     /// BCP-47 code of the spoken language, or `nil` to let the model detect it.
     var language: String?
+    /// Whether a model that does not know `language` detects it instead of
+    /// failing, for a language that was not chosen with this model in mind.
+    var detectsUnsupportedLanguage = false
 }
 
 /// Where a running transcription has got to.

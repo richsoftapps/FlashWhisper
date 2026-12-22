@@ -31,6 +31,10 @@ final class FileImportController {
         let title: String
         /// BCP-47 code of the spoken language, or `nil` to let the model detect it.
         fileprivate(set) var language: String?
+        /// Whether `language` was named for this very job, so that a model
+        /// that does not know it is an error. Otherwise it is the app-wide
+        /// choice, and such a model detects the language.
+        fileprivate(set) var requiresLanguage = false
         /// Whether this transcribes the kept audio of a file imported
         /// earlier, to replace its transcript. Its `id` is then that file's
         /// `importID`, and `url` its kept audio.
@@ -176,6 +180,7 @@ final class FileImportController {
     func enqueue(_ urls: [URL]) {
         for url in urls {
             let job = Job(url: url)
+            job.language = UserDefaults.standard.spokenLanguage
             job.isSecurityScoped = url.startAccessingSecurityScopedResource()
             let type = UTType(filenameExtension: url.pathExtension)
             if type.map({ type in Self.contentTypes.contains { type.conforms(to: $0) } }) != true {
@@ -192,6 +197,7 @@ final class FileImportController {
     @discardableResult
     func enqueueMeeting(audio url: URL, title: String, speaking: Data) -> Job.ID {
         let job = Job(url: url, title: title)
+        job.language = UserDefaults.standard.spokenLanguage
         job.meetingSpeaking = speaking
         queue.append(job)
         startWorkerIfNeeded()
@@ -215,6 +221,7 @@ final class FileImportController {
         speakers.cancel(file)
         let job = Job(id: id, url: audioURL, title: file.title)
         job.language = language
+        job.requiresLanguage = true
         job.replacesTranscript = true
         queue.append(job)
         startWorkerIfNeeded()
@@ -341,7 +348,9 @@ final class FileImportController {
             let task = Task { [weak self, speechModels] in
                 try await speechModels.transcribe(
                     .samples(remainingSamples, sampleRate: AudioSource.modelSampleRate),
-                    options: TranscriptionOptions(language: job.language),
+                    options: TranscriptionOptions(
+                        language: job.language, detectsUnsupportedLanguage: !job.requiresLanguage
+                    ),
                     onModel: { model in
                         guard self?.queue[job.id] === job else { return }
                         job.modelName = model.name

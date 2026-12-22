@@ -14,7 +14,6 @@ struct LanguagePicker: View {
     /// A BCP-47 code, or empty for auto-detect.
     @Binding var selection: String
 
-    @AppStorage(SettingsKey.favoriteLanguages) private var favorites = Favorites()
     @State private var editsFavorites = false
 
     var body: some View {
@@ -25,47 +24,80 @@ struct LanguagePicker: View {
                 Label("Edit Favorites…", systemImage: "star")
             }
             Divider()
-            Picker("Language", selection: Binding { resolved } set: { selection = $0 }) {
-                Text("Auto-detect").tag("")
-                let groups = groups
-                if !groups.favorites.isEmpty {
-                    Section("Favorites") { options(groups.favorites) }
-                }
-                if !groups.preferred.isEmpty {
-                    Section("Languages of This Mac") { options(groups.preferred) }
-                }
-                if !groups.others.isEmpty {
-                    if groups.favorites.isEmpty, groups.preferred.isEmpty {
-                        Section { options(groups.others) }
-                    } else {
-                        Section("Other Languages") { options(groups.others) }
-                    }
-                }
-            }
-            .pickerStyle(.inline)
-            .labelsHidden()
+            LanguageOptions(model: model, selection: $selection)
+                .pickerStyle(.inline)
+                .labelsHidden()
         } label: {
-            if resolved.isEmpty {
-                Text("Auto-detect")
-            } else {
-                Text(verbatim: SpokenLanguage(code: resolved).name)
-            }
+            Self.title(of: resolved)
         }
         .fixedSize()
         .disabled(model == nil)
         .accessibilityLabel("Language")
-        .accessibilityValue(resolved.isEmpty ? Text("Auto-detect") : Text(verbatim: SpokenLanguage(code: resolved).name))
-        .appPopover(isPresented: $editsFavorites) {
+        .accessibilityValue(Self.title(of: resolved))
+        .favoriteLanguagesEditor(isPresented: $editsFavorites, model: model)
+    }
+
+    /// What a choice is called: a BCP-47 code, or empty for auto-detect.
+    static func title(of code: String) -> Text {
+        code.isEmpty ? Text("Auto-detect") : Text(verbatim: SpokenLanguage(code: code).name)
+    }
+
+    /// The stored choice, or auto-detect if the model does not know it.
+    static func resolved(_ stored: String, for model: SpeechModel?) -> String {
+        model?.selectableLanguages.contains(stored) == true ? stored : ""
+    }
+}
+
+extension View {
+    /// The popover that chooses which languages of `model` come first.
+    func favoriteLanguagesEditor(isPresented: Binding<Bool>, model: SpeechModel?) -> some View {
+        modifier(FavoriteLanguagesEditor(isPresented: isPresented, model: model))
+    }
+}
+
+private struct FavoriteLanguagesEditor: ViewModifier {
+    @Binding var isPresented: Bool
+    let model: SpeechModel?
+
+    @AppStorage(SettingsKey.favoriteLanguages) private var favorites = Favorites()
+
+    func body(content: Content) -> some View {
+        content.appPopover(isPresented: $isPresented) {
             FavoritesEditor(
                 title: "Favorite Languages", othersTitle: "Other Languages", items: SpokenLanguage.all(of: model),
                 name: \.name, matches: { $0.matches($1) }, favorites: $favorites
             ) { Text(verbatim: $0.name) }
         }
     }
+}
 
-    /// The stored choice, or auto-detect if the model does not know it.
-    static func resolved(_ stored: String, for model: SpeechModel?) -> String {
-        model?.selectableLanguages.contains(stored) == true ? stored : ""
+/// The `Picker` of a model's languages, for a menu: inline in one of its own,
+/// or as a submenu.
+struct LanguageOptions: View {
+    let model: SpeechModel?
+    /// A BCP-47 code, or empty for auto-detect.
+    @Binding var selection: String
+
+    @AppStorage(SettingsKey.favoriteLanguages) private var favorites = Favorites()
+
+    var body: some View {
+        Picker("Language", selection: Binding { LanguagePicker.resolved(selection, for: model) } set: { selection = $0 }) {
+            Text("Auto-detect").tag("")
+            let groups = groups
+            if !groups.favorites.isEmpty {
+                Section("Favorites") { options(groups.favorites) }
+            }
+            if !groups.preferred.isEmpty {
+                Section("Languages of This Mac") { options(groups.preferred) }
+            }
+            if !groups.others.isEmpty {
+                if groups.favorites.isEmpty, groups.preferred.isEmpty {
+                    Section { options(groups.others) }
+                } else {
+                    Section("Other Languages") { options(groups.others) }
+                }
+            }
+        }
     }
 
     private func options(_ languages: [SpokenLanguage]) -> some View {

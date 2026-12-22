@@ -136,6 +136,11 @@ final class SpeechModelManager {
         models.first { $0.id == selectedModelID }
     }
 
+    /// The models on disk, ready to be chosen.
+    var installedModels: [SpeechModel] {
+        models.filter { installState(of: $0) == .installed }
+    }
+
     func installState(of model: SpeechModel) -> InstallState {
         installStates[model.id] ?? .notInstalled
     }
@@ -251,6 +256,12 @@ final class SpeechModelManager {
         while true {
             guard let selectedModelID else { throw TranscriptionError.noModelSelected }
             guard let model = selectedModel else { throw TranscriptionError.unknownModel(id: selectedModelID) }
+            // Goes by the model that runs: the selection can change while one loads.
+            var options = options
+            if options.detectsUnsupportedLanguage, let language = options.language,
+               !model.selectableLanguages.contains(language) {
+                options.language = nil
+            }
             if let language = options.language, !model.supports(language: language) {
                 throw TranscriptionError.unsupportedLanguage(language: language, modelName: model.name)
             }

@@ -86,6 +86,21 @@ nonisolated enum AudioDevices {
         return device == kAudioObjectUnknown ? nil : device
     }
 
+    /// Calls `onChange` on the main queue whenever a device comes or goes, or
+    /// the system records from another one, for as long as the app runs.
+    static func observeInputs(_ onChange: @escaping @Sendable () -> Void) {
+        for selector in [kAudioHardwarePropertyDevices, kAudioHardwarePropertyDefaultInputDevice] {
+            var address = AudioObjectPropertyAddress(
+                mSelector: selector,
+                mScope: kAudioObjectPropertyScopeGlobal,
+                mElement: kAudioObjectPropertyElementMain
+            )
+            AudioObjectAddPropertyListenerBlock(AudioObjectID(kAudioObjectSystemObject), &address, .main) { _, _ in
+                onChange()
+            }
+        }
+    }
+
     /// Whether any app is playing or recording through the device right now.
     static func isRunning(_ device: AudioDeviceID) -> Bool {
         let running: UInt32? = value(device, kAudioDevicePropertyDeviceIsRunningSomewhere, initial: 0)

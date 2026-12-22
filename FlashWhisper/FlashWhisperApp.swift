@@ -84,6 +84,7 @@ struct FlashWhisperApp: App {
             DockVisibility.apply(isShown: !$0)
         }) {
             MenuBarContent(navigation: navigation, isEnabled: hasCompletedOnboarding)
+                .environment(speechModels)
         }
     }
 }

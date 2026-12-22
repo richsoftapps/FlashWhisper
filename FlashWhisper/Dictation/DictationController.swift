@@ -147,7 +147,9 @@ final class DictationController {
             await previous?.value
             do {
                 let replacer = modelContainer.mainContext.vocabularyReplacer()
-                let options = TranscriptionOptions(language: Self.language(for: speechModels.selectedModel))
+                let options = TranscriptionOptions(
+                    language: UserDefaults.standard.spokenLanguage, detectsUnsupportedLanguage: true
+                )
                 var modelName: String?
                 let transcript = try await speechModels.transcribe(
                     .samples(recording.samples, sampleRate: recording.sampleRate), options: options,
@@ -200,13 +202,6 @@ final class DictationController {
             if phase == .transcribing { setPhase(.idle) }
         }
         transcription = (id, task)
-    }
-
-    /// The language chosen in Settings, or `nil` to detect it: when none is
-    /// chosen, or the model does not know the one that is.
-    private static func language(for model: SpeechModel?) -> String? {
-        let stored = UserDefaults.standard.string(forKey: SettingsKey.dictationLanguage) ?? ""
-        return model?.selectableLanguages.contains(stored) == true ? stored : nil
     }
 
     private static var autocapitalizes: Bool {

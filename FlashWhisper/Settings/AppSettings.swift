@@ -39,7 +39,8 @@ enum SettingsKey {
     static let microphoneUID = "microphoneUID"
     static let soundWhileRecording = "soundWhileRecording"
     static let boostMicrophoneVolume = "boostMicrophoneVolume"
-    /// Language spoken while dictating; empty for auto-detect.
+    /// Language spoken in dictations, meetings and imported files; empty for
+    /// auto-detect. Keep the original key for existing users.
     static let dictationLanguage = "dictationLanguage"
     static let autocapitalizeInsert = "autocapitalizeInsert"
     /// A `MeetingDetectionMode`: what to do when a call starts.
@@ -53,6 +54,15 @@ enum SettingsKey {
     /// Whether errors are written to `ErrorLog.fileURL`.
     nonisolated static let errorLogging = "errorLogging"
     static let showInDock = "showInDock"
+}
+
+extension UserDefaults {
+    /// BCP-47 code of the language chosen for what is transcribed next, or
+    /// `nil` to detect it. The model may not know it: see
+    /// `TranscriptionOptions.detectsUnsupportedLanguage`.
+    var spokenLanguage: String? {
+        string(forKey: SettingsKey.dictationLanguage).flatMap { $0.isEmpty ? nil : $0 }
+    }
 }
 
 nonisolated extension SpeechModel {

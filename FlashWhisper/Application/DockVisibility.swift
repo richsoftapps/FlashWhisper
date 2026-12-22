@@ -37,13 +37,16 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
 }
 
 /// The menu of the menu bar icon, which is there while the Dock icon is not:
-/// the way back to the window once it is closed.
+/// the way back to the window once it is closed, and what the top bar of the
+/// window chooses, for changing it from within another app.
 struct MenuBarContent: View {
     let navigation: AppNavigation
     /// `false` during onboarding, when the main window is not showing yet.
     let isEnabled: Bool
 
     @Environment(\.openWindow) private var openWindow
+    @Environment(SpeechModelManager.self) private var speechModels
+    @AppStorage(SettingsKey.dictationLanguage) private var language = ""
 
     var body: some View {
         Button("Open FlashWhisper") { showMainWindow() }
@@ -52,6 +55,18 @@ struct MenuBarContent: View {
             navigation.openSettings()
         }
         .disabled(!isEnabled)
+        if isEnabled {
+            Divider()
+            MicrophoneOptions()
+            let installed = speechModels.installedModels
+            if !installed.isEmpty {
+                Picker("Model", selection: Bindable(speechModels).selectedModelID) {
+                    ModelPickerOptions(models: installed)
+                }
+                LanguageOptions(model: speechModels.selectedModel, selection: $language)
+                    .disabled(speechModels.selectedModel == nil)
+            }
+        }
         Divider()
         Button("Quit FlashWhisper") { NSApp.terminate(nil) }
     }

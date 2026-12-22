@@ -285,11 +285,11 @@ final class MeetingController {
                 try? await Task.sleep(for: .milliseconds(100))
                 continue
             }
-            let stored = UserDefaults.standard.string(forKey: SettingsKey.dictationLanguage) ?? ""
-            let language = speechModels.selectedModel?.selectableLanguages.contains(stored) == true ? stored : nil
             let transcript = try? await speechModels.transcribe(
                 .samples(chunk.samples, sampleRate: MeetingAudio.sampleRate),
-                options: TranscriptionOptions(language: language)
+                options: TranscriptionOptions(
+                    language: UserDefaults.standard.spokenLanguage, detectsUnsupportedLanguage: true
+                )
             )
             guard !Task.isCancelled, phase == .recording else { return }
             guard let transcript else {

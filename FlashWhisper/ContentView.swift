@@ -27,6 +27,7 @@ struct ContentView: View {
                 .frame(width: 1)
 
             VStack(spacing: 0) {
+                TopBar()
                 // Above every page, not only Home: dictation is broken
                 // wherever the user happens to be.
                 PermissionBar()
@@ -105,8 +106,7 @@ struct ContentView: View {
     }
 }
 
-/// The required permissions that are missing, in a bar across the top of
-/// the window. Takes no room while there are none.
+/// The required permissions that are missing, in a bar under the top bar. Takes no room while there are none.
 private struct PermissionBar: View {
     @Environment(PermissionsModel.self) private var permissions
 
@@ -135,8 +135,6 @@ private struct PermissionBar: View {
                 }
                 Divider()
             }
-            // Clear of the title bar, which the window draws its content under.
-            .padding(.top, 28)
             .background(.primary.opacity(0.04))
         }
     }
