@@ -91,19 +91,14 @@ struct RetranscribeSheet: View {
             Text("No model has been downloaded.")
                 .foregroundStyle(.secondary)
         } else {
-            HStack(spacing: 8) {
-                if let selectedModel {
-                    EngineIcon(engineID: selectedModel.engineID, size: 16)
+            // Choosing one here puts it in use everywhere, as in Settings.
+            Picker("Model", selection: Binding { models.selectedModelID } set: { models.selectedModelID = $0 }) {
+                ForEach(installedModels) { model in
+                    ModelMenuLabel(model: model).tag(Optional(model.id))
                 }
-                // Choosing one here puts it in use everywhere, as in Settings.
-                Picker("Model", selection: Binding { models.selectedModelID } set: { models.selectedModelID = $0 }) {
-                    ForEach(installedModels) { model in
-                        Text(verbatim: model.name).tag(Optional(model.id))
-                    }
-                }
-                .labelsHidden()
-                .fixedSize()
             }
+            .labelsHidden()
+            .fixedSize()
         }
     }
 

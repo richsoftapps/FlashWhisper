@@ -238,7 +238,7 @@ private actor CohereTranscriber: Transcriber {
     }
 }
 
-/// What both Cohere models share: cutting long audio into windows and turning
+/// What the Cohere models and Parakeet share: cutting long audio into windows and turning
 /// timed words into segments.
 nonisolated enum CohereAudio {
     /// Below this length language detection is unreliable (Cohere's model card
@@ -256,9 +256,14 @@ nonisolated enum CohereAudio {
     /// `maximumSeconds`, each ending in the middle of the longest pause in its
     /// last `searchSeconds`, so that cuts fall between sentences where
     /// possible and never inside a word.
-    static func chunks(of samples: [Float], maximumSeconds: Int, searchSeconds: Int) -> [Range<Int>] {
+    /// - Parameter lastSeconds: How long the last chunk may be. Must be at
+    ///   least `maximumSeconds`. Defaults to one window of the Cohere models.
+    static func chunks(
+        of samples: [Float], maximumSeconds: Int, searchSeconds: Int,
+        lastSeconds: Int = Int(CohereAsrConfig.maxAudioSeconds)
+    ) -> [Range<Int>] {
         let rate = Int(AudioSource.modelSampleRate)
-        let window = Int(CohereAsrConfig.maxAudioSeconds) * rate
+        let window = lastSeconds * rate
         let maximum = maximumSeconds * rate
         let search = searchSeconds * rate
         let frame = rate / 20

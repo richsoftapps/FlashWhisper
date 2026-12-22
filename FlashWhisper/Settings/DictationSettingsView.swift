@@ -70,23 +70,18 @@ struct DictationSettingsView: View {
         if installedModels.isEmpty {
             Button("Download a Model…", action: onOpenModels)
         } else {
-            HStack(spacing: 8) {
-                if let selectedModel {
-                    EngineIcon(engineID: selectedModel.engineID, size: 16)
+            // Choosing one here puts it in use everywhere, as in Models.
+            Picker("Transcription Model", selection: Binding { models.selectedModelID } set: { models.selectedModelID = $0 }) {
+                if selectedModel == nil {
+                    Text("None").tag(models.selectedModelID)
+                    Divider()
                 }
-                // Choosing one here puts it in use everywhere, as in Models.
-                Picker("Transcription Model", selection: Binding { models.selectedModelID } set: { models.selectedModelID = $0 }) {
-                    if selectedModel == nil {
-                        Text("None").tag(models.selectedModelID)
-                        Divider()
-                    }
-                    ForEach(installedModels) { model in
-                        Text(verbatim: model.name).tag(Optional(model.id))
-                    }
+                ForEach(installedModels) { model in
+                    ModelMenuLabel(model: model).tag(Optional(model.id))
                 }
-                .labelsHidden()
-                .fixedSize()
             }
+            .labelsHidden()
+            .fixedSize()
         }
     }
 }

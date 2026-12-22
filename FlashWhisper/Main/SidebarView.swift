@@ -177,7 +177,7 @@ private struct CurrentModelRow: View {
                 // Choosing one here puts it in use everywhere, as in Settings.
                 Picker("Transcription Model", selection: Binding { models.selectedModelID } set: { models.selectedModelID = $0 }) {
                     ForEach(installedModels) { model in
-                        Text(verbatim: model.name).tag(Optional(model.id))
+                        ModelMenuLabel(model: model).tag(Optional(model.id))
                     }
                 }
                 .pickerStyle(.inline)
