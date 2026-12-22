@@ -10,7 +10,7 @@ import Foundation
 ///
 /// Parakeet Ultra is Moondream's further training of Parakeet TDT 0.6B v3, in
 /// FluidInference's conversion. It is licensed under CC BY 4.0, which asks for
-/// the credit shown below the model list in Settings.
+/// the credit shown in Settings under Model Licenses.
 nonisolated struct ParakeetEngine: TranscriptionEngine {
     static let engineID = "parakeet"
 

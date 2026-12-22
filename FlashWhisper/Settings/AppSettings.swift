@@ -4,6 +4,7 @@
 //
 
 import AppKit
+import CohereNanoKit
 import SwiftUI
 
 /// `UserDefaults` keys for user-facing settings.
@@ -13,6 +14,9 @@ enum SettingsKey {
     static let accessibilityRequested = "accessibilityRequested"
     static let recordingWindowStyle = "recordingWindowStyle"
     static let selectedSpeechModel = "selectedSpeechModel"
+    nonisolated static func cohereTranscriptMode(for modelID: SpeechModel.ID) -> String {
+        "cohereTranscriptMode.\(modelID)"
+    }
     static let lastDestination = "lastDestination"
     static let importTranscriptLayout = "importTranscriptLayout"
     static let playbackRate = "playbackRate"
@@ -43,6 +47,14 @@ enum SettingsKey {
     /// Whether errors are written to `ErrorLog.fileURL`.
     nonisolated static let errorLogging = "errorLogging"
     static let showInDock = "showInDock"
+}
+
+nonisolated extension SpeechModel {
+    /// Read once per transcription so changing the setting won't affect later windows.
+    var cohereTranscriptMode: CohereTranscriptMode {
+        UserDefaults.standard.string(forKey: SettingsKey.cohereTranscriptMode(for: id))
+            .flatMap(CohereTranscriptMode.init(rawValue:)) ?? .verbatim
+    }
 }
 
 /// Values of settings that have not been changed yet, where the code that

@@ -3,6 +3,7 @@
 //  FlashWhisper
 //
 
+import CohereNanoKit
 import FluidAudio
 import Foundation
 
@@ -150,6 +151,7 @@ private actor CohereTranscriber: Transcriber {
         let samples = try audio.modelSamples()
         let seconds = Double(samples.count) / AudioSource.modelSampleRate
         let language = try resolvedLanguage(options.language, audioSeconds: seconds)
+        let mode: CohereAsrConfig.TranscriptMode = model.cohereTranscriptMode == .clean ? .clean : .verbatim
         onProgress(TranscriptionUpdate(fraction: 0, text: ""))
 
         // The model takes one window at a time and reports nothing while it
@@ -199,7 +201,10 @@ private actor CohereTranscriber: Transcriber {
                 group.addTask {
                     try Task.checkCancellation()
                     guard !CohereAudio.isSilent(chunk[...]) else { return (index, nil) }
-                    return (index, try await pipeline.transcribe(audio: chunk, models: loaded, language: language))
+                    let result = try await pipeline.transcribe(
+                        audio: chunk, models: loaded, language: language, transcriptMode: mode
+                    )
+                    return (index, result)
                 }
             }
             for _ in 0..<Self.concurrentChunks { start() }

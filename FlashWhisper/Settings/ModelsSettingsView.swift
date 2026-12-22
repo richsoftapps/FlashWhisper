@@ -3,10 +3,13 @@
 //  FlashWhisper
 //
 
+import CohereNanoKit
 import SwiftUI
 
 /// Lists every speech model: download, pick the one to use, delete.
 struct ModelsSettingsView: View {
+    var onShowLicenses: () -> Void
+
     @Environment(SpeechModelManager.self) private var manager
     @State private var deleteError: String?
 
@@ -28,23 +31,17 @@ struct ModelsSettingsView: View {
                         onReload: { manager.preloadSelectedModel() },
                         onDelete: { delete(model) }
                     )
+                    .background(
+                        Color.accentColor.opacity(isInUse(model) ? 0.08 : 0),
+                        in: rowShape(of: model)
+                    )
                 }
             }
-            .background(.primary.opacity(0.05), in: RoundedRectangle(cornerRadius: 14))
-            .overlay {
-                RoundedRectangle(cornerRadius: 14).strokeBorder(.primary.opacity(0.08))
-            }
+            .cardBackground()
 
-            // Parakeet's and Haas's licenses ask for these credits.
-            Text("Parakeet Ultra is based on [NVIDIA Parakeet TDT 0.6B v3](https://huggingface.co/nvidia/parakeet-tdt-0.6b-v3), further trained by [Moondream](https://huggingface.co/moondream/parakeet-ultra) and converted to Core ML by [FluidInference](https://huggingface.co/FluidInference/parakeet-ultra-coreml). With it comes NVIDIA Parakeet CTC 110M, [converted by FluidInference](https://huggingface.co/FluidInference/parakeet-ctc-110m-coreml), for your vocabulary. Licensed under [CC BY 4.0](https://creativecommons.org/licenses/by/4.0/).")
+            Button("Model Licenses", action: onShowLicenses)
+                .buttonStyle(.link)
                 .font(.caption)
-                .foregroundStyle(.secondary)
-                .fixedSize(horizontal: false, vertical: true)
-                .padding(.horizontal, 4)
-            Text("Haas-ja 1.5 is made by [Third Intelligence](https://huggingface.co/third-intelligence/Haas-ja-v1.5) and runs on a modified version of [their software](https://github.com/third-intelligence/Haas-ASR). Licensed under [Apache 2.0](https://www.apache.org/licenses/LICENSE-2.0).")
-                .font(.caption)
-                .foregroundStyle(.secondary)
-                .fixedSize(horizontal: false, vertical: true)
                 .padding(.horizontal, 4)
 
             if let deleteError {
@@ -55,6 +52,20 @@ struct ModelsSettingsView: View {
             }
         }
         .task { await manager.refresh() }
+    }
+
+    private func isInUse(_ model: SpeechModel) -> Bool {
+        manager.selectedModelID == model.id && manager.installState(of: model) == .installed
+    }
+
+    /// Follows the card's corners where the row touches them.
+    private func rowShape(of model: SpeechModel) -> UnevenRoundedRectangle {
+        let top: CGFloat = model.id == manager.models.first?.id ? 14 : 0
+        let bottom: CGFloat = model.id == manager.models.last?.id ? 14 : 0
+        return UnevenRoundedRectangle(
+            topLeadingRadius: top, bottomLeadingRadius: bottom,
+            bottomTrailingRadius: bottom, topTrailingRadius: top
+        )
     }
 
     private func delete(_ model: SpeechModel) {
@@ -81,9 +92,28 @@ private struct ModelRow: View {
     var onReload: () -> Void
     var onDelete: () -> Void
 
+    private static let iconSize: CGFloat = 28
+    private static let iconSpacing: CGFloat = 12
+
+    private var isInUse: Bool { state == .installed && isSelected }
+
     var body: some View {
-        HStack(spacing: 12) {
-            EngineIcon(engineID: model.engineID)
+        VStack(alignment: .leading, spacing: 10) {
+            summaryLine
+            // Only the model in use shows its mode, on a line of its own, so
+            // the controls on the right line up from row to row.
+            if isInUse, model.engineID == CohereEngine.engineID {
+                CohereTranscriptModePicker(model: model)
+                    .padding(.leading, Self.iconSize + Self.iconSpacing)
+            }
+        }
+        .padding(.horizontal, 16)
+        .padding(.vertical, 12)
+    }
+
+    private var summaryLine: some View {
+        HStack(spacing: Self.iconSpacing) {
+            EngineIcon(engineID: model.engineID, size: Self.iconSize)
             VStack(alignment: .leading, spacing: 2) {
                 Text(verbatim: model.name)
                     .font(.callout.weight(.medium))
@@ -150,7 +180,7 @@ private struct ModelRow: View {
                         Button("Try Again", action: onReload)
                     case .loaded, .unloaded:
                         Label("In use", systemImage: "checkmark.circle.fill")
-                            .font(.callout)
+                            .font(.callout.weight(.medium))
                             .foregroundStyle(Color.accentColor)
                     }
                 } else {
@@ -162,16 +192,51 @@ private struct ModelRow: View {
                 .buttonStyle(.plain)
                 .foregroundStyle(.secondary)
                 .accessibilityLabel("Delete model")
+                .help("Delete model")
+                .padding(.leading, 4)
             }
         }
-        .padding(.horizontal, 16)
-        .padding(.vertical, 12)
+        .controlSize(.small)
+    }
+}
+
+private struct CohereTranscriptModePicker: View {
+    let model: SpeechModel
+    @AppStorage private var mode: CohereTranscriptMode
+
+    init(model: SpeechModel) {
+        self.model = model
+        _mode = AppStorage(wrappedValue: .verbatim, SettingsKey.cohereTranscriptMode(for: model.id))
+    }
+
+    var body: some View {
+        HStack(spacing: 10) {
+            Picker("Mode", selection: $mode) {
+                Text("Verbatim").tag(CohereTranscriptMode.verbatim)
+                Text("Clean").tag(CohereTranscriptMode.clean)
+            }
+            .pickerStyle(.segmented)
+            .labelsHidden()
+            .controlSize(.small)
+            .fixedSize()
+            .accessibilityLabel("Transcript mode for \(model.name)")
+
+            Group {
+                switch mode {
+                case .verbatim: Text("Keeps filler words and repetitions")
+                case .clean: Text("Reduces filler words and repetitions")
+                }
+            }
+            .font(.caption)
+            .foregroundStyle(.secondary)
+        }
+        .help("Applies to dictation, meetings, and imported files.")
     }
 }
 
 #if DEBUG
 #Preview {
-    ModelsSettingsView()
+    ModelsSettingsView {}
         .environment(SpeechModelManager(engines: [PreviewTranscriptionEngine(installed: ["preview/large"])]))
         .padding()
         .frame(width: 620)

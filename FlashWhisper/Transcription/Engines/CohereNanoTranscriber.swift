@@ -82,6 +82,7 @@ private actor CohereNanoTranscriber: Transcriber {
         let samples = try audio.modelSamples()
         let seconds = Double(samples.count) / AudioSource.modelSampleRate
         let language = try resolvedLanguage(options.language, audioSeconds: seconds)
+        let mode = model.cohereTranscriptMode
         onProgress(TranscriptionUpdate(fraction: 0, text: ""))
 
         // Windows go through the model four at a time. They stop at 30 of
@@ -96,7 +97,7 @@ private actor CohereNanoTranscriber: Transcriber {
             let audible = group.filter { !CohereAudio.isSilent(samples[$0]) }
             if !audible.isEmpty {
                 let results = try await runtime.transcribeWindows(
-                    audible.map { Array(samples[$0]) }, language: language, mode: .verbatim,
+                    audible.map { Array(samples[$0]) }, language: language, mode: mode,
                     vocabulary: options.vocabulary
                 )
                 for (range, result) in zip(audible, results) {
