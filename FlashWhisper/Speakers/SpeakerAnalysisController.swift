@@ -44,6 +44,7 @@ final class SpeakerAnalysisController {
     @ObservationIgnored private var tasks: [PersistentIdentifier: Task<Void, Never>] = [:]
     /// Analyses still waiting for the speaker model.
     @ObservationIgnored private var preparing: Set<PersistentIdentifier> = []
+    @ObservationIgnored private let turns = AnalysisTurns()
 
     /// How long the model may take to load before the window says so. Once
     /// Core ML has it in its cache it loads in a tenth of a second, and
@@ -73,19 +74,23 @@ final class SpeakerAnalysisController {
 
         phases[id] = .analyzing(0)
         preparing.insert(id)
-        tasks[id] = Task { [weak self] in
+        let turn = UUID()
+        tasks[id] = Task { [weak self, turns] in
             // Says that the model is loading, but only if it really takes a while.
             let slowLoad = Task { [weak self] in
                 try await Task.sleep(for: Self.loadingNoticeDelay)
                 self?.advance(id, to: .loadingModel)
             }
             defer {
+                turns.end(turn)
                 slowLoad.cancel()
                 self?.preparing.remove(id)
             }
             do {
-                // The audio is read while the model gets ready.
-                async let decoded = AudioFileDecoder.samples(from: audioURL)
+                // The audio is read while the model gets ready, but only by
+                // the analysis whose turn it is: decoded audio takes 230 MB
+                // an hour, too much to hold for every file waiting in line.
+                async let decoded = Self.samples(from: audioURL, in: turns, turn: turn)
                 try await SpeakerDiarizer.shared.prepare { [weak self] fraction in
                     Task { @MainActor [weak self] in self?.advance(id, to: .downloadingModel(fraction)) }
                 }
@@ -122,6 +127,11 @@ final class SpeakerAnalysisController {
         }
     }
 
+    private static func samples(from url: URL, in turns: AnalysisTurns, turn: UUID) async throws -> [Float] {
+        try await turns.wait(turn)
+        return try await AudioFileDecoder.samples(from: url)
+    }
+
     /// Stops an analysis, or clears a failed one.
     func cancel(_ recording: some SpeakerRecording) {
         let id = recording.persistentModelID
@@ -148,5 +158,49 @@ final class SpeakerAnalysisController {
         default:
             break
         }
+    }
+}
+
+/// Lets one analysis at a time hold decoded audio, first come, first served.
+private final class AnalysisTurns {
+    private var current: UUID?
+    private var waiting: [(id: UUID, continuation: CheckedContinuation<Void, any Error>)] = []
+
+    /// Returns once it is the turn of `id`, or throws as soon as the calling
+    /// task is cancelled. Call `end` afterwards either way.
+    func wait(_ id: UUID) async throws {
+        try Task.checkCancellation()
+        if current == nil {
+            current = id
+            return
+        }
+        try await withTaskCancellationHandler {
+            try await withCheckedThrowingContinuation { (continuation: CheckedContinuation<Void, any Error>) in
+                if Task.isCancelled {
+                    continuation.resume(throwing: CancellationError())
+                } else {
+                    waiting.append((id: id, continuation: continuation))
+                }
+            }
+        } onCancel: {
+            Task { @MainActor in self.leave(id) }
+        }
+    }
+
+    /// Passes the turn on. Does nothing if `id` does not have it.
+    func end(_ id: UUID) {
+        guard current == id else { return }
+        guard !waiting.isEmpty else {
+            current = nil
+            return
+        }
+        let next = waiting.removeFirst()
+        current = next.id
+        next.continuation.resume()
+    }
+
+    private func leave(_ id: UUID) {
+        guard let index = waiting.firstIndex(where: { $0.id == id }) else { return }
+        waiting.remove(at: index).continuation.resume(throwing: CancellationError())
     }
 }

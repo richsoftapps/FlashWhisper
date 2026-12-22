@@ -3,6 +3,7 @@
 //  FlashWhisper
 //
 
+import Accelerate
 import AVFoundation
 import SwiftData
 
@@ -49,10 +50,14 @@ nonisolated enum DictationAudioStore {
     static func waveform(of samples: [Float]) -> Data {
         guard !samples.isEmpty else { return Data() }
         let count = min(waveformBarCount, samples.count)
-        let peaks = (0..<count).map { bar -> Float in
-            let start = bar * samples.count / count
-            let end = max(start + 1, (bar + 1) * samples.count / count)
-            return samples[start..<end].reduce(0) { max($0, abs($1)) }
+        let peaks = samples.withUnsafeBufferPointer { buffer in
+            (0..<count).map { bar -> Float in
+                let start = bar * buffer.count / count
+                let end = max(start + 1, (bar + 1) * buffer.count / count)
+                var peak: Float = 0
+                vDSP_maxmgv(buffer.baseAddress! + start, 1, &peak, vDSP_Length(end - start))
+                return peak
+            }
         }
         // A recording of near silence stays low instead of being blown up.
         let loudest = max(peaks.max() ?? 0, 0.05)

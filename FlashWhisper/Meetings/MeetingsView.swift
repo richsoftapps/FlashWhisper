@@ -198,7 +198,7 @@ private struct MeetingRecorderCard: View {
 
             // The recorder itself: what is heard, and for how long.
             HStack(spacing: 16) {
-                MeetingWaveform(history: meetings.history, isPaused: meetings.isPaused)
+                MeetingWaveform()
                     .frame(height: 44)
                 // Redrawn by the clock, not by the levels.
                 TimelineView(.periodic(from: .now, by: 0.5)) { context in
@@ -386,11 +386,15 @@ private struct MeetingLiveTranscript: View {
 
 /// The last few seconds as bars, newest on the right, in the colour of the
 /// side that was the louder: the user or the others.
+///
+/// Reads the levels itself: they change ten times a second, and the card
+/// around it should not be redrawn with them.
 private struct MeetingWaveform: View {
-    let history: [MeetingController.Moment]
-    let isPaused: Bool
+    @Environment(MeetingController.self) private var meetings
 
     var body: some View {
+        let history = meetings.history
+        let isPaused = meetings.isPaused
         Canvas { context, size in
             let count = MeetingController.historyLength
             let step = size.width / CGFloat(count)

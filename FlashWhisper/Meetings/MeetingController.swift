@@ -25,9 +25,6 @@ final class MeetingController {
     private(set) var isPaused = false
     /// Whether the Mac's sound is part of the recording under way.
     private(set) var recordsSystemAudio = false
-    /// Levels of the two sides, from 0 to 1, while recording.
-    private(set) var microphoneLevel: Float = 0
-    private(set) var systemLevel: Float = 0
     /// What the user calls the meeting under way. Empty for the date and time.
     var title = ""
     /// The last few seconds of the meeting, oldest first, for a waveform.
@@ -193,8 +190,6 @@ final class MeetingController {
             self.pausedSince = nil
         }
         isPaused = paused
-        microphoneLevel = 0
-        systemLevel = 0
     }
 
     /// Ends the recording and queues it for transcription.
@@ -276,8 +271,6 @@ final class MeetingController {
         phase = .idle
         isPaused = false
         recordsSystemAudio = false
-        microphoneLevel = 0
-        systemLevel = 0
     }
 
     // MARK: Live transcript
@@ -435,14 +428,10 @@ final class MeetingController {
 
     private func updateMeters() {
         guard phase == .recording else { return }
+        // Taken while paused too, so nothing old shows up on resuming.
         let (microphone, system) = peaks.take()
-        let moment = isPaused
-            ? Moment(microphone: 0, system: 0)
-            : Moment(microphone: Self.meterValue(of: microphone), system: Self.meterValue(of: system))
-        microphoneLevel = moment.microphone
-        systemLevel = moment.system
         guard !isPaused else { return }
-        history.append(moment)
+        history.append(Moment(microphone: Self.meterValue(of: microphone), system: Self.meterValue(of: system)))
         if history.count > Self.historyLength {
             history.removeFirst(history.count - Self.historyLength)
         }

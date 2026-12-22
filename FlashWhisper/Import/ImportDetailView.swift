@@ -331,9 +331,9 @@ struct ImportDetailView: View {
                             }
                             ResumeMarker(position: resumedAt)
                                 .id(Self.resumeMarkerID)
-                            Text(verbatim: live.textSinceResuming)
+                            LiveTranscriptText(text: live.textSinceResuming)
                         } else {
-                            Text(verbatim: job.live?.text ?? "")
+                            LiveTranscriptText(text: job.live?.text ?? "")
                         }
                     }
                     .font(.body)
