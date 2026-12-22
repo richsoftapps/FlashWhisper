@@ -7,7 +7,8 @@ import SwiftUI
 
 /// The logo of the company behind a speech model's engine: Cohere's for the
 /// Cohere models, OpenAI's for Whisper, NVIDIA's for Parakeet, Third
-/// Intelligence's for Haas. An engine without one gets a chip.
+/// Intelligence's for Haas, GigaChat's for GigaAM, which its team makes. An
+/// engine without one gets a chip.
 struct EngineIcon: View {
     /// `TranscriptionEngine.id` of the engine, as in `SpeechModel.engineID`.
     let engineID: String
@@ -27,7 +28,8 @@ struct EngineIcon: View {
             }
         }
         .frame(width: size, height: size)
-        // Colors the OpenAI mark, which is a template; the others keep their own.
+        // Colors the OpenAI and GigaChat marks, which are templates; the others
+        // keep their own.
         .foregroundStyle(.primary.opacity(0.85))
         .accessibilityHidden(true)
     }
@@ -40,6 +42,7 @@ struct EngineIcon: View {
         case WhisperKitEngine.engineID: .chatGPTLogo
         case ParakeetEngine.engineID: .nvidiaLogo
         case HaasEngine.engineID: .haasLogo
+        case GigaAMEngine.engineID: .gigaChatLogo
         default: nil
         }
     }
@@ -76,6 +79,7 @@ struct ModelMenuLabel: View {
         EngineIcon(engineID: WhisperKitEngine.engineID)
         EngineIcon(engineID: ParakeetEngine.engineID)
         EngineIcon(engineID: HaasEngine.engineID)
+        EngineIcon(engineID: GigaAMEngine.engineID)
         EngineIcon(engineID: "preview")
     }
     .padding()

@@ -37,6 +37,7 @@ struct TranscriptionModelLabel: View {
         if name.localizedCaseInsensitiveContains("Cohere") { return CohereEngine.engineID }
         if name.localizedCaseInsensitiveContains("Parakeet") { return ParakeetEngine.engineID }
         if name.localizedCaseInsensitiveContains("Haas") { return HaasEngine.engineID }
+        if name.localizedCaseInsensitiveContains("GigaAM") { return GigaAMEngine.engineID }
         if name.localizedCaseInsensitiveContains("Whisper") { return WhisperKitEngine.engineID }
         return ""
     }

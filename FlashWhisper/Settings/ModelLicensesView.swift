@@ -53,6 +53,12 @@ struct ModelLicensesView: View {
                     license: "[Apache 2.0](https://www.apache.org/licenses/LICENSE-2.0)",
                     credit: "[Third Intelligence](https://huggingface.co/third-intelligence/Haas-ja-v1.5) made the model and converted it to Core ML. It runs on a modified version of [their software](https://github.com/third-intelligence/Haas-ASR)."
                 )
+                Divider().padding(.horizontal, 16)
+                ModelLicenseRow(
+                    logo: .gigaChatLogo, name: "GigaAM v4",
+                    license: "[MIT](https://github.com/salute-developers/GigaAM/blob/main/LICENSE)",
+                    credit: "[GigaAM](https://huggingface.co/ai-sage/GigaAM-v4) © 2026 Giga. Converted to Core ML by [smkrv](https://huggingface.co/smkrv/gigaam-v4-e2e-rnnt-coreml) and [igyo](https://huggingface.co/igyo/gigaam-v4-coreml). The decoder is based on [work](https://huggingface.co/beshkenadze/gigaam-v4-coreml) © 2026 Aleksandr Beshkenadze."
+                )
             }
             .cardBackground()
 
