@@ -13,6 +13,9 @@ struct OnboardingView: View {
 
     @State private var step: Step = .welcome
     @Environment(\.accessibilityReduceMotion) private var reduceMotion
+    #if DEBUG
+    @Environment(PermissionsModel.self) private var permissions
+    #endif
 
     private enum Step: Int, CaseIterable {
         case welcome
@@ -48,6 +51,13 @@ struct OnboardingView: View {
         }
         .frame(width: 520, height: 660)
         .preferredColorScheme(.dark)
+        #if DEBUG
+        // Leave either test before its microphone or shortcut access changes.
+        .onChange(of: permissions.isResettingForTesting, initial: true) {
+            if permissions.isResettingForTesting { step = .permissions }
+        }
+        .disabled(permissions.isResettingForTesting)
+        #endif
     }
 
     private func go(to next: Step) {

@@ -145,21 +145,48 @@ final class PermissionsModel {
     /// Makes the system forget what it has on record for this permission,
     /// then asks for it again as if for the first time.
     func reset(_ permission: AppPermission) async {
-        guard let bundleID = Bundle.main.bundleIdentifier else { return }
-        let service = permission.serviceName
-        let didReset = await Task.detached { Self.runTCCUtil(["reset", service, bundleID]) }.value
-        stuck.remove(permission)
-        sentToSettings.remove(permission)
-        guard didReset else {
-            ErrorLog.record("tccutil could not reset \(service)", in: "Permissions")
+        guard await clearDecision(for: permission) else {
             openSettings(for: permission)
             return
         }
+        refresh()
+        await request(permission)
+    }
+
+    #if DEBUG
+    private(set) var isResettingForTesting = false
+
+    /// Leave the next request to the tester, including when access was granted.
+    /// Return only the permissions macOS refused to reset.
+    func resetForTesting(_ permissions: [AppPermission]) async -> [AppPermission] {
+        guard !isResettingForTesting else { return permissions }
+        isResettingForTesting = true
+        defer { isResettingForTesting = false }
+
+        var failures: [AppPermission] = []
+        for permission in permissions {
+            if !(await clearDecision(for: permission)) { failures.append(permission) }
+        }
+        lastRequest = .now
+        refresh()
+        return failures
+    }
+    #endif
+
+    private func clearDecision(for permission: AppPermission) async -> Bool {
+        guard let bundleID = Bundle.main.bundleIdentifier, !bundleID.isEmpty else { return false }
+        let service = permission.serviceName
+        let didReset = await Task.detached { Self.runTCCUtil(["reset", service, bundleID]) }.value
+        guard didReset else {
+            ErrorLog.record("tccutil could not reset \(service)", in: "Permissions")
+            return false
+        }
+        stuck.remove(permission)
+        sentToSettings.remove(permission)
         if permission == .accessibility {
             UserDefaults.standard.removeObject(forKey: SettingsKey.accessibilityRequested)
         }
-        refresh()
-        await request(permission)
+        return true
     }
 
     private nonisolated static func runTCCUtil(_ arguments: [String]) -> Bool {

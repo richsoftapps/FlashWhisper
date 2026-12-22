@@ -5,8 +5,7 @@
 
 import SwiftUI
 
-/// The end of Home's header: importing, and while a recording runs, started
-/// from the File menu or with its shortcut, the button that stops it.
+/// Transcribe files or stop a recording started from the File menu or its shortcut.
 struct HomeActions: View {
     @Environment(AppNavigation.self) private var navigation
     @Environment(VoiceRecordingController.self) private var recording
@@ -18,8 +17,8 @@ struct HomeActions: View {
                     .headerIcon()
             }
             .buttonStyle(.plain)
-            .help("Import audio or video files (⌘O). You can also drop them on the window.")
-            .accessibilityLabel("Import")
+            .help("Transcribe audio or video files (⌘O). You can also drop them on the window.")
+            .accessibilityLabel("Transcribe Files")
             if recording.phase != .idle {
                 RecordButton()
                     .controlSize(.large)
