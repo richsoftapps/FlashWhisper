@@ -95,6 +95,8 @@ final class MeetingController {
     }
 
     var isRecording: Bool { phase == .recording }
+    /// Whether there is a meeting to show: one being recorded or just ended.
+    var isUnderWay: Bool { phase == .recording || phase == .saving }
 
     /// How long the meeting has been recorded for, pauses left out.
     func elapsed(at date: Date = .now) -> TimeInterval {

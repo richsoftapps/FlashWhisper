@@ -12,6 +12,8 @@ struct TranscriptDetailView: View {
     let job: FileImportController.Job?
     /// A saved recording stays available while a new transcript is being made.
     let recording: (any SavedTranscript)?
+    /// The page that Back leads to.
+    var backTitle: LocalizedStringKey = "Home"
     var onBack: () -> Void
 
     private static let liveTextID = "live-text"
@@ -59,7 +61,7 @@ struct TranscriptDetailView: View {
     private var toolbar: some View {
         PageBar {
             Button(action: onBack) {
-                Label("Home", systemImage: "chevron.left")
+                Label(backTitle, systemImage: "chevron.left")
             }
             .keyboardShortcut(.cancelAction)
             Spacer()

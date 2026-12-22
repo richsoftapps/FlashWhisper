@@ -89,6 +89,7 @@ struct ImportedFileRow: View {
     var onDelete: () -> Void
 
     @Environment(\.recordingSearchTerm) private var searchTerm
+    @Environment(\.listsOnlyMeetings) private var listsOnlyMeetings
 
     var body: some View {
         let isNamedByDate = file.isNamedByDate
@@ -131,20 +132,26 @@ struct ImportedFileRow: View {
     /// What kind of recording it is, how long, and how many spoke.
     private func meta(isNamedByDate: Bool) -> some View {
         HStack(spacing: 6) {
-            Image(systemName: file.isMeeting ? "person.2.fill" : isNamedByDate ? "mic.fill" : "doc.fill")
-                .font(.caption)
-                .accessibilityHidden(true)
-            Text(file.isMeeting ? "Meeting" : isNamedByDate ? "Recording" : "File")
-            Text(verbatim: "·").foregroundStyle(.tertiary)
+            if !listsOnlyMeetings {
+                Image(systemName: file.isMeeting ? "person.2.fill" : isNamedByDate ? "mic.fill" : "doc.fill")
+                    .font(.caption)
+                    .accessibilityHidden(true)
+                Text(file.isMeeting ? "Meeting" : isNamedByDate ? "Recording" : "File")
+                Text(verbatim: "·").foregroundStyle(.tertiary)
+            }
             Text(
                 Duration.seconds(file.duration.rounded()),
                 format: .units(allowed: [.hours, .minutes, .seconds], width: .narrow, maximumUnitCount: 2)
             )
             if file.isMeeting {
-                let speakerCount = Set(file.segments.compactMap(\.speaker)).count
-                if speakerCount > 1 {
+                let speakers = Set(file.segments.compactMap(\.speaker)).sorted()
+                if speakers.count > 1 {
                     Text(verbatim: "·").foregroundStyle(.tertiary)
-                    Text("\(speakerCount) speakers")
+                    if listsOnlyMeetings {
+                        speakerList(speakers)
+                    } else {
+                        Text("\(speakers.count) speakers")
+                    }
                 }
             }
             if file.pausedAt != nil {
@@ -156,6 +163,25 @@ struct ImportedFileRow: View {
         .font(.subheadline)
         .foregroundStyle(.secondary)
         .lineLimit(1)
+    }
+
+    /// Who spoke, each in their color of the transcript.
+    private func speakerList(_ speakers: [Int]) -> some View {
+        let names = file.speakerNames
+        return HStack(spacing: 8) {
+            ForEach(speakers.prefix(3), id: \.self) { speaker in
+                HStack(spacing: 4) {
+                    Circle()
+                        .fill(SpeakerStyle.color(for: speaker))
+                        .frame(width: 6, height: 6)
+                    Text(verbatim: SpeakerStyle.name(for: speaker, in: names))
+                }
+            }
+            if speakers.count > 3 {
+                Text(verbatim: "+\(speakers.count - 3)")
+            }
+        }
+        .accessibilityElement(children: .combine)
     }
 
     @ViewBuilder

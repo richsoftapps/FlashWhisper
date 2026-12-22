@@ -6,276 +6,224 @@
 import SwiftData
 import SwiftUI
 
-/// The Meetings page: records a meeting, and lists the ones recorded before.
+/// The Meetings page: the meetings recorded before, with the button that
+/// records a new one always in the header. While a meeting runs, what is being
+/// said takes the whole page; the list is one click away.
 struct MeetingsView: View {
     @Environment(MeetingController.self) private var meetings
-    @Environment(FileImportController.self) private var importer
 
     /// The open meeting: the id of its import job, which its saved file keeps.
     @State private var openID: UUID?
+    /// Whether the user went back to the list while a meeting is recorded.
+    @State private var leftLiveMeeting = false
     @State private var search = ""
     @State private var selection = RecordingSelection()
 
     var body: some View {
-        if let openID {
-            MeetingDetail(id: openID) {
-                self.openID = nil
+        Group {
+            if let openID {
+                MeetingDetail(id: openID) {
+                    self.openID = nil
+                }
+            } else if meetings.isUnderWay, !leftLiveMeeting {
+                MeetingLiveView {
+                    leftLiveMeeting = true
+                } onFinish: {
+                    openID = $0
+                }
+            } else {
+                list
             }
-        } else {
-            VStack(spacing: 0) {
-                if selection.isActive {
-                    SelectionHeader(selection: selection)
-                } else {
-                    PageHeader(title: "Meetings") {
-                        Text("Who said what, written down")
-                    } actions: {
-                        SearchField(prompt: "Search meetings", text: $search)
+        }
+        .onChange(of: meetings.phase) { _, phase in
+            // The next meeting opens by itself again.
+            if phase == .idle { leftLiveMeeting = false }
+        }
+    }
+
+    private var list: some View {
+        VStack(spacing: 0) {
+            if selection.isActive {
+                SelectionHeader(selection: selection)
+            } else {
+                PageHeader(title: "Meetings") {
+                    Text("Who said what, written down")
+                } actions: {
+                    SearchField(prompt: "Search meetings", text: $search)
+                    if !meetings.isUnderWay {
+                        StartMeetingButton()
                     }
                 }
-                ScrollView {
-                    VStack(alignment: .leading, spacing: 20) {
-                        MeetingRecorderCard { openID = $0 }
-
-                        let jobs = importer.jobs.filter(\.isMeeting)
-                        if !jobs.isEmpty {
-                            VStack(spacing: 10) {
-                                ForEach(jobs) { job in
-                                    ImportJobRow(job: job) {
-                                        openID = job.id
-                                    } onPause: {
-                                        importer.pause(job.id)
-                                    } onRetry: {
-                                        importer.retry(job.id)
-                                    } onRemove: {
-                                        importer.remove(job.id)
-                                    }
-                                }
-                            }
-                        }
-
-                        MeetingHistory(search: search, selection: selection) { openID = $0 }
+            }
+            ScrollView {
+                VStack(alignment: .leading, spacing: 20) {
+                    if meetings.isUnderWay {
+                        MeetingUnderWayBar { leftLiveMeeting = false }
+                    } else {
+                        MeetingNotices()
                     }
-                    .padding(.horizontal, 28)
-                    .padding(.top, 20)
-                    .padding(.bottom, 28)
-                    .frame(maxWidth: 720, alignment: .leading)
-                    .frame(maxWidth: .infinity)
+                    MeetingJobs { openID = $0 }
+                    MeetingHistory(search: search, selection: selection) { openID = $0 }
+                }
+                .padding(.horizontal, 28)
+                .padding(.top, 20)
+                .padding(.bottom, 28)
+                .frame(maxWidth: 720, alignment: .leading)
+                .frame(maxWidth: .infinity)
+            }
+        }
+    }
+}
+
+// MARK: - Above the list
+
+private struct StartMeetingButton: View {
+    @Environment(MeetingController.self) private var meetings
+
+    var body: some View {
+        Button {
+            Task { await meetings.start() }
+        } label: {
+            Label("Record", systemImage: "record.circle")
+        }
+        .buttonStyle(.borderedProminent)
+        .tint(.red)
+        .fixedSize()
+        .keyboardShortcut("r", modifiers: .command)
+        .disabled(meetings.phase != .idle)
+        .help("Record a meeting (⌘R)")
+    }
+}
+
+/// What to know before recording: a call that is going on, that only half of
+/// it would be heard, and why the last recording failed. Nothing otherwise.
+private struct MeetingNotices: View {
+    @Environment(MeetingController.self) private var meetings
+    @Environment(PermissionsModel.self) private var permissions
+
+    var body: some View {
+        let needsSystemAudio = permissions.status(of: .systemAudio) != .granted
+        if meetings.activeCall != nil || needsSystemAudio || meetings.errorMessage != nil {
+            VStack(alignment: .leading, spacing: 10) {
+                if let call = meetings.activeCall {
+                    HStack(spacing: 10) {
+                        Label("\(call.appName) call in progress", systemImage: "phone.fill")
+                            .foregroundStyle(.green)
+                        Spacer(minLength: 12)
+                        Button("Record This Call") {
+                            Task { await meetings.start() }
+                        }
+                        .disabled(meetings.phase != .idle)
+                    }
+                    .font(.callout.weight(.medium))
+                    .padding(.horizontal, 14)
+                    .padding(.vertical, 10)
+                    .background(.green.opacity(0.1), in: RoundedRectangle(cornerRadius: 10))
+                }
+                SystemAudioNote()
+                if let message = meetings.errorMessage {
+                    Label(message, systemImage: "exclamationmark.triangle.fill")
+                        .font(.callout)
+                        .foregroundStyle(.orange)
+                        .fixedSize(horizontal: false, vertical: true)
                 }
             }
         }
     }
 }
 
-// MARK: - Recorder
-
-/// Starts a recording, and while one runs shows how it is going and ends it.
-private struct MeetingRecorderCard: View {
-    /// Shows the meeting that has just ended, by the id of its import job.
-    var onFinish: (UUID) -> Void
+/// The meeting that is being recorded, over the list. Leads back to it.
+private struct MeetingUnderWayBar: View {
+    var onOpen: () -> Void
 
     @Environment(MeetingController.self) private var meetings
-    @Environment(PermissionsModel.self) private var permissions
-    @State private var confirmsDiscard = false
 
     var body: some View {
-        Group {
-            switch meetings.phase {
-            case .idle, .starting:
-                idle
-            case .recording:
-                recording
-            case .saving:
-                HStack(spacing: 10) {
-                    ProgressView().controlSize(.small)
-                    Text("Saving the recording…")
-                        .foregroundStyle(.secondary)
+        Button(action: onOpen) {
+            HStack(spacing: 10) {
+                Circle()
+                    .fill(meetings.isPaused ? AnyShapeStyle(.secondary) : AnyShapeStyle(.red))
+                    .frame(width: 8, height: 8)
+                    .accessibilityHidden(true)
+                Text(verbatim: meetings.title.isEmpty ? String(localized: "Untitled Meeting") : meetings.title)
+                    .fontWeight(.semibold)
+                    .lineLimit(1)
+                Text(meetings.phase == .saving ? "Saving the recording…" : meetings.isPaused ? "Paused" : "Happening now")
+                    .foregroundStyle(.secondary)
+                Spacer(minLength: 12)
+                if meetings.phase == .recording {
+                    MeetingClock()
                 }
-                .frame(maxWidth: .infinity, minHeight: 44, alignment: .leading)
+                Image(systemName: "chevron.right")
+                    .font(.caption.weight(.semibold))
+                    .foregroundStyle(.tertiary)
+                    .accessibilityHidden(true)
+            }
+            .padding(.horizontal, 14)
+            .padding(.vertical, 12)
+            .cardBackground()
+            .contentShape(Rectangle())
+        }
+        .buttonStyle(.plain)
+        .help("Show the meeting being recorded")
+    }
+}
+
+/// Meetings that are being transcribed, or could not be. Shows nothing without any.
+private struct MeetingJobs: View {
+    var onOpen: (UUID) -> Void
+
+    @Environment(FileImportController.self) private var importer
+
+    var body: some View {
+        let jobs = importer.jobs.filter(\.isMeeting)
+        if !jobs.isEmpty {
+            VStack(spacing: 10) {
+                ForEach(jobs) { job in
+                    ImportJobRow(job: job) {
+                        onOpen(job.id)
+                    } onPause: {
+                        importer.pause(job.id)
+                    } onRetry: {
+                        importer.retry(job.id)
+                    } onRemove: {
+                        importer.remove(job.id)
+                    }
+                }
             }
         }
-        .padding(18)
-        .frame(maxWidth: .infinity, alignment: .leading)
-        .cardBackground()
     }
+}
 
-    private var idle: some View {
-        VStack(alignment: .leading, spacing: 14) {
-            HStack(alignment: .center, spacing: 14) {
-                Image(systemName: "person.2.wave.2.fill")
-                    .font(.system(size: 18, weight: .medium))
-                    .foregroundStyle(.tint)
-                    .frame(width: 42, height: 42)
-                    .background(.tint.opacity(0.12), in: RoundedRectangle(cornerRadius: 11))
-                VStack(alignment: .leading, spacing: 3) {
-                    Text("New Meeting")
-                        .font(.headline)
-                    if let call = meetings.activeCall {
-                        Label("\(call.appName) call in progress", systemImage: "phone.fill")
-                            .font(.callout)
-                            .foregroundStyle(.green)
-                    } else {
-                        Text("Records you and the call, then writes down who said what.")
-                            .font(.callout)
-                            .foregroundStyle(.secondary)
-                            .fixedSize(horizontal: false, vertical: true)
-                    }
-                }
-                Spacer(minLength: 12)
-                Button {
-                    Task { await meetings.start() }
-                } label: {
-                    HStack(spacing: 7) {
-                        Circle().fill(.white).frame(width: 8, height: 8)
-                        Text("Start Recording")
-                    }
-                    .padding(.horizontal, 4)
-                }
-                .buttonStyle(.borderedProminent)
-                .tint(.red)
-                .controlSize(.large)
-                .keyboardShortcut("r", modifiers: .command)
-                .disabled(meetings.phase == .starting)
-                .help("Start Recording (⌘R)")
+/// The page before the first meeting: what recording one does.
+private struct MeetingsIntroduction: View {
+    var body: some View {
+        VStack(spacing: 18) {
+            Image(systemName: "person.2.wave.2.fill")
+                .font(.system(size: 26, weight: .medium))
+                .foregroundStyle(.tint)
+                .frame(width: 60, height: 60)
+                .background(.tint.opacity(0.12), in: RoundedRectangle(cornerRadius: 15))
+                .accessibilityHidden(true)
+            VStack(spacing: 6) {
+                Text("No meetings yet")
+                    .font(.title3.weight(.semibold))
+                Text("Press Record when your next call begins. FlashWhisper records you and the call, then writes down who said what.")
+                    .foregroundStyle(.secondary)
+                    .multilineTextAlignment(.center)
+                    .frame(maxWidth: 400)
             }
-
-            SystemAudioNote()
-
-            if let message = meetings.errorMessage {
-                Label(message, systemImage: "exclamationmark.triangle.fill")
-                    .font(.callout)
-                    .foregroundStyle(.orange)
-                    .fixedSize(horizontal: false, vertical: true)
-            }
-
-            Divider()
-
-            HStack(spacing: 16) {
+            VStack(alignment: .leading, spacing: 10) {
                 MeetingPromise(title: "No bot joins the call", symbolName: "person.crop.circle.badge.xmark")
                 MeetingPromise(title: "Stays on this Mac", symbolName: "lock")
                 MeetingPromise(title: "Works with any meeting app", symbolName: "video")
-                Spacer(minLength: 0)
             }
             Text("Let the others know that you are recording.")
                 .font(.caption)
-                .foregroundStyle(.tertiary)
-        }
-    }
-
-    private var recording: some View {
-        @Bindable var meetings = meetings
-        return VStack(alignment: .leading, spacing: 16) {
-            HStack(alignment: .firstTextBaseline, spacing: 8) {
-                // Named while it happens, when it is known what it is about.
-                TextField("Untitled Meeting", text: $meetings.title)
-                    .textFieldStyle(.plain)
-                    .font(.title3.weight(.semibold))
-                Label(meetings.isPaused ? "Paused" : "Happening now", systemImage: "circle.fill")
-                    .labelStyle(MeetingStatusLabelStyle())
-                    .font(.callout.weight(.medium))
-                    .foregroundStyle(meetings.isPaused ? AnyShapeStyle(.secondary) : AnyShapeStyle(.red))
-            }
-
-            // The recorder itself: what is heard, and for how long.
-            HStack(spacing: 16) {
-                MeetingWaveform()
-                    .frame(height: 44)
-                // Redrawn by the clock, not by the levels.
-                TimelineView(.periodic(from: .now, by: 0.5)) { context in
-                    Text(verbatim: Self.time(meetings.elapsed(at: context.date)))
-                        .font(.system(size: 30, weight: .medium))
-                        .monospacedDigit()
-                        .foregroundStyle(meetings.isPaused ? .secondary : .primary)
-                }
-            }
-            .padding(.horizontal, 18)
-            .padding(.vertical, 12)
-            .background(.primary.opacity(0.05), in: RoundedRectangle(cornerRadius: 12))
-
-            if meetings.isLiveTranscriptOn {
-                MeetingLiveTranscript()
-            }
-
-            if meetings.recordsSystemAudio {
-                HStack(spacing: 14) {
-                    MeetingLegend(title: "You", color: .accentColor)
-                    MeetingLegend(title: "Others", color: .green)
-                    Spacer(minLength: 0)
-                }
-            } else {
-                HStack(alignment: .top, spacing: 8) {
-                    Image(systemName: "speaker.slash.fill")
-                        .font(.callout)
-                        .foregroundStyle(.orange)
-                        .accessibilityHidden(true)
-                    VStack(alignment: .leading, spacing: 2) {
-                        Text("Only your microphone is being recorded")
-                            .font(.callout.weight(.medium))
-                        // A tap is made when the recording starts: allowing
-                        // it now does not add the call to this one.
-                        Text(permissions.status(of: .systemAudio) == .granted
-                            ? "The sound from your Mac could not be recorded, so the others in the call are missing from this meeting."
-                            : "The others in the call are missing from this meeting. Allowing system audio takes effect from the next recording.")
-                            .font(.caption)
-                            .foregroundStyle(.secondary)
-                            .fixedSize(horizontal: false, vertical: true)
-                    }
-                    Spacer(minLength: 8)
-                    PermissionActionButton(permission: .systemAudio)
-                        .controlSize(.small)
-                        .fixedSize()
-                }
-            }
-
-            HStack(spacing: 10) {
-                Button("Discard…", role: .destructive) {
-                    confirmsDiscard = true
-                }
-                .buttonStyle(.plain)
                 .foregroundStyle(.secondary)
-                Spacer()
-                Button {
-                    meetings.setPaused(!meetings.isPaused)
-                } label: {
-                    Label(meetings.isPaused ? "Resume" : "Pause", systemImage: meetings.isPaused ? "play.fill" : "pause.fill")
-                }
-                .controlSize(.large)
-                Button {
-                    Task {
-                        if let id = await meetings.stop() {
-                            onFinish(id)
-                        }
-                    }
-                } label: {
-                    Label("End Meeting", systemImage: "stop.fill")
-                }
-                .buttonStyle(.borderedProminent)
-                .controlSize(.large)
-                .keyboardShortcut("r", modifiers: .command)
-                .help("End Meeting (⌘R)")
-            }
         }
-        .confirmationDialog("Discard this recording?", isPresented: $confirmsDiscard) {
-            Button("Discard Recording", role: .destructive) { meetings.discard() }
-            Button("Keep Recording", role: .cancel) {}
-        } message: {
-            Text("What has been recorded is deleted. This cannot be undone.")
-        }
-    }
-
-    /// Like "12:05" or "1:02:05".
-    private static func time(_ seconds: TimeInterval) -> String {
-        Duration.seconds(seconds.rounded(.down))
-            .formatted(.time(pattern: seconds >= 3600 ? .hourMinuteSecond : .minuteSecond))
-    }
-}
-
-/// A small dot before the text.
-private struct MeetingStatusLabelStyle: LabelStyle {
-    func makeBody(configuration: Configuration) -> some View {
-        HStack(spacing: 5) {
-            configuration.icon.font(.system(size: 7))
-            configuration.title
-        }
+        .frame(maxWidth: .infinity)
+        .padding(.vertical, 48)
     }
 }
 
@@ -285,120 +233,16 @@ private struct MeetingPromise: View {
     let symbolName: String
 
     var body: some View {
-        Label(title, systemImage: symbolName)
-            .font(.callout)
-            .foregroundStyle(.secondary)
-            .lineLimit(1)
-    }
-}
-
-private struct MeetingLegend: View {
-    let title: LocalizedStringKey
-    let color: Color
-
-    var body: some View {
-        HStack(spacing: 5) {
-            Circle().fill(color).frame(width: 7, height: 7)
+        HStack(spacing: 8) {
+            // As wide for each, so that the texts line up.
+            Image(systemName: symbolName)
+                .frame(width: 22)
+                .accessibilityHidden(true)
             Text(title)
         }
         .font(.callout)
         .foregroundStyle(.secondary)
-    }
-}
-
-/// What has been said so far, with the newest at the bottom and in view.
-private struct MeetingLiveTranscript: View {
-    @Environment(MeetingController.self) private var meetings
-
-    var body: some View {
-        let lines = meetings.liveLines
-        let draft = meetings.liveDraft
-        ScrollViewReader { proxy in
-            ScrollView {
-                LazyVStack(alignment: .leading, spacing: 12) {
-                    if lines.isEmpty, draft == nil {
-                        Text("Listening…")
-                            .font(.callout)
-                            .foregroundStyle(.tertiary)
-                    }
-                    ForEach(lines) { line in row(line) }
-                    if let draft { row(draft) }
-                    Color.clear.frame(height: 1).id(Self.bottom)
-                }
-                .frame(maxWidth: .infinity, alignment: .leading)
-                .padding(14)
-            }
-            .frame(height: 200)
-            .background(.primary.opacity(0.03), in: RoundedRectangle(cornerRadius: 12))
-            .onChange(of: draft ?? lines.last) {
-                withAnimation(.easeOut(duration: 0.2)) {
-                    proxy.scrollTo(Self.bottom, anchor: .bottom)
-                }
-            }
-        }
-    }
-
-    private func row(_ line: MeetingController.LiveLine) -> some View {
-        VStack(alignment: .leading, spacing: 2) {
-            HStack(spacing: 6) {
-                Text(line.isUser ? "You" : "Others")
-                    .font(.caption.weight(.semibold))
-                    .foregroundStyle(line.isUser ? Color.accentColor : .green)
-                Text(verbatim: Self.time(line.start))
-                    .font(.caption)
-                    .monospacedDigit()
-                    .foregroundStyle(.tertiary)
-            }
-            Text(verbatim: line.text)
-                .textSelection(.enabled)
-                .fixedSize(horizontal: false, vertical: true)
-        }
-    }
-
-    private static let bottom = "bottom"
-
-    private static func time(_ seconds: TimeInterval) -> String {
-        Duration.seconds(seconds.rounded(.down))
-            .formatted(.time(pattern: seconds >= 3600 ? .hourMinuteSecond : .minuteSecond))
-    }
-}
-
-/// The last few seconds as bars, newest on the right, in the colour of the
-/// side that was the louder: the user or the others.
-///
-/// Reads the levels itself: they change ten times a second, and the card
-/// around it should not be redrawn with them.
-private struct MeetingWaveform: View {
-    @Environment(MeetingController.self) private var meetings
-
-    var body: some View {
-        let history = meetings.history
-        let isPaused = meetings.isPaused
-        Canvas { context, size in
-            let count = MeetingController.historyLength
-            let step = size.width / CGFloat(count)
-            let width = max(step * 0.55, 2)
-            // Right-aligned: an empty history is a row of dots.
-            let offset = count - history.count
-            for index in 0..<count {
-                let moment = index >= offset ? history[index - offset] : nil
-                let level = CGFloat(max(moment?.microphone ?? 0, moment?.system ?? 0))
-                let height = max(size.height * level, width)
-                let rect = CGRect(
-                    x: CGFloat(index) * step + (step - width) / 2, y: (size.height - height) / 2, width: width, height: height
-                )
-                let color: Color = if let moment, level > 0.05, !isPaused {
-                    moment.microphone >= moment.system ? .accentColor : .green
-                } else {
-                    .primary.opacity(0.18)
-                }
-                context.fill(Path(roundedRect: rect, cornerRadius: width / 2), with: .color(color))
-            }
-        }
-        .animation(.linear(duration: 0.1), value: history)
-        .accessibilityElement()
-        .accessibilityLabel("Sound level")
-        .accessibilityValue(Text(Double(max(history.last?.microphone ?? 0, history.last?.system ?? 0)), format: .percent.precision(.fractionLength(0))))
+        .lineLimit(1)
     }
 }
 
@@ -410,6 +254,8 @@ private struct MeetingHistory: View {
     let selection: RecordingSelection
     var onOpen: (UUID) -> Void
 
+    @Environment(MeetingController.self) private var meetings
+    @Environment(FileImportController.self) private var importer
     /// All rows share one player.
     @State private var player = ImportedAudioPlayer()
     @Query private var files: [ImportedFile]
@@ -442,25 +288,15 @@ private struct MeetingHistory: View {
 
     var body: some View {
         if files.isEmpty {
-            VStack(spacing: 6) {
-                Image(systemName: "calendar.badge.clock")
-                    .font(.system(size: 26))
-                    .foregroundStyle(.tertiary)
-                Text("No meetings yet")
-                    .font(.headline)
-                Text("Start a recording when your next call begins.")
-                    .font(.callout)
-                    .foregroundStyle(.secondary)
+            // Not while the first one is recorded or transcribed.
+            if !meetings.isUnderWay, !importer.jobs.contains(where: \.isMeeting) {
+                MeetingsIntroduction()
             }
-            .frame(maxWidth: .infinity)
-            .padding(.vertical, 36)
         } else {
             let days = days
             if days.isEmpty {
-                Text("No meetings match “\(search)”.")
-                    .font(.callout)
-                    .foregroundStyle(.secondary)
-                    .padding(.vertical, 8)
+                ContentUnavailableView.search(text: search)
+                    .frame(maxWidth: .infinity)
             }
             LazyVStack(alignment: .leading, spacing: 28) {
                 ForEach(days, id: \.day) { day in
@@ -474,6 +310,7 @@ private struct MeetingHistory: View {
             }
             .selectable(days.flatMap(\.files).map(RecordingEntry.file), with: selection)
             .environment(player)
+            .environment(\.listsOnlyMeetings, true)
             .environment(\.recordingSearchTerm, search.trimmingCharacters(in: .whitespaces))
             .onChange(of: search) { player.unload() }
             .onDisappear { player.unload() }
@@ -504,6 +341,8 @@ private struct MeetingDetail: View {
     }
 
     var body: some View {
-        TranscriptDetailView(job: importer.job(withID: id), recording: files.first, onBack: onBack)
+        TranscriptDetailView(
+            job: importer.job(withID: id), recording: files.first, backTitle: "Meetings", onBack: onBack
+        )
     }
 }
