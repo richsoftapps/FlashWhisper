@@ -60,7 +60,7 @@ extension Release {
                 ),
                 Change(
                     title: "Export",
-                    detail: "Save a transcript as text or as subtitles."
+                    detail: "Save a transcript as text, Markdown or subtitles."
                 ),
             ]
         ),

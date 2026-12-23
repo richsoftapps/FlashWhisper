@@ -23,6 +23,7 @@ struct FlashWhisperApp: App {
     @State private var recordingCleaner: RecordingCleaner
     @NSApplicationDelegateAdaptor private var appDelegate: AppDelegate
     @AppStorage(SettingsKey.showInDock) private var showsInDock = SettingsDefault.showInDock
+    @AppStorage(SettingsKey.showInMenuBar) private var showsInMenuBar = SettingsDefault.showInMenuBar
 
     static let mainWindowID = "main"
 
@@ -96,14 +97,28 @@ struct FlashWhisperApp: App {
             #endif
         }
 
-        // The way back to the window while there is no Dock icon. Dragging
-        // the icon out of the menu bar brings the Dock icon back.
-        MenuBarExtra("FlashWhisper", systemImage: "waveform", isInserted: Binding { !showsInDock } set: {
-            showsInDock = !$0
-            DockVisibility.apply(isShown: !$0)
+        // Always there while there is no Dock icon, as the way back to the
+        // window. Dragging it out of the menu bar then brings the Dock icon back.
+        MenuBarExtra("FlashWhisper", systemImage: menuBarSymbol, isInserted: Binding {
+            showsInMenuBar || !showsInDock
+        } set: { isInserted in
+            guard !isInserted else { return }
+            showsInMenuBar = false
+            showsInDock = true
+            DockVisibility.apply(isShown: true)
         }) {
             MenuBarContent(navigation: navigation, isEnabled: hasCompletedOnboarding)
                 .environment(speechModels)
+                .environment(dictation)
+                .environment(voiceRecording)
+                .environment(meetings)
+                .modelContainer(modelContainer)
         }
+    }
+
+    /// Filled while something is recorded, which may be out of sight.
+    private var menuBarSymbol: String {
+        let isRecording = dictation.phase == .recording || voiceRecording.isRecording || meetings.phase == .recording
+        return isRecording ? "waveform.circle.fill" : "waveform"
     }
 }

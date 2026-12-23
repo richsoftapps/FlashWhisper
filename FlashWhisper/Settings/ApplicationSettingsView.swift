@@ -13,6 +13,7 @@ struct ApplicationSettingsView: View {
     @AppStorage(SettingsKey.errorLogging) private var logsErrors = false
     @AppStorage(SettingsKey.recordingRetention) private var retention = RecordingRetention.forever
     @AppStorage(SettingsKey.showInDock) private var showsInDock = SettingsDefault.showInDock
+    @AppStorage(SettingsKey.showInMenuBar) private var showsInMenuBar = SettingsDefault.showInMenuBar
 
     /// Read from the system, which is where this is kept: it can also be
     /// changed in System Settings.
@@ -40,6 +41,12 @@ struct ApplicationSettingsView: View {
                     help: "Without a Dock icon, FlashWhisper stays in the menu bar. Open its window from the icon there.",
                     isOn: $showsInDock
                 )
+                SettingsToggle(
+                    title: "Show in menu bar",
+                    help: "Start a recording or copy a recent dictation from any app. The icon is always there while FlashWhisper is not in the Dock.",
+                    isOn: Binding { showsInMenuBar || !showsInDock } set: { showsInMenuBar = $0 }
+                )
+                .disabled(!showsInDock)
             }
 
             SettingsSection(title: "Storage") {

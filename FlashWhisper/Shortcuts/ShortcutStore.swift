@@ -27,8 +27,10 @@ final class ShortcutStore {
         for action in ShortcutAction.allCases {
             if let stored = saved[action.rawValue] {
                 shortcuts[action] = stored
-            } else {
-                shortcuts[action] = action.defaultShortcut
+            } else if let shortcut = action.defaultShortcut, !saved.values.contains(shortcut) {
+                // An action added since may come with a shortcut that the
+                // user has already given to another one, which keeps it.
+                shortcuts[action] = shortcut
             }
         }
     }

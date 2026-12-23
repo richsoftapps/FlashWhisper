@@ -22,6 +22,8 @@ final class ShortcutMonitor {
     var onCancel: () -> Void = {}
     /// Starts or stops a recording, which has nothing to do with dictation.
     var onToggleRecording: () -> Void = {}
+    /// Types the last dictation again.
+    var onPasteLast: () -> Void = {}
 
     /// What the tap reads from an event before handing it over.
     nonisolated struct Input: Sendable {
@@ -203,6 +205,12 @@ final class ShortcutMonitor {
                 onToggleRecording()
             }
             return true
+        case .pasteLast:
+            if !input.isRepeat {
+                interruptPendingModifier()
+                onPasteLast()
+            }
+            return true
         case .pushToTalk:
             if !input.isRepeat {
                 interruptPendingModifier()
@@ -252,6 +260,7 @@ final class ShortcutMonitor {
             case .toggleRecording: onToggleRecording()
             case .cancelRecording: if isRecording() { onCancel() }
             case .send: if isRecording() { onFinish(true) }
+            case .pasteLast: onPasteLast()
             case .mouse: break
             }
         }

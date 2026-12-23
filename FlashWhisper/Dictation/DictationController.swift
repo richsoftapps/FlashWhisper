@@ -29,6 +29,9 @@ final class DictationController {
     private(set) var lastTextIsOnClipboard = false
     /// Set for a moment after a dictation in which nothing was heard.
     private(set) var unheard: UnheardDictation?
+    /// Set for a moment after a dictation whose text was not inserted, because
+    /// another app had come to the front by the time it was ready.
+    private(set) var isTextWaiting = false
     /// The microphone that sent no sound in the last dictation, until the next one starts.
     private(set) var silentMicrophone: String?
 
@@ -41,6 +44,7 @@ final class DictationController {
     @ObservationIgnored private let recorder = MicrophoneRecorder()
     @ObservationIgnored private var meterTask: Task<Void, Never>?
     @ObservationIgnored private var unheardTask: Task<Void, Never>?
+    @ObservationIgnored private var waitingTask: Task<Void, Never>?
     /// Only transcription and insertion wait in line. The next press can
     /// record as soon as the previous one has released the microphone.
     @ObservationIgnored private var transcription: (id: UUID, task: Task<Void, Never>)?
@@ -66,6 +70,8 @@ final class DictationController {
         keyMonitor.onFinish = { [weak self] send in self?.finishRecording(send: send) }
         keyMonitor.onCancel = { [weak self] in self?.cancelRecording() }
         keyMonitor.onToggleRecording = onToggleRecording
+        // Not from within the event tap, which has to answer at once.
+        keyMonitor.onPasteLast = { [weak self] in Task { self?.pasteLast() } }
     }
 
     /// Starts listening for the shortcuts. Call again once Accessibility access changes.
@@ -92,6 +98,7 @@ final class DictationController {
         lastTextIsOnClipboard = false
         silentMicrophone = nil
         hideUnheard()
+        hideTextWaiting()
 
         guard speechModels.selectedModel != nil else {
             lastError = TranscriptionError.noModelSelected.localizedDescription
@@ -164,6 +171,7 @@ final class DictationController {
         let task = Task { [targetApp, microphoneName] in
             await previous?.value
             var unheard: UnheardDictation?
+            var isLeftOut = false
             do {
                 let replacer = modelContainer.mainContext.vocabularyReplacer()
                 let options = TranscriptionOptions(
@@ -186,6 +194,7 @@ final class DictationController {
                         samples: recording.samples, heldTime: heldTime, microphone: microphoneName
                     )
                 }
+                isLeftOut = !inTarget && !text.isEmpty
                 if inTarget, !text.isEmpty {
                     let isInserted = TextInserter.insert(text)
                     if transcription?.id == id, phase != .recording {
@@ -229,9 +238,52 @@ final class DictationController {
             if phase == .transcribing {
                 setPhase(.idle)
                 showUnheard(unheard)
+                if isLeftOut { showTextWaiting() }
             }
         }
         transcription = (id, task)
+    }
+
+    // MARK: Last dictation
+
+    /// Types the last dictation again, where the cursor is now.
+    func pasteLast() {
+        // One that is under way is about to be the last.
+        guard phase == .idle, let last = lastText() else {
+            NSSound.beep()
+            return
+        }
+        hideTextWaiting()
+        overlay.update(for: self)
+        let preceding = Self.autocapitalizes ? Autocapitalization.textBeforeCursor() : nil
+        lastTextIsOnClipboard = !TextInserter.insert(Autocapitalization.apply(to: last, after: preceding))
+    }
+
+    /// From the history, so it has any corrections made there.
+    private func lastText() -> String? {
+        var newest = FetchDescriptor<Dictation>(
+            predicate: #Predicate { $0.text != "" }, sortBy: [SortDescriptor(\.createdAt, order: .reverse)]
+        )
+        newest.fetchLimit = 1
+        return try? modelContainer.mainContext.fetch(newest).first?.text
+    }
+
+    /// Says where the text went, which was kept from an app it was not meant for.
+    private func showTextWaiting() {
+        isTextWaiting = true
+        overlay.update(for: self)
+        waitingTask = Task { [weak self] in
+            try? await Task.sleep(for: .seconds(6))
+            guard !Task.isCancelled, let self else { return }
+            hideTextWaiting()
+            overlay.update(for: self)
+        }
+    }
+
+    private func hideTextWaiting() {
+        waitingTask?.cancel()
+        waitingTask = nil
+        isTextWaiting = false
     }
 
     // MARK: Nothing heard

@@ -13,6 +13,8 @@ enum ShortcutAction: String, CaseIterable, Identifiable {
     case toggleRecording
     case cancelRecording
     case send
+    /// Types the last dictation again, wherever the cursor is now.
+    case pasteLast
     case mouse
 
     var id: Self { self }
@@ -23,6 +25,7 @@ enum ShortcutAction: String, CaseIterable, Identifiable {
         case .toggleRecording: "Record"
         case .cancelRecording: "Cancel dictation"
         case .send: "Send"
+        case .pasteLast: "Paste last dictation"
         case .mouse: "Mouse shortcut"
         }
     }
@@ -33,6 +36,7 @@ enum ShortcutAction: String, CaseIterable, Identifiable {
         case .toggleRecording: "Tap to start a recording that is saved on Home, tap again to stop"
         case .cancelRecording: "Discards the active dictation"
         case .send: "Press during a dictation to insert the text and press Return"
+        case .pasteLast: "Inserts the text of your last dictation again"
         case .mouse: "Tap to start and stop dictating, or hold and release when done"
         }
     }
@@ -42,6 +46,7 @@ enum ShortcutAction: String, CaseIterable, Identifiable {
         case .pushToTalk: .modifier(keyCode: Shortcut.fnKeyCode)
         case .toggleRecording: .key(keyCode: kVK_Space, modifiers: .option)
         case .cancelRecording: .key(keyCode: kVK_Escape, modifiers: [])
+        case .pasteLast: .key(keyCode: kVK_ANSI_V, modifiers: [.control, .command])
         case .send, .mouse: nil
         }
     }
