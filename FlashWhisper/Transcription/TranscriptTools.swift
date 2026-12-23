@@ -7,15 +7,17 @@ struct TranscriptTools: View {
     let history: CorrectionHistory
     let speakers: [Int]
     @Bindable var find: TranscriptFind
+    @Binding var panel: Panel?
+    let notes: MeetingNotes?
+    let refreshing: Bool
     var reveal: (Int, TimeInterval?) -> Void
 
     @Environment(\.undoManager) private var undoManager
     @FocusState private var focus: Field?
     @State private var preview: TranscriptCorrection?
-    @State private var panel: Panel?
 
     private enum Field { case query, replacement }
-    private enum Panel: String, Identifiable {
+    enum Panel: String, Identifiable {
         case bookmarks, notes
         var id: String { rawValue }
     }
@@ -90,7 +92,8 @@ struct TranscriptTools: View {
             }
         }
         .popover(item: $panel) { panel in
-            TranscriptNotesPanel(recording: recording, player: player, showingNotes: panel == .notes) { index, time in
+            TranscriptNotesPanel(recording: recording, player: player, showingNotes: panel == .notes,
+                                 notes: notes, refreshing: refreshing) { index, time in
                 self.panel = nil
                 close()
                 reveal(index, time)
@@ -190,29 +193,68 @@ struct TranscriptTools: View {
     }
 }
 
+struct TranscriptNoteLabels: View {
+    let markers: [MeetingNotes.Marker]
+
+    var body: some View {
+        ViewThatFits(in: .horizontal) {
+            HStack(spacing: 14) { labels }.fixedSize()
+            VStack(alignment: .leading, spacing: 5) { labels }
+        }
+    }
+
+    private var labels: some View {
+        ForEach(markers, id: \.self) { marker in
+            NoteLabel(kind: marker.kind, confirmed: marker.confirmed)
+        }
+    }
+}
+
+private struct NoteLabel: View {
+    let kind: TranscriptBookmark.Kind
+    let confirmed: Bool
+
+    var body: some View {
+        let tint: Color = kind == .action ? .orange : .blue
+        HStack(spacing: 1) {
+            Label {
+                Text(verbatim: kind.title)
+            } icon: {
+                Image(systemName: kind.symbol).foregroundStyle(tint)
+            }
+            .padding(.horizontal, 8).padding(.vertical, 4)
+            .background(tint.opacity(0.14))
+            if confirmed {
+                Label {
+                    Text("Confirmed")
+                } icon: {
+                    Image(systemName: "checkmark.circle.fill").foregroundStyle(.green)
+                }
+                .padding(.horizontal, 8).padding(.vertical, 4)
+                .background(.green.opacity(0.15))
+            }
+        }
+        .clipShape(RoundedRectangle(cornerRadius: 6))
+        .labelStyle(.titleAndIcon)
+        .font(.body.weight(.semibold))
+        .foregroundStyle(.primary)
+        .accessibilityElement(children: .combine)
+    }
+}
+
 struct TranscriptNotesPanel: View {
     let recording: any SavedTranscript
     let player: ImportedAudioPlayer
     let showingNotes: Bool
+    let notes: MeetingNotes?
+    let refreshing: Bool
     var reveal: (Int, TimeInterval?) -> Void
-    @State private var notes: MeetingNotes?
-    @State private var displayed: Input?
     @State private var copied = false
     @State private var editing: MeetingReview.Key?
     @State private var draft = ""
+    @State private var filter: Filter = .all
 
-    private struct Input: Equatable {
-        let transcript: String
-        let segments: [Transcript.Segment]
-        let marks: [TranscriptBookmark]
-        let reviews: [MeetingReview]
-        let names: [Int: String]
-    }
-
-    private var input: Input {
-        Input(transcript: recording.transcript, segments: recording.segments, marks: recording.bookmarks,
-              reviews: recording.noteReviews, names: recording.speakerNames)
-    }
+    private enum Filter { case all, actions, decisions, confirmed }
 
     var body: some View {
         VStack(alignment: .leading, spacing: 12) {
@@ -225,29 +267,65 @@ struct TranscriptNotesPanel: View {
                         NSPasteboard.general.clearContents()
                         NSPasteboard.general.setString(notes.markdown, forType: .string)
                         copied = true
-                    }.disabled(notes == nil || displayed != input || editing != nil)
+                    }
+                    .disabled(notes == nil || refreshing || editing != nil)
+                    .help("Copy all meeting notes as Markdown")
                 } else {
                     Button("Mark current time") { recording.mark(at: player.currentTime) }
                         .disabled(!player.isLoaded)
                 }
             }
-            Text(showingNotes
-                 ? "Suggested excerpts from this transcript. Select a quote to check the original."
-                 : "Select a time to go to the transcript. Right-click any segment to mark it.")
-                .font(.callout).foregroundStyle(.secondary)
-            Divider()
-            ScrollView {
-                LazyVStack(alignment: .leading, spacing: 14) {
-                    if showingNotes {
-                        if let notes {
-                            group("Decisions", items: notes.decisions)
-                            group("Action items", items: notes.actions)
-                            group("Summary", items: notes.summary)
-                            if !notes.excluded.isEmpty { group("Excluded", items: notes.excluded, excluded: true) }
-                        } else {
-                            ProgressView().frame(maxWidth: .infinity)
+            if showingNotes {
+                if let notes {
+                    Picker("Show notes", selection: $filter) {
+                        Text("All").tag(Filter.all)
+                        Text("Action items \(notes.actions.count)").tag(Filter.actions)
+                        Text("Decisions \(notes.decisions.count)").tag(Filter.decisions)
+                        Text("Confirmed \(notes.confirmed.count)").tag(Filter.confirmed)
+                    }
+                    .labelsHidden().pickerStyle(.segmented)
+                    .disabled(editing != nil)
+                    ScrollView {
+                        LazyVStack(alignment: .leading, spacing: 12) {
+                            switch filter {
+                            case .all:
+                                if notes.actions.isEmpty && notes.decisions.isEmpty {
+                                    Text("No action items or decisions to review.").foregroundStyle(.secondary)
+                                } else {
+                                    group(notes.actions + notes.decisions)
+                                }
+                                if !notes.summary.isEmpty {
+                                    Text("Summary").font(.headline)
+                                    group(notes.summary)
+                                }
+                                if !notes.excluded.isEmpty {
+                                    Text("Excluded").font(.headline)
+                                    group(notes.excluded, excluded: true)
+                                }
+                            case .actions:
+                                group(notes.actions)
+                            case .decisions:
+                                group(notes.decisions)
+                            case .confirmed:
+                                if notes.confirmed.isEmpty {
+                                    Text("Confirm a decision or action item to see it here.").foregroundStyle(.secondary)
+                                } else {
+                                    group(notes.confirmed)
+                                }
+                            }
                         }
-                    } else {
+                        .padding(.vertical, 2)
+                    }
+                    .id(filter)
+                } else {
+                    ProgressView().frame(maxWidth: .infinity, maxHeight: .infinity)
+                }
+            } else {
+                Text("Select a time to go to the transcript. Right-click any segment to mark it.")
+                    .font(.callout).foregroundStyle(.secondary)
+                Divider()
+                ScrollView {
+                    LazyVStack(alignment: .leading, spacing: 14) {
                         let marks = recording.bookmarks
                         if marks.isEmpty {
                             ContentUnavailableView("No bookmarks yet", systemImage: "bookmark")
@@ -261,41 +339,41 @@ struct TranscriptNotesPanel: View {
             }
         }
         .padding(20)
-        .frame(width: 430, height: 430)
-        .task(id: input) {
-            guard showingNotes else { return }
-            let input = input
-            copied = false
-            let result = await Task.detached(priority: .userInitiated) {
-                MeetingNotes(segments: input.segments, names: input.names, marks: input.marks,
-                             reviews: input.reviews, transcript: input.transcript)
-            }.value
-            guard !Task.isCancelled else { return }
-            notes = result
-            displayed = input
-        }
+        .frame(width: showingNotes ? 480 : 430, height: showingNotes ? 470 : 430)
+        .onChange(of: refreshing) { copied = false }
     }
 
     @ViewBuilder
-    private func group(_ title: LocalizedStringKey, items: [MeetingNotes.Item], excluded: Bool = false) -> some View {
-        Text(title).font(.headline)
+    private func group(_ items: [MeetingNotes.Item], excluded: Bool = false) -> some View {
         if items.isEmpty { Text("None detected").foregroundStyle(.secondary) }
         ForEach(items) { item in
-            VStack(alignment: .leading, spacing: 6) {
+            VStack(alignment: .leading, spacing: 8) {
                 Button { reveal(item.index, item.time) } label: {
-                    VStack(alignment: .leading, spacing: 4) {
-                        Text(verbatim: item.source).foregroundStyle(Color.accentColor).font(.caption)
+                    VStack(alignment: .leading, spacing: 6) {
+                        HStack {
+                            if let key = item.reviewKey {
+                                NoteLabel(kind: key.kind, confirmed: item.confirmed).fixedSize()
+                                Spacer(minLength: 8)
+                            }
+                            Text(verbatim: item.source)
+                                .font(.callout.weight(.medium)).monospacedDigit()
+                                .foregroundStyle(Color.accentColor).lineLimit(1)
+                        }
                         Text(verbatim: item.text).multilineTextAlignment(.leading).fixedSize(horizontal: false, vertical: true)
                         if !item.quote.isEmpty, item.quote != item.text {
                             Text(verbatim: item.quote).font(.callout).foregroundStyle(.secondary)
                                 .multilineTextAlignment(.leading).fixedSize(horizontal: false, vertical: true)
                         }
                     }.frame(maxWidth: .infinity, alignment: .leading).contentShape(Rectangle())
-                }.buttonStyle(.plain)
+                }
+                .buttonStyle(.plain)
+                .help("Show in transcript")
                 if let key = item.reviewKey {
                     reviewControls(item, key: key, excluded: excluded)
+                        .disabled(refreshing || (editing != nil && editing != key))
                 }
             }
+            Divider()
         }
     }
 
@@ -313,17 +391,14 @@ struct TranscriptNotesPanel: View {
                 }.disabled(draft.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty)
             }
         } else {
-            HStack(spacing: 14) {
-                if item.confirmed {
-                    Label("Confirmed", systemImage: "checkmark.circle.fill").foregroundStyle(.green)
-                } else {
+            HStack(spacing: 10) {
+                if !item.confirmed {
                     Button("Confirm") { recording.review(key, text: item.text) }
                 }
                 Button("Edit") { draft = item.text; editing = key }
                 Button("Exclude") { recording.review(key, text: nil) }
             }
-            .buttonStyle(.link)
-            .font(.callout)
+            .buttonStyle(.bordered)
         }
     }
 

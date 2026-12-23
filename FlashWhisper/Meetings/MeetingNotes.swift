@@ -42,10 +42,18 @@ nonisolated struct MeetingNotes: Sendable {
         }
     }
 
+    /// Only intentional marks and reviewed suggestions belong in the transcript.
+    struct Marker: Hashable, Sendable {
+        let kind: TranscriptBookmark.Kind
+        let confirmed: Bool
+    }
+
     let summary: [Item]
     let decisions: [Item]
     let actions: [Item]
     let excluded: [Item]
+    let confirmed: [Item]
+    let markers: [Int: [Marker]]
 
     private static let stop: Set<String> = [
         "the", "and", "this", "that", "are", "for", "with", "from", "can", "you", "있습니다", "그리고",
@@ -190,6 +198,18 @@ nonisolated struct MeetingNotes: Sendable {
         self.decisions = decisions
         self.actions = actions
         self.excluded = excluded
+        let active = actions + decisions
+        confirmed = active.filter(\.confirmed)
+        var markers: [Int: [Marker]] = [:]
+        for item in active {
+            guard let key = item.reviewKey, item.confirmed || key.bookmarkID != nil,
+                  item.index >= 0 || item.time == nil else { continue }
+            let marker = Marker(kind: key.kind, confirmed: item.confirmed)
+            if markers[item.index]?.contains(marker) != true {
+                markers[item.index, default: []].append(marker)
+            }
+        }
+        self.markers = markers
     }
 
     var markdown: String {

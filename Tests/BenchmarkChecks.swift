@@ -272,6 +272,8 @@ extension FlashWhisperChecks {
         check(notes().actions.count == 1, "restore suggestion")
         file.replaceSegment(at: 0, with: "다른 발언입니다.")
         check(notes().decisions.first?.confirmed == false, "changed quote invalidates previous review")
+        check(notes().confirmed.isEmpty && notes().markers[0] == [.init(kind: .decision, confirmed: false)],
+              "a changed source keeps its bookmark but loses the old confirmation")
     }
 
     private static func meetingStatementChecks() {
@@ -284,6 +286,11 @@ extension FlashWhisperChecks {
         let text = "\(decision) \(task)"
         let auto = classify(text)
         check(auto.decisions.map(\.text) == [decision] && auto.actions.map(\.text) == [task], "both kinds in one cue")
+        check(auto.markers.isEmpty && auto.confirmed.isEmpty, "suggestions alone do not label transcript rows")
+        let accepted = classify(text, reviews: [.init(key: auto.actions[0].reviewKey!, text: "견적서 발송")])
+        check(accepted.confirmed.map(\.text) == ["견적서 발송"]
+              && accepted.markers[0] == [.init(kind: .action, confirmed: true)],
+              "confirmed automatic action is visible without a bookmark")
         let mixed = classify("결제 방식은 아직 미정입니다. 제가 내일까지 자료를 공유하겠습니다.")
         check(mixed.decisions.isEmpty && mixed.actions.map(\.text) == ["제가 내일까지 자료를 공유하겠습니다."],
               "negation confined to its own statement")
@@ -343,6 +350,12 @@ extension FlashWhisperChecks {
         let both = classify(text, marks: file.bookmarks)
         check(file.bookmarks.count == 2 && both.actions.map(\.quote) == [task] && both.decisions.map(\.quote) == [decision],
               "both types on a single timestamp with no duplicate")
+        let acceptedMark = classify(text, marks: file.bookmarks, reviews: [.init(key: both.actions[0].reviewKey!, text: task)])
+        check(acceptedMark.markers[0] == [.init(kind: .action, confirmed: true), .init(kind: .decision, confirmed: false)],
+              "confirm only one type of mark in a shared row")
+        let hidden = classify(text, marks: file.bookmarks, reviews: [.init(key: both.actions[0].reviewKey!, text: nil)])
+        check(hidden.confirmed.isEmpty && hidden.markers[0] == [.init(kind: .decision, confirmed: false)],
+              "excluded marks stay out of the inline labels and confirmed filter")
         let repeated = classify("\(task) \(task)")
         check(Set(repeated.actions.map(\.id)).count == 2, "stable separate identities for repeated tasks")
         let kept = classify("\(task) \(task)", reviews: [.init(key: repeated.actions[1].reviewKey!, text: "보내기")])
@@ -354,6 +367,10 @@ extension FlashWhisperChecks {
         check(untimed.decisions.count == 1 && untimed.actions.count == 1, "plain transcripts support notes")
         let orphan = MeetingNotes(segments: [], names: [:], marks: marks)
         check(orphan.actions.map(\.text) == ["민지 씨가 확인", "업체에 공유"], "typed notes without speech remain available")
+        check(orphan.markers.isEmpty, "a bookmark with no corresponding speech cannot label an untimed row")
+        let reviewedText = MeetingNotes(segments: [], names: [:], marks: [],
+            reviews: [.init(key: untimed.actions[0].reviewKey!, text: task)], transcript: text)
+        check(reviewedText.markers[-1] == [.init(kind: .action, confirmed: true)], "confirmed label on untimed text")
         let removed = classify(task, reviews: [.init(key: classify(task).actions[0].reviewKey!, text: nil)])
         check(!removed.markdown.contains(task), "excluded task stays out of the copied summary")
     }

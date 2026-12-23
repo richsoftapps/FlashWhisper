@@ -34,8 +34,20 @@ struct RecordingTranscript<Header: View>: View {
     @Environment(\.recordingSearchTerm) private var incomingSearch
     @Environment(\.undoManager) private var undoManager
     @State private var revealed: Int?
+    @State private var panel: TranscriptTools.Panel?
+    @State private var snapshot: (input: NotesInput, notes: MeetingNotes)?
     @State private var history = CorrectionHistory()
     @AppStorage(SettingsKey.importTranscriptLayout) private var layout: TranscriptLayout = .segments
+
+    /// A single extraction drives the review panel and the labels beside its sources.
+    private struct NotesInput: Equatable, Sendable {
+        let recordingID: PersistentIdentifier
+        let text: String
+        let segments: [Transcript.Segment]
+        let marks: [TranscriptBookmark]
+        let reviews: [MeetingReview]
+        let names: [Int: String]
+    }
 
     var body: some View {
         let text = recording.transcript
@@ -48,16 +60,27 @@ struct RecordingTranscript<Header: View>: View {
         let current = find.current(in: search)
         let speakers = Set(segments.compactMap(\.speaker)).sorted()
         let searching = !search.term.isEmpty || find.speaker != nil
-        let showingSource = segments.isEmpty && revealed != nil
+        let marks = recording.bookmarks
+        let bookmarks = Set(marks.filter { $0.kind == .bookmark }.compactMap { $0.index(in: segments) })
+        let reviews = recording.noteReviews
+        // Keep extraction lazy for recordings with no visible annotations.
+        let needsNotes = panel == .notes || marks.contains { $0.kind != .bookmark } || reviews.contains { $0.text != nil }
+        let input = needsNotes ? NotesInput(recordingID: recording.persistentModelID, text: text, segments: segments,
+                                           marks: marks, reviews: reviews, names: speakerNames) : nil
+        let refreshing = snapshot?.input != input
+        let sameSource = snapshot?.input.recordingID == input?.recordingID
+            && snapshot?.input.text == text && snapshot?.input.segments == segments
+        let notes = sameSource ? snapshot?.notes : nil
+        let markers = notes?.markers ?? [:]
+        let showingSource = segments.isEmpty && (revealed != nil || !markers.isEmpty)
         let showsSegments = ((layout == .segments && !segments.isEmpty) || searching || showingSource) && !text.isEmpty
-        let marks = Dictionary(grouping: recording.bookmarks) { $0.index(in: segments) }
 
         VStack(spacing: 0) {
             ScrollViewReader { proxy in
-                if !text.isEmpty || !recording.bookmarks.isEmpty {
+                if !text.isEmpty || !marks.isEmpty {
                     TranscriptTools(
                         recording: recording, player: player, search: search, history: history,
-                        speakers: speakers, find: find
+                        speakers: speakers, find: find, panel: $panel, notes: notes, refreshing: refreshing
                     ) { index, time in
                         find.speaker = nil
                         layout = .segments
@@ -106,7 +129,7 @@ struct RecordingTranscript<Header: View>: View {
                         } else if showsSegments {
                             TranscriptSegmentList(
                                 segments: segments, search: search, current: current?.id,
-                                selected: searching ? current?.row : revealed, marks: marks,
+                                selected: searching ? current?.row : revealed, bookmarks: bookmarks, markers: markers,
                                 onMark: { time, kind in recording.mark(at: time, as: kind) },
                                 speakerNames: speakerNames,
                                 speakerCount: speakerCount,
@@ -155,7 +178,22 @@ struct RecordingTranscript<Header: View>: View {
                 TranscriptPlayerBar(player: player, showsHours: showsHours, segments: segments, waveform: waveform)
             }
         }
+        .task(id: input) {
+            guard let input else { snapshot = nil; return }
+            // Editing a bookmark writes every keystroke. Wait for a pause before re-reading the transcript.
+            if panel == .bookmarks {
+                try? await Task.sleep(for: .milliseconds(250))
+                guard !Task.isCancelled else { return }
+            }
+            let notes = await Task.detached(priority: .userInitiated) {
+                MeetingNotes(segments: input.segments, names: input.names, marks: input.marks,
+                             reviews: input.reviews, transcript: input.text)
+            }.value
+            guard !Task.isCancelled else { return }
+            snapshot = (input, notes)
+        }
         .onChange(of: recording.persistentModelID) {
+            panel = nil
             undoManager?.removeAllActions(withTarget: history)
             history = CorrectionHistory()
             find.close()
@@ -181,7 +219,8 @@ private struct TranscriptSegmentList: View {
     let search: TranscriptSearch
     let current: Int?
     let selected: Int?
-    let marks: [Int?: [TranscriptBookmark]]
+    let bookmarks: Set<Int>
+    let markers: [Int: [MeetingNotes.Marker]]
     var onMark: (TimeInterval, TranscriptBookmark.Kind) -> Void
     let speakerNames: [Int: String]
     /// Number of speakers found, or 0 if speakers have not been told apart.
@@ -211,6 +250,7 @@ private struct TranscriptSegmentList: View {
                 let index = id.index
                 if index < 0 {
                     VStack(alignment: .leading, spacing: 4) {
+                        if let labels = markers[index] { TranscriptNoteLabels(markers: labels) }
                         Text("No timing").font(.caption).foregroundStyle(.secondary)
                         Text(search.highlighted(row: index, current: current))
                             .textSelection(.enabled)
@@ -232,7 +272,8 @@ private struct TranscriptSegmentList: View {
                         TranscriptSegmentRow(
                             segment: search.document.displaySegment(at: index),
                             displayText: search.highlighted(row: index, current: current),
-                            marks: marks[index] ?? [],
+                            bookmarked: bookmarks.contains(index),
+                            markers: markers[index] ?? [],
                             onMark: { onMark(segments[index].start, $0) },
                             showsHours: showsHours,
                             isActive: selected == index || (player.isLoaded && player.activeMarker == index),
@@ -298,7 +339,8 @@ private final class PointedSegment {
 private struct TranscriptSegmentRow: View {
     let segment: Transcript.Segment
     let displayText: AttributedString
-    let marks: [TranscriptBookmark]
+    let bookmarked: Bool
+    let markers: [MeetingNotes.Marker]
     var onMark: (TranscriptBookmark.Kind) -> Void
     let showsHours: Bool
     let isActive: Bool
@@ -383,14 +425,17 @@ private struct TranscriptSegmentRow: View {
                 .monospacedDigit()
                 .foregroundStyle(timeStyle)
                 .frame(width: showsHours ? 52 : 38, alignment: .leading)
-            Text(displayText)
-                .font(.body)
-                .lineSpacing(4)
-                .multilineTextAlignment(.leading)
-                .frame(maxWidth: .infinity, alignment: .leading)
-            ForEach(TranscriptBookmark.Kind.allCases.filter { kind in marks.contains { $0.kind == kind } }, id: \.self) { kind in
-                Image(systemName: kind.symbol).foregroundStyle(Color.accentColor)
-                    .help(kind.title).accessibilityLabel(kind.title)
+            VStack(alignment: .leading, spacing: 5) {
+                Text(displayText)
+                    .font(.body)
+                    .lineSpacing(4)
+                    .multilineTextAlignment(.leading)
+                if !markers.isEmpty { TranscriptNoteLabels(markers: markers) }
+            }
+            .frame(maxWidth: .infinity, alignment: .leading)
+            if bookmarked {
+                Image(systemName: "bookmark.fill").foregroundStyle(Color.accentColor)
+                    .help("Bookmark").accessibilityLabel("Bookmark")
             }
         }
         .padding(.horizontal, 8)
