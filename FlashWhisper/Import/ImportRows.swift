@@ -102,7 +102,7 @@ struct ImportedFileRow: View {
             // "Meeting, Dec 22, 2026 at 4:18 PM" only repeats the rest of
             // the row, so the text stands in for it.
             if !isNamedByDate {
-                Text(RecordingSnippet.title(file.title, matching: searchTerm))
+                Text(RecordingSnippet.title(file.listTitle, matching: searchTerm))
                     .fontWeight(.semibold)
                     .lineLimit(1)
                     .truncationMode(.middle)

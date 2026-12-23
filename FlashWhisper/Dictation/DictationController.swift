@@ -25,6 +25,8 @@ final class DictationController {
     private(set) var noMicrophoneSignal = false
     /// Why the last dictation produced no text, until the next one starts.
     private(set) var lastError: String?
+    /// The last dictation, kept to try again, if it could not be transcribed.
+    private(set) var failedDictation: Dictation?
     /// Set when the last text could not be typed and was left on the clipboard.
     private(set) var lastTextIsOnClipboard = false
     /// Set for a moment after a dictation in which nothing was heard.
@@ -95,7 +97,7 @@ final class DictationController {
 
     private func startRecording() {
         guard phase != .recording else { return }
-        lastError = nil
+        dismissError()
         lastTextIsOnClipboard = false
         silentMicrophone = nil
         hideUnheard()
@@ -226,8 +228,10 @@ final class DictationController {
                 }
             } catch {
                 ErrorLog.record(error, in: "Dictation")
+                let kept = await keepFailed(recording, targetApp: targetApp, storage: storage)
                 if transcription?.id == id, phase != .recording {
                     lastError = error.localizedDescription
+                    failedDictation = kept
                 }
             }
             guard transcription?.id == id else { return }
@@ -385,12 +389,43 @@ final class DictationController {
         overlay.update(for: self)
     }
 
+    /// Takes the message about the last dictation away.
+    func dismissError() {
+        lastError = nil
+        failedDictation = nil
+    }
+
     // MARK: Storage
 
+    /// Keeps what was said when it could not be transcribed, or it would have
+    /// to be said again. Only if the user has dictations kept with their audio.
+    func keepFailed(
+        _ recording: MicrophoneRecorder.Recording, targetApp: NSRunningApplication?, storage: DictationStorage
+    ) async -> Dictation? {
+        guard storage.keepsAudio else { return nil }
+        do {
+            let name = try await DictationAudioStore.store(recording.samples, sampleRate: recording.sampleRate)
+            do {
+                return try save(
+                    "", segments: [], modelName: Dictation.noModel, targetApp: targetApp,
+                    duration: recording.duration, audioFileName: name,
+                    waveform: DictationAudioStore.waveform(of: recording.samples)
+                )
+            } catch {
+                DictationAudioStore.delete(fileNamed: name)
+                throw error
+            }
+        } catch {
+            ErrorLog.record(error, in: "Dictation")
+            return nil
+        }
+    }
+
+    @discardableResult
     private func save(
         _ text: String, segments: [Transcript.Segment], modelName: String?, targetApp: NSRunningApplication?,
         duration: TimeInterval, audioFileName: String, waveform: Data?
-    ) throws {
+    ) throws -> Dictation {
         let context = modelContainer.mainContext
         let dictation = Dictation(
             text: text,
@@ -403,7 +438,14 @@ final class DictationController {
             segments: text.isEmpty ? [] : segments
         )
         context.insert(dictation)
-        try context.save()
-        speakers.analyzeIfEnabled(dictation)
+        do {
+            try context.save()
+        } catch {
+            // Its audio is deleted, so there is nothing left to try again with.
+            if dictation.transcriptionFailed { context.delete(dictation) }
+            throw error
+        }
+        if !dictation.transcriptionFailed { speakers.analyzeIfEnabled(dictation) }
+        return dictation
     }
 }

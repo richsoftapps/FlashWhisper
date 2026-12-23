@@ -500,6 +500,18 @@ extension FlashWhisperChecks {
             check(original.speakerNames[0] == "Alex" && original.segments.first?.speaker == 0 &&
                   original.bookmarks.first?.kind == .action, "names and bookmarks survive comparison")
         }
+        // One without text has nothing to compare the new transcript to.
+        let empty = ImportedFile(title: "Empty", duration: 2, audioFileName: try await ImportedAudioStore.store(audio))
+        context.mainContext.insert(empty)
+        try context.mainContext.save()
+        importer.retranscribe(empty, language: nil, modelID: "preview/large")
+        for _ in 0..<300 {
+            guard let job = importer.job(for: empty) else { break }
+            if case .review = job.state { break }
+            try await Task.sleep(for: .milliseconds(15))
+        }
+        check(importer.job(for: empty) == nil && empty.transcript.contains("Large") &&
+              empty.transcriptionModelNames == ["Large"], "a first transcript is used without a comparison")
         let ordinary = try await manager.transcribe(.samples([], sampleRate: 16_000))
         check(ordinary.text.contains("Small"), "ordinary work still uses the default model")
     }

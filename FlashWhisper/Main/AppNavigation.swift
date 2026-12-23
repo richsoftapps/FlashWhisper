@@ -28,6 +28,8 @@ final class AppNavigation {
     var settingsPane: SettingsPane?
     /// Whether the file picker for imports is open.
     var isImportPickerPresented = false
+    /// A dictation to show on Home, until Home has opened it.
+    var requestedDictation: Dictation?
     /// Why the files picked last could not be opened.
     var importPickerError: String?
 
@@ -35,6 +37,13 @@ final class AppNavigation {
         selection = UserDefaults.standard.string(forKey: SettingsKey.lastDestination)
             .flatMap(SidebarItem.init(rawValue:)) ?? .home
         isSidebarVisible = UserDefaults.standard.object(forKey: SettingsKey.isSidebarVisible) as? Bool ?? true
+    }
+
+    /// Shows a dictation, whichever page the window is on.
+    func open(_ dictation: Dictation) {
+        settingsPane = nil
+        requestedDictation = dictation
+        selection = .home
     }
 
     /// Opens Settings at `pane`, or where the user last was.

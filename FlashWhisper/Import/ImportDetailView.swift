@@ -230,7 +230,8 @@ struct TranscriptDetailView: View {
 
     private func finished(_ recording: any SavedTranscript) -> some View {
         RecordingTranscript(recording: recording, player: player, waveform: waveform, find: find,
-            showsPanel: showsPanel.wrappedValue && !(recording.transcript.isEmpty && recording.bookmarks.isEmpty)
+            showsPanel: showsPanel.wrappedValue && !(recording.transcript.isEmpty && recording.bookmarks.isEmpty),
+            onRetranscribe: { isRetranscribing = true }
         ) {
             VStack(alignment: .leading, spacing: 6) {
                 EditableRecordingTitle(recording: recording)

@@ -25,10 +25,12 @@ enum RecordingEntry: Identifiable {
         }
     }
 
-    /// Whether anything was heard. A paused transcription may still find some.
+    /// Whether anything was heard. A paused or failed transcription may still
+    /// find some.
     var hasSpeech: Bool {
         switch self {
-        case .dictation(let dictation): !dictation.text.isEmpty || dictation.pausedAt != nil
+        case .dictation(let dictation):
+            !dictation.text.isEmpty || dictation.pausedAt != nil || dictation.transcriptionFailed
         case .file(let file): !file.transcript.isEmpty || file.pausedAt != nil
         }
     }
@@ -179,4 +181,28 @@ extension ImportedFile {
     /// Whether the title is the one a recording gets by itself, like
     /// "Recording, Dec 22, 2026 at 4:18 PM", and not a file's or the user's.
     var isNamedByDate: Bool { RecordingTitle.isKindAndDate(title) }
+
+    /// The title in a list, which has the day and the time of its own.
+    var listTitle: String { isMeeting ? RecordingTitle.callApp(in: title) ?? title : title }
+}
+
+/// Says that recordings are left out of a list because nothing was heard in
+/// them, with the way to see them.
+struct SilentRecordingsNote: View {
+    let hiddenCount: Int
+
+    @AppStorage(SettingsKey.showsSilentRecordings) private var showsSilent = false
+
+    var body: some View {
+        HStack(spacing: 6) {
+            Text(hiddenCount == 1
+                ? "1 recording without speech is hidden."
+                : "\(hiddenCount) recordings without speech are hidden.")
+                .foregroundStyle(.secondary)
+            Button("Show") { showsSilent = true }
+                .buttonStyle(.link)
+        }
+        .font(.caption)
+        .frame(maxWidth: .infinity)
+    }
 }

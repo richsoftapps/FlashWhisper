@@ -138,7 +138,8 @@ final class RecordingCleaner {
     }
 
     /// Deletes the dictations that have had no text for `daysWithoutText`,
-    /// with their recordings. Meetings and imported files are never deleted.
+    /// with their recordings. Meetings and imported files are never deleted,
+    /// and neither is what could not be transcribed while there is its audio.
     func deleteDictationsWithoutText(now: Date = .now) {
         guard let cutoff = Calendar.current.date(byAdding: .day, value: -Self.daysWithoutText, to: now) else { return }
         let context = modelContainer.mainContext
@@ -146,7 +147,9 @@ final class RecordingCleaner {
             let busy = busyRecordings
             let old = try context.fetch(FetchDescriptor<Dictation>(
                 predicate: #Predicate { $0.text == "" && $0.createdAt < cutoff && $0.pausedAt == nil }
-            )).filter { !busy.contains($0.persistentModelID) }
+            )).filter {
+                !busy.contains($0.persistentModelID) && !($0.transcriptionFailed && !$0.audioFileName.isEmpty)
+            }
             guard !old.isEmpty else { return }
             let audioFileNames = old.map(\.audioFileName)
             old.forEach(context.delete)

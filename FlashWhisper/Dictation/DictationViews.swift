@@ -125,6 +125,7 @@ struct DictationNotices: View {
 
     @Environment(DictationController.self) private var dictation
     @Environment(SpeechModelManager.self) private var speechModels
+    @Environment(AppNavigation.self) private var navigation
 
     var body: some View {
         if speechModels.selectedModel == nil {
@@ -136,7 +137,14 @@ struct DictationNotices: View {
             }
         }
         if let error = dictation.lastError {
-            Notice(text: LocalizedStringKey(error), symbolName: "xmark.octagon.fill", tint: .red)
+            Notice(text: "\(error)", symbolName: "xmark.octagon.fill", tint: .red) {
+                if let failed = dictation.failedDictation, failed.modelContext != nil, !failed.isDeleted {
+                    Button("Show Recording") {
+                        navigation.open(failed)
+                        dictation.dismissError()
+                    }
+                }
+            }
         }
         if let microphone = dictation.silentMicrophone {
             Notice(
@@ -177,7 +185,8 @@ struct DictationRow: View {
                     .lineLimit(1)
             }
             if dictation.text.isEmpty {
-                Text(dictation.pausedAt == nil ? "No voice found in recording" : "Transcription paused")
+                Text(dictation.pausedAt != nil ? "Transcription paused"
+                    : dictation.transcriptionFailed ? "Transcription failed" : "No voice found in recording")
                     .italic()
                     .foregroundStyle(.secondary)
             } else {

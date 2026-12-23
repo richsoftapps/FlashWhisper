@@ -26,6 +26,7 @@ struct HomeView: View {
     @State private var showsCalendar = false
     @State private var today = Calendar.current.startOfDay(for: .now)
     @AppStorage(SettingsKey.showsSilentRecordings) private var showsSilent = false
+    @Environment(AppNavigation.self) private var navigation
 
     var body: some View {
         Group {
@@ -37,6 +38,12 @@ struct HomeView: View {
             } else {
                 list
             }
+        }
+        .onChange(of: navigation.requestedDictation, initial: true) { _, requested in
+            guard let requested else { return }
+            navigation.requestedDictation = nil
+            search = ""
+            opened = .dictation(requested)
         }
         // One without text can be cleaned up while it is open.
         .onReceive(NotificationCenter.default.publisher(for: ModelContext.didSave)) { _ in

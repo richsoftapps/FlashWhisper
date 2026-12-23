@@ -478,7 +478,8 @@ final class FileImportController {
             }
             var result = TranscriptCandidate(text: text, segments: segments, models: names,
                                              seconds: transcriptionSeconds, pausedAt: pausedAt)
-            if job.needsReview {
+            // With nothing to compare it to, the result is used right away.
+            if job.needsReview, !file.transcript.isEmpty {
                 result.inheritSpeakers(from: file.segments)
                 setState(.review(result), of: job)
                 return

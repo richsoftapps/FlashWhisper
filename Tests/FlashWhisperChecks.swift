@@ -26,6 +26,8 @@ struct FlashWhisperChecks {
         try await failedDownload()
         try profiles()
         try await firstRun()
+        listTitles()
+        try await failedDictations()
         try await notesAndExports(in: temp)
         try await watcher(in: temp)
         try await pipeline(in: temp.appendingPathComponent("watch", isDirectory: true))
@@ -85,6 +87,72 @@ struct FlashWhisperChecks {
         func loadTranscriber(for model: SpeechModel) async throws -> any Transcriber {
             throw CocoaError(.featureUnsupported)
         }
+    }
+
+    static func listTitles() {
+        let date = Date(timeIntervalSince1970: 1_798_000_000).formatted(date: .abbreviated, time: .shortened)
+        func title(_ title: String, meeting: Bool = true) -> String {
+            ImportedFile(title: title, audioFileName: (meeting ? ImportedAudioStore.meetingPrefix : "") + "a.wav").listTitle
+        }
+        check(title("Microsoft Teams, \(date)") == "Microsoft Teams", "a list leaves out the date a title gets by itself")
+        check(title("Microsoft Teams, \(date) budget") == "Microsoft Teams, \(date) budget", "a longer title stays")
+        check(title("Budget, \(date)") == "Budget, \(date)", "the user's own title stays")
+        check(title("Microsoft Teams, budget") == "Microsoft Teams, budget", "a title with an app and no date stays")
+        check(title("Zoom, \(date)", meeting: false) == "Zoom, \(date)", "the name of a file stays")
+        let silent = ImportedFile(title: "Meeting")
+        check(!RecordingEntry.file(silent).hasSpeech, "a meeting without words counts as silent")
+        silent.pausedAt = 3
+        check(RecordingEntry.file(silent).hasSpeech, "a paused one does not")
+    }
+
+    static func failedDictations() async throws {
+        let container = try ModelContainer.inMemory()
+        let context = container.mainContext
+        let suite = "FlashWhisperChecks.failedDictations"
+        let defaults = UserDefaults(suiteName: suite)!
+        defer { defaults.removePersistentDomain(forName: suite) }
+        let models = SpeechModelManager(engines: [FailingEngine()], defaults: defaults)
+        let speakers = SpeakerAnalysisController()
+        let controller = DictationController(
+            speechModels: models, speakers: speakers, modelContainer: container, onToggleRecording: {}
+        )
+        let samples = (0..<16000).map { Float(sin(Double($0) / 20)) * 0.2 }
+        let recording = MicrophoneRecorder.Recording(samples: samples, sampleRate: 16000)
+        for storage in [DictationStorage.off, .textOnly] {
+            let kept = await controller.keepFailed(recording, targetApp: nil, storage: storage)
+            check(kept == nil, "a failed dictation is not kept against the setting")
+        }
+        let files = (try? FileManager.default.contentsOfDirectory(atPath: DictationAudioStore.directory.path)) ?? []
+        let none = try context.fetch(FetchDescriptor<Dictation>()).isEmpty
+        check(files.isEmpty && none, "nor is its audio written")
+        guard let kept = await controller.keepFailed(recording, targetApp: nil, storage: .audioAndText) else {
+            check(false, "a failed dictation is kept with its audio")
+            return
+        }
+        check(kept.transcriptionFailed && kept.existingAudioURL != nil && kept.duration == 1, "kept with its audio")
+        check(RecordingEntry.dictation(kept).hasSpeech, "listed without being asked for")
+        check(kept.transcriptionModelNames == nil, "no model is named for it")
+        let silent = Dictation(text: "", transcriptionModelName: "Model", audioFileName: "")
+        context.insert(silent)
+        check(!silent.transcriptionFailed && !RecordingEntry.dictation(silent).hasSpeech, "silence is not a failure")
+        let cleaner = RecordingCleaner(
+            modelContainer: container,
+            importer: FileImportController(speechModels: models, speakers: speakers, modelContainer: container),
+            speakers: speakers
+        )
+        let later = Date.now.addingTimeInterval(30 * 86400)
+        cleaner.deleteDictationsWithoutText(now: later)
+        check(try context.fetch(FetchDescriptor<Dictation>()).map(\.persistentModelID) == [kept.persistentModelID],
+              "clean-up spares what can still be transcribed")
+        kept.transcript = "Hello"
+        kept.transcriptionModelNames = ["Model"]
+        check(!kept.transcriptionFailed, "transcribing it again settles it")
+        kept.transcript = ""
+        kept.transcriptionModelName = Dictation.noModel
+        DictationAudioStore.delete(fileNamed: kept.audioFileName)
+        kept.audioFileName = ""
+        cleaner.deleteDictationsWithoutText(now: later)
+        check(try context.fetch(FetchDescriptor<Dictation>()).isEmpty, "without audio there is nothing to spare")
     }
 
     static func failedDownload() async throws {
