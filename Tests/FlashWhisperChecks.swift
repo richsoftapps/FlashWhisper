@@ -21,6 +21,8 @@ struct FlashWhisperChecks {
         check(support.hasPrefix(temp.resolvingSymlinksInPath().path + "/"), "private Application Support directory")
         try migration(at: temp.appendingPathComponent("fixture.store"))
         try corrections()
+        speakers()
+        try await failedDownload()
         try profiles()
         try await firstRun()
         try await notesAndExports(in: temp)
@@ -66,6 +68,63 @@ struct FlashWhisperChecks {
         check(resumed.pendingWatchID == watchID && resumed.pausedAt == 1, "pending export survives a pause")
         let marks = resumed.bookmarks
         check(marks.first?.kind == .decision && marks.first?.time == 1.5, "durable bookmarks")
+    }
+
+    /// An engine whose downloads always fail.
+    private struct FailingEngine: TranscriptionEngine {
+        let id = "failing"
+        let displayName = "Failing"
+        let models = [SpeechModel(id: "failing/model", engineID: "failing", name: "Model", summary: "",
+                                  downloadSize: 1, languages: [])]
+        func isInstalled(_ model: SpeechModel) async -> Bool { false }
+        func download(_ model: SpeechModel, onProgress: @escaping @Sendable (Double) -> Void) async throws {
+            throw CocoaError(.fileWriteOutOfSpace)
+        }
+        func delete(_ model: SpeechModel) async throws {}
+        func loadTranscriber(for model: SpeechModel) async throws -> any Transcriber {
+            throw CocoaError(.featureUnsupported)
+        }
+    }
+
+    static func failedDownload() async throws {
+        let suite = "FlashWhisperChecks.failedDownload"
+        let defaults = UserDefaults(suiteName: suite)!
+        defer { defaults.removePersistentDomain(forName: suite) }
+        let manager = SpeechModelManager(engines: [FailingEngine()], defaults: defaults)
+        func hasFailed() -> Bool {
+            if case .failed = manager.installState(of: manager.models[0]) { true } else { false }
+        }
+        await manager.refresh()
+        manager.download(manager.models[0])
+        for _ in 0..<100 where !hasFailed() { try await Task.sleep(for: .milliseconds(20)) }
+        check(hasFailed(), "report a failed download")
+        await manager.refresh()
+        check(hasFailed(), "keep a failed download's message on refresh")
+    }
+
+    static func speakers() {
+        /// A timeline in which each speaker talks for the given seconds in turn.
+        func timeline(_ turns: [(speaker: Int, seconds: Int)]) -> (SpeakerTimeline, [Transcript.Segment]) {
+            var probabilities: [Float] = []
+            var segments: [Transcript.Segment] = []
+            var time = 0
+            for turn in turns {
+                for _ in 0..<(turn.seconds * 100) {
+                    for speaker in 0..<8 { probabilities.append(speaker == turn.speaker ? 0.9 : 0) }
+                }
+                segments.append(.init(text: "", start: Double(time), end: Double(time + turn.seconds)))
+                time += turn.seconds
+            }
+            return (SpeakerTimeline(probabilities: probabilities, frameCount: time * 100, speakerCount: 8), segments)
+        }
+        func assigned(_ turns: [(speaker: Int, seconds: Int)]) -> [Int?] {
+            let (timeline, segments) = timeline(turns)
+            return timeline.assigningSpeakers(to: segments).map(\.speaker)
+        }
+        check(assigned([(0, 300), (2, 1), (1, 300), (3, 2), (1, 60)]) == [0, 0, 1, 1, 1], "drop phantom speakers")
+        check(assigned([(2, 1), (0, 300), (1, 300)]) == [0, 0, 1], "phantom speaker at the start")
+        check(assigned([(0, 5), (1, 1)]) == [0, 1], "keep a brief speaker in a short recording")
+        check(assigned([(0, 11), (1, 1500)]) == [0, 1], "keep a few sentences in a long recording")
     }
 
     static func corrections() throws {
