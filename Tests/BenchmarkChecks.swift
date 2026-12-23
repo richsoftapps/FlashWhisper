@@ -174,6 +174,16 @@ extension FlashWhisperChecks {
         find.expanded = true
         find.close()
         check(!find.handlesEscape && find.speaker == 0 && find.replacement.isEmpty, "close find preserves independent filter")
+        check(find.isVisible, "the find bar stays while only one speaker is listed")
+        find.speaker = nil
+        check(!find.isVisible, "the find bar goes with the last filter")
+        find.show("  ")
+        check(!find.isVisible, "a page opened without a search has no find bar")
+        find.show("노션")
+        check(find.isVisible && find.focusRequests == 0, "a search from a list shows the find bar without taking the cursor")
+        find.close()
+        find.open(replacing: true)
+        check(find.isVisible && find.expanded && find.focusRequests == 1, "Find and Replace opens both fields")
 
         let repeated = Dictation(text: "a a a")
         let plain = TranscriptFind()

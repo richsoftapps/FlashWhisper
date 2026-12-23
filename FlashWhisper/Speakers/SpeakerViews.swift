@@ -55,6 +55,28 @@ struct SpeakerStatusCard: View {
     private var phase: SpeakerAnalysisController.Phase? { speakers.phase(for: recording) }
 
     var body: some View {
+        if phase == nil, speakerCount > 0 {
+            identified
+        } else {
+            card
+        }
+    }
+
+    /// Once they are known there is nothing left to do: one quiet line.
+    private var identified: some View {
+        HStack(spacing: 12) {
+            Text(speakerCount == 1 ? "1 speaker" : "\(speakerCount) speakers")
+                .foregroundStyle(.secondary)
+            Button("Edit…") { showsNames = true }
+                .appPopover(isPresented: $showsNames) { nameEditor }
+            Button("Redo") { speakers.analyze(recording) }
+                .help("Identify the speakers again. Names and manual changes are lost.")
+        }
+        .buttonStyle(.link)
+        .font(.callout)
+    }
+
+    private var card: some View {
         VStack(alignment: .leading, spacing: 8) {
             HStack(spacing: 10) {
                 if phase?.isRunning == true {
@@ -99,7 +121,7 @@ struct SpeakerStatusCard: View {
         case .loadingModel: Text("Getting ready…")
         case .analyzing: Text("Identifying speakers…")
         case .failed: Text("Speakers could not be identified")
-        case nil: speakerCount == 0 ? Text("Speakers") : Text("Speakers identified")
+        case nil: Text("Speakers")
         }
     }
 
@@ -111,17 +133,7 @@ struct SpeakerStatusCard: View {
         case .loadingModel: Text("Loading the speaker model")
         case .analyzing(let fraction): Text(verbatim: fraction.formatted(.percent.precision(.fractionLength(0))))
         case .failed(let message): Text(verbatim: message)
-        case nil:
-            if speakerCount == 0 {
-                Text("Find out who said what. Up to 8 speakers, on this Mac.")
-            } else if speakerCount == 1 {
-                Text("1 speaker")
-            } else if !showsSegments {
-                Text("\(speakerCount) speakers")
-            } else {
-                Text("\(speakerCount) speakers") + Text(verbatim: " · ")
-                    + Text("Point at a line and press 1–\(min(speakerCount, 8)) to change who says it.")
-            }
+        case nil: Text("Find out who said what. Up to 8 speakers, on this Mac.")
         }
     }
 
@@ -134,14 +146,7 @@ struct SpeakerStatusCard: View {
             Button("Try Again") { speakers.analyze(recording) }
             Button("Dismiss") { speakers.cancel(recording) }
         case nil:
-            if speakerCount == 0 {
-                Button("Identify Speakers") { speakers.analyze(recording) }
-            } else {
-                Button("Edit…") { showsNames = true }
-                    .appPopover(isPresented: $showsNames) { nameEditor }
-                Button("Redo") { speakers.analyze(recording) }
-                    .help("Identify the speakers again. Names and manual changes are lost.")
-            }
+            Button("Identify Speakers") { speakers.analyze(recording) }
         }
     }
 
@@ -151,6 +156,11 @@ struct SpeakerStatusCard: View {
                 .font(.headline)
             ForEach(0..<speakerCount, id: \.self) { speaker in
                 SpeakerEditorRow(speaker: speaker, speakerCount: speakerCount, names: recording.speakerNames, actions: editing)
+            }
+            if speakerCount > 1, showsSegments {
+                Text("Point at a line and press 1–\(min(speakerCount, 8)) to change who says it.")
+                    .font(.caption)
+                    .foregroundStyle(.secondary)
             }
         }
         .padding(14)

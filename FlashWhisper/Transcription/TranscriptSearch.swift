@@ -107,14 +107,35 @@ nonisolated struct TranscriptSearch {
 final class TranscriptFind {
     var query = "" { didSet { if query != oldValue { position = 0 } } }
     var speaker: Int? { didSet { if speaker != oldValue { position = 0 } } }
+    /// Whether the user asked for the find bar.
+    var isShown = false
     var expanded = false
     var replacement = ""
+    /// Counts the times the cursor was asked into the find bar.
+    private(set) var focusRequests = 0
     var fieldFocused = false
     private(set) var position = 0
 
-    var handlesEscape: Bool { expanded || fieldFocused || !query.isEmpty }
+    var handlesEscape: Bool { isShown || expanded || fieldFocused || !query.isEmpty }
+
+    /// Also there while only one speaker is listed, or nothing would say why
+    /// the rest of the transcript is missing.
+    var isVisible: Bool { isShown || speaker != nil }
+
+    func open(replacing: Bool = false) {
+        isShown = true
+        if replacing { expanded = true }
+        focusRequests += 1
+    }
+
+    /// Shows what a list was searched for, leaving the cursor alone.
+    func show(_ term: String) {
+        query = term
+        isShown = !term.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty
+    }
 
     func close() {
+        isShown = false
         expanded = false
         query = ""
         replacement = ""
