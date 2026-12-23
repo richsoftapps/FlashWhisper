@@ -35,6 +35,18 @@ extension Release {
                     detail: "Hold the shortcut and talk. The text appears where your cursor is."
                 ),
                 Change(
+                    title: "Meetings",
+                    detail: "Record a call with your voice and theirs, and read along as it happens."
+                ),
+                Change(
+                    title: "Calendar",
+                    detail: "See your next meetings and get a reminder to record them."
+                ),
+                Change(
+                    title: "Meeting notes",
+                    detail: "Find decisions and action items next to the transcript, and add bookmarks of your own."
+                ),
+                Change(
                     title: "File transcription",
                     detail: "Drop in audio or video files to get a transcript."
                 ),
@@ -48,14 +60,22 @@ extension Release {
                 ),
                 Change(
                     title: "Models",
-                    detail: "Choose from Cohere Transcribe 2, Cohere Transcribe 2 Nano and Whisper Large V3 Turbo. Your audio stays on your Mac."
+                    detail: "Choose a model for your language, from Cohere, Whisper, Parakeet and others. Your audio stays on your Mac."
+                ),
+                Change(
+                    title: "Transcribe again",
+                    detail: "Try another model or language and compare the result before you replace the transcript."
+                ),
+                Change(
+                    title: "Find and replace",
+                    detail: "Correct a word everywhere in a transcript."
                 ),
                 Change(
                     title: "Dictionary",
                     detail: "Save the spelling of names and phrases and correct words that are often misheard."
                 ),
                 Change(
-                    title: "Search and calendar",
+                    title: "Search",
                     detail: "Find a recording by what was said or by the day it was made."
                 ),
                 Change(

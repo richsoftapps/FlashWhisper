@@ -3,7 +3,7 @@ import SwiftUI
 /// Pick by language first. No microphone, clipboard, or accessibility access is needed here.
 struct FirstModelView: View {
     @Environment(SpeechModelManager.self) private var manager
-    @State private var language = Locale.current.language.languageCode?.identifier ?? ""
+    @Binding var language: String
     @State private var choice = ""
     @State private var ready = false
     let onContinue: () -> Void
