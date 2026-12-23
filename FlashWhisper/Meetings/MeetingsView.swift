@@ -251,6 +251,7 @@ private struct MeetingHistory: View {
     @Environment(FileImportController.self) private var importer
     /// All rows share one player.
     @State private var player = ImportedAudioPlayer()
+    @AppStorage(SettingsKey.showsSilentRecordings) private var showsSilent = false
     @Query private var files: [ImportedFile]
 
     init(search: String, selection: RecordingSelection, onOpen: @escaping (UUID) -> Void) {
@@ -264,14 +265,20 @@ private struct MeetingHistory: View {
         )
     }
 
-    private var days: [(day: Date, files: [ImportedFile])] {
+    /// Those the search finds, with and without speech.
+    private var found: [ImportedFile] {
         let term = search.trimmingCharacters(in: .whitespaces)
+        return files.filter {
+            term.isEmpty || $0.title.localizedCaseInsensitiveContains(term)
+                || $0.transcript.localizedCaseInsensitiveContains(term)
+        }
+    }
+
+    private static func days(of files: [ImportedFile]) -> [(day: Date, files: [ImportedFile])] {
         let calendar = Calendar.current
         var days: [(day: Date, files: [ImportedFile])] = []
         // The query already returns newest first, so each day's files are adjacent.
         for file in files {
-            guard term.isEmpty || file.title.localizedCaseInsensitiveContains(term)
-                || file.transcript.localizedCaseInsensitiveContains(term) else { continue }
             let day = calendar.startOfDay(for: file.importedAt)
             if days.last?.day != day { days.append((day, [])) }
             days[days.count - 1].files.append(file)
@@ -286,8 +293,11 @@ private struct MeetingHistory: View {
                 MeetingsIntroduction()
             }
         } else {
-            let days = days
-            if days.isEmpty {
+            let found = found
+            let heard = found.filter { RecordingEntry.file($0).hasSpeech }
+            let days = Self.days(of: showsSilent ? found : heard)
+            let silentCount = found.count - heard.count
+            if found.isEmpty {
                 ContentUnavailableView.search(text: search)
                     .frame(maxWidth: .infinity)
             }
@@ -308,6 +318,16 @@ private struct MeetingHistory: View {
             .environment(\.recordingSearchTerm, search.trimmingCharacters(in: .whitespaces))
             .onChange(of: search) { player.unload() }
             .onDisappear { player.unload() }
+            if silentCount > 0 {
+                if showsSilent {
+                    Button("Hide Recordings Without Speech") { showsSilent = false }
+                        .buttonStyle(.link)
+                        .font(.caption)
+                        .frame(maxWidth: .infinity)
+                } else {
+                    SilentRecordingsNote(hiddenCount: silentCount)
+                }
+            }
         }
     }
 

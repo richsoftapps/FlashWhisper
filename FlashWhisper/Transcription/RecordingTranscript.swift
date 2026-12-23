@@ -31,6 +31,8 @@ struct RecordingTranscript<Header: View>: View {
     let find: TranscriptFind
     /// Whether the notes and bookmarks are beside the text.
     let showsPanel: Bool
+    /// Asks how to transcribe it again.
+    var onRetranscribe: () -> Void
     @ViewBuilder var header: Header
 
     @Environment(\.recordingSearchTerm) private var incomingSearch
@@ -111,8 +113,8 @@ struct RecordingTranscript<Header: View>: View {
                                     Label("No speech was transcribed. The meeting audio is no longer available.",
                                           systemImage: "exclamationmark.triangle")
                                         .foregroundStyle(.secondary)
-                                } else {
-                                    Text("No voice found in recording").italic().foregroundStyle(.secondary)
+                                } else if recording.pausedAt == nil {
+                                    EmptyTranscript(recording: recording, onRetranscribe: onRetranscribe)
                                 }
                             } else if showsSegments {
                                 TranscriptSegmentList(
@@ -223,6 +225,36 @@ struct RecordingTranscript<Header: View>: View {
         .onChange(of: segments.map(\.start), initial: true) { _, starts in
             player.markers = starts
         }
+    }
+}
+
+/// What to do about a recording without any text.
+private struct EmptyTranscript: View {
+    let recording: any SavedTranscript
+    var onRetranscribe: () -> Void
+
+    @AppStorage(SettingsKey.dictationLanguage) private var language = ""
+
+    var body: some View {
+        let failed = (recording as? Dictation)?.transcriptionFailed == true
+        VStack(alignment: .leading, spacing: 6) {
+            Text(failed ? "Transcription failed" : "No voice found in recording")
+                .font(.headline)
+            if recording.existingAudioURL != nil {
+                advice(failed: failed)
+                    .foregroundStyle(.secondary)
+                    .fixedSize(horizontal: false, vertical: true)
+                Button("Transcribe Again…", action: onRetranscribe)
+                    .padding(.top, 6)
+            }
+        }
+    }
+
+    private func advice(failed: Bool) -> Text {
+        if failed { return Text("The audio was kept, so you do not have to say it again.") }
+        if language.isEmpty { return Text("If someone was speaking, try another model, or name the language.") }
+        let name = Locale.current.localizedString(forLanguageCode: language) ?? language
+        return Text("If someone was speaking, try another model or language. Your language is set to \(name).")
     }
 }
 

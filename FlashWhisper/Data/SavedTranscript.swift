@@ -62,10 +62,22 @@ extension Dictation: SavedTranscript {
     }
 
     var transcriptionModelNames: [String]? {
-        get { transcriptionModelName.map { [$0] + (additionalModelNames ?? []) } }
+        get {
+            guard let transcriptionModelName, transcriptionModelName != Self.noModel else { return nil }
+            return [transcriptionModelName] + (additionalModelNames ?? [])
+        }
         set {
             transcriptionModelName = newValue?.first
             additionalModelNames = newValue.flatMap { $0.count > 1 ? Array($0.dropFirst()) : nil }
         }
+    }
+
+    /// Stands in for the model of a dictation that none could transcribe. A
+    /// dictation without words has the one that found none.
+    static let noModel = ""
+
+    /// Whether transcribing it ended in an error, and has not been done since.
+    var transcriptionFailed: Bool {
+        text.isEmpty && pausedAt == nil && transcriptionModelName == Self.noModel
     }
 }

@@ -70,17 +70,8 @@ struct HomeHistory: View {
             }
 
             if hiddenCount > 0 {
-                HStack(spacing: 6) {
-                    Text(hiddenCount == 1
-                        ? "1 recording without speech is hidden."
-                        : "\(hiddenCount) recordings without speech are hidden.")
-                        .foregroundStyle(.secondary)
-                    Button("Show") { showsSilent = true }
-                        .buttonStyle(.link)
-                }
-                .font(.caption)
-                .help("Dictations without speech are deleted after \(RecordingCleaner.daysWithoutText) days.")
-                .frame(maxWidth: .infinity)
+                SilentRecordingsNote(hiddenCount: hiddenCount)
+                    .help("Dictations without speech are deleted after \(RecordingCleaner.daysWithoutText) days.")
             }
         }
         .selectable(shown, with: selection)
