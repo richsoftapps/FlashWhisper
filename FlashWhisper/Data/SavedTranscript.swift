@@ -35,7 +35,7 @@ extension SavedTranscript {
     var textWithSpeakers: String {
         let segments = segments
         guard segments.contains(where: { $0.speaker != nil }) else { return transcript }
-        return SpeakerStyle.labeledTranscript(of: segments, names: speakerNames)
+        return document.render { SpeakerStyle.labeledTranscript(of: $0, names: speakerNames) }
     }
 }
 

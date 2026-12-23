@@ -21,6 +21,7 @@ struct TranscriptDetailView: View {
 
     @Environment(FileImportController.self) private var importer
     @Environment(SpeakerAnalysisController.self) private var speakers
+    @State private var find = TranscriptFind()
     @State private var player = ImportedAudioPlayer()
     /// The audio's loudness, one byte per bar, once it has been read.
     @State private var waveform: [UInt8] = []
@@ -33,7 +34,13 @@ struct TranscriptDetailView: View {
         VStack(alignment: .leading, spacing: 0) {
             toolbar
             // A running job takes precedence over the previous transcript.
-            if let job {
+            if let job, case .review(let candidate) = job.state, let original = job.replacement {
+                TranscriptComparison(original: original, candidate: candidate) {
+                    importer.remove(job.id)
+                } adopt: {
+                    try importer.adopt(job)
+                }
+            } else if let job {
                 running(job)
             } else if let recording {
                 finished(recording)
@@ -45,8 +52,8 @@ struct TranscriptDetailView: View {
         .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .topLeading)
         .sheet(isPresented: $isRetranscribing) {
             if let recording {
-                RetranscribeSheet(title: recording.title) { language in
-                    importer.retranscribe(recording, language: language)
+                RetranscribeSheet(title: recording.title) { model, language in
+                    importer.retranscribe(recording, language: language, modelID: model)
                 }
             }
         }
@@ -66,7 +73,7 @@ struct TranscriptDetailView: View {
                 Button(action: onBack) {
                     Image(systemName: "chevron.left")
                 }
-                .keyboardShortcut(.cancelAction)
+                .keyboardShortcut(job == nil && find.handlesEscape ? nil : KeyboardShortcut.cancelAction)
                 .barTip(backTip, keys: "esc")
             }
             Spacer()
@@ -80,7 +87,9 @@ struct TranscriptDetailView: View {
 
     @ViewBuilder
     private func jobActions(_ job: FileImportController.Job) -> some View {
-        if case .failed = job.state {
+        if case .review = job.state {
+            Text("Ready to compare").foregroundStyle(.secondary)
+        } else if case .failed = job.state {
             Button("Try Again") { importer.retry(job.id) }
             BarDivider()
             Button("Dismiss") {
@@ -179,7 +188,7 @@ struct TranscriptDetailView: View {
     }
 
     private func finished(_ recording: any SavedTranscript) -> some View {
-        RecordingTranscript(recording: recording, player: player, waveform: waveform) {
+        RecordingTranscript(recording: recording, player: player, waveform: waveform, find: find) {
             VStack(alignment: .leading, spacing: 6) {
                 EditableRecordingTitle(recording: recording)
                 TranscriptMeta(recording: recording)

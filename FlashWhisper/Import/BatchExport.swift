@@ -5,9 +5,11 @@ nonisolated struct ExportDocument: Sendable {
     let name: String
     let suffix: String
     let contents: String
+    let omittedSentences: Int
 
     @MainActor init?(_ recording: any SavedTranscript, format: TranscriptExport) {
         guard format.isAvailable(for: recording) else { return nil }
+        omittedSentences = format == .webVTT || format == .subtitles ? recording.document.omittedSentences : 0
         name = TranscriptExport.fileName(for: recording.title)
         switch format {
         case .markdown:
@@ -83,7 +85,7 @@ struct BatchExportMenu: View {
         panel.canCreateDirectories = true
         panel.prompt = String(localized: "Export")
         guard await panel.begin() == .OK, let folder = panel.url else { return }
-        var saved = 0
+        var saved = 0, omitted = 0
         var skipped = 0
         var problems: [String] = []
         for file in files {
@@ -94,11 +96,12 @@ struct BatchExportMenu: View {
             do {
                 try await document.write(in: folder)
                 saved += 1
+                omitted += document.omittedSentences
             } catch {
                 problems.append("\(document.name) — \(error.localizedDescription)")
             }
         }
         let message = String(localized: "\(saved) saved, \(skipped) without matching content, \(problems.count) failed.")
-        result = ([message] + problems.prefix(3)).joined(separator: "\n")
+        result = ([message, TranscriptExport.omissionMessage(omitted)].compactMap { $0 } + problems.prefix(3)).joined(separator: "\n")
     }
 }

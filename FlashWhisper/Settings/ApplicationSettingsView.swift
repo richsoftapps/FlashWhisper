@@ -61,7 +61,7 @@ struct ApplicationSettingsView: View {
                 }
                 SettingsToggle(
                     title: "Delete new meeting audio after processing",
-                    detail: "Keep the transcript and bookmarks. Audio is deleted after transcription and the speaker analysis attempt. Playback and retranscription will be unavailable.",
+                    detail: "Keep the transcript and bookmarks. Empty transcripts are retried once in memory. Audio is deleted after processing even if the retry is empty. Playback and retranscription will be unavailable.",
                     isOn: $discardMeetingAudio
                 )
                 SettingsRow(

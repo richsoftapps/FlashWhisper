@@ -201,6 +201,9 @@ final class WatchFolder {
                 }
                 do {
                     try await document.write(in: directory)
+                    if let warning = TranscriptExport.omissionMessage(document.omittedSentences) {
+                        outputIssue = "\(title) — \(warning)"
+                    }
                 } catch {
                     outputIssue = "\(title) — \(error.localizedDescription)"
                 }

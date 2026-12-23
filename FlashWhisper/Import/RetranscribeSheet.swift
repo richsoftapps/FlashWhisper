@@ -10,7 +10,9 @@ import SwiftUI
 struct RetranscribeSheet: View {
     let title: String
     /// Starts the work with the chosen language, `nil` for auto-detect.
-    var onStart: (String?) -> Void
+    var onStart: (SpeechModel.ID, String?) -> Void
+    @State private var modelID: SpeechModel.ID?
+    @State private var draftLanguage = ""
 
     @Environment(SpeechModelManager.self) private var models
     @Environment(\.dismiss) private var dismiss
@@ -52,7 +54,7 @@ struct RetranscribeSheet: View {
                 }
             }
 
-            Text("The new transcript replaces this one. Speakers and the changes you made to them are lost.")
+            Text("Compare the result before replacing your transcript. This choice only affects this recording.")
                 .font(.caption)
                 .foregroundStyle(.secondary)
                 .fixedSize(horizontal: false, vertical: true)
@@ -62,7 +64,9 @@ struct RetranscribeSheet: View {
                 Button("Cancel", role: .cancel) { dismiss() }
                     .keyboardShortcut(.cancelAction)
                 Button("Transcribe Again") {
-                    onStart(language.isEmpty ? nil : language)
+                    guard let selectedModel else { return }
+                    storedLanguage = draftLanguage
+                    onStart(selectedModel.id, language.isEmpty ? nil : language)
                     dismiss()
                 }
                 .keyboardShortcut(.defaultAction)
@@ -71,7 +75,14 @@ struct RetranscribeSheet: View {
         }
         .padding(20)
         .frame(width: 440)
-        .task { await models.refresh() }
+        .onAppear {
+            draftLanguage = storedLanguage
+            modelID = models.selectedModelID
+        }
+        .task {
+            await models.refresh()
+            if selectedModel == nil { modelID = installedModels.first?.id }
+        }
     }
 
     // MARK: Model
@@ -82,7 +93,7 @@ struct RetranscribeSheet: View {
 
     /// The model in use, if it is on disk.
     private var selectedModel: SpeechModel? {
-        installedModels.first { $0.id == models.selectedModelID }
+        installedModels.first { $0.id == modelID }
     }
 
     @ViewBuilder
@@ -91,8 +102,7 @@ struct RetranscribeSheet: View {
             Text("No model has been downloaded.")
                 .foregroundStyle(.secondary)
         } else {
-            // Choosing one here puts it in use everywhere, as in Settings.
-            Picker("Model", selection: Binding { models.selectedModelID } set: { models.selectedModelID = $0 }) {
+            Picker("Model", selection: $modelID) {
                 ModelPickerOptions(models: installedModels)
             }
             .labelsHidden()
@@ -104,11 +114,11 @@ struct RetranscribeSheet: View {
 
     /// The stored choice, or auto-detect if the model in use does not know it.
     private var language: String {
-        LanguagePicker.resolved(storedLanguage, for: selectedModel)
+        LanguagePicker.resolved(draftLanguage, for: selectedModel)
     }
 
     private var languagePicker: some View {
-        LanguagePicker(model: selectedModel, selection: $storedLanguage)
+        LanguagePicker(model: selectedModel, selection: $draftLanguage)
     }
 
     private var languageNote: Text {

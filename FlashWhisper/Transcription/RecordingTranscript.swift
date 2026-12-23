@@ -3,6 +3,7 @@
 //  FlashWhisper
 //
 
+import SwiftData
 import SwiftUI
 
 /// How a saved transcript is laid out.
@@ -27,12 +28,13 @@ struct RecordingTranscript<Header: View>: View {
     let recording: any SavedTranscript
     let player: ImportedAudioPlayer
     let waveform: [UInt8]
+    let find: TranscriptFind
     @ViewBuilder var header: Header
 
     @Environment(\.recordingSearchTerm) private var incomingSearch
-    @State private var query = ""
-    @State private var filterSpeaker: Int?
-    @State private var selected: Int?
+    @Environment(\.undoManager) private var undoManager
+    @State private var revealed: Int?
+    @State private var history = CorrectionHistory()
     @AppStorage(SettingsKey.importTranscriptLayout) private var layout: TranscriptLayout = .segments
 
     var body: some View {
@@ -42,35 +44,31 @@ struct RecordingTranscript<Header: View>: View {
         let speakerCount = (segments.compactMap(\.speaker).max() ?? -1) + 1
         let actions = SpeakerActions(recording: recording, player: player)
         let showsHours = recording.duration >= 3600
-        let untimed = segments.isEmpty && !text.isEmpty
-        let lines = untimed ? text.components(separatedBy: .newlines).map {
-            Transcript.Segment(text: $0, start: 0, end: 0)
-        } : segments
-        let search = TranscriptSearch(segments: lines, query: query, speaker: filterSpeaker)
-        let searching = !search.term.isEmpty || filterSpeaker != nil
-        let showsSegments = (layout == .segments || searching) && !segments.isEmpty && !text.isEmpty
+        let search = TranscriptSearch(segments: segments, query: find.query, speaker: find.speaker, body: text)
+        let current = find.current(in: search)
+        let speakers = Set(segments.compactMap(\.speaker)).sorted()
+        let searching = !search.term.isEmpty || find.speaker != nil
+        let showingSource = segments.isEmpty && revealed != nil
+        let showsSegments = ((layout == .segments && !segments.isEmpty) || searching || showingSource) && !text.isEmpty
+        let marks = Dictionary(grouping: recording.bookmarks) { $0.index(in: segments) }
 
         VStack(spacing: 0) {
             ScrollViewReader { proxy in
-                if !text.isEmpty {
+                if !text.isEmpty || !recording.bookmarks.isEmpty {
                     TranscriptTools(
-                        recording: recording, player: player, search: search,
-                        speakers: Set(segments.compactMap(\.speaker)).sorted(),
-                        query: $query, speaker: $filterSpeaker, selected: $selected
-                    ) { index in
-                        selected = index
-                        proxy.scrollTo(TranscriptSegmentID(index: index), anchor: .center)
-                    } reveal: { index, time in
-                        filterSpeaker = nil
-                        query = ""
+                        recording: recording, player: player, search: search, history: history,
+                        speakers: speakers, find: find
+                    ) { index, time in
+                        find.speaker = nil
                         layout = .segments
                         Task { @MainActor in
                             await Task.yield()
-                            selected = index
+                            revealed = index
                             proxy.scrollTo(TranscriptSegmentID(index: index), anchor: .center)
-                            if player.isLoaded { player.seek(to: time); player.play() }
+                            if let time, player.isLoaded { player.seek(to: time); player.play() }
                         }
                     }
+                    CorrectionBar(recording: recording, history: history)
                     Divider()
                 }
                 ScrollView {
@@ -83,6 +81,9 @@ struct RecordingTranscript<Header: View>: View {
                                 showsSegments: showsSegments
                             )
                         }
+                        if let warning = TranscriptExport.omissionMessage(search.document.omittedSentences) {
+                            Label(warning, systemImage: "captions.bubble").font(.callout).foregroundStyle(.secondary)
+                        }
                         if !segments.isEmpty, !searching {
                             Picker("Transcript Layout", selection: $layout) {
                                 ForEach(TranscriptLayout.allCases) { layout in
@@ -94,19 +95,18 @@ struct RecordingTranscript<Header: View>: View {
                             .fixedSize()
                         }
                         if text.isEmpty {
-                            Text("No voice found in recording")
-                                .italic()
-                                .foregroundStyle(.secondary)
-                        } else if untimed && searching {
-                            ForEach(lines.indices, id: \.self) { index in
-                                Text(RecordingSnippet.title(lines[index].text, matching: search.term))
-                                    .textSelection(.enabled)
-                                    .background(selected == index ? Color.accentColor.opacity(0.15) : .clear)
-                                    .id(TranscriptSegmentID(index: index))
+                            if let meeting = recording as? ImportedFile, meeting.isMeeting,
+                               meeting.existingAudioURL == nil, meeting.pausedAt == nil {
+                                Label("No speech was transcribed. The meeting audio is no longer available.",
+                                      systemImage: "exclamationmark.triangle")
+                                    .foregroundStyle(.secondary)
+                            } else {
+                                Text("No voice found in recording").italic().foregroundStyle(.secondary)
                             }
                         } else if showsSegments {
                             TranscriptSegmentList(
-                                segments: segments, search: search, selected: selected,
+                                segments: segments, search: search, current: current?.id,
+                                selected: searching ? current?.row : revealed, marks: marks,
                                 onMark: { time, kind in recording.mark(at: time, as: kind) },
                                 speakerNames: speakerNames,
                                 speakerCount: speakerCount,
@@ -114,7 +114,7 @@ struct RecordingTranscript<Header: View>: View {
                                 player: player,
                                 actions: actions,
                                 onAssign: recording.assignSegment(at:to:),
-                                onEdit: recording.replaceSegment(at:with:),
+                                onEdit: { history.edit(recording, index: $0, text: $1, undoManager: undoManager) },
                                 onMergeUp: recording.mergeSegmentWithPrevious(at:)
                             )
                         } else {
@@ -129,13 +129,18 @@ struct RecordingTranscript<Header: View>: View {
                     .frame(maxWidth: 720, alignment: .leading)
                     .frame(maxWidth: .infinity)
                 }
-                .onAppear { query = incomingSearch }
-                .onChange(of: search.matches, initial: true) { _, matches in
-                    selected = matches.first
-                    guard let index = matches.first else { return }
+                .onAppear { find.query = incomingSearch }
+                .onChange(of: speakers) {
+                    if let speaker = find.speaker, !speakers.contains(speaker) { find.speaker = nil }
+                }
+                .onChange(of: current?.row, initial: true) { _, row in
+                    guard let row else { return }
+                    revealed = nil
                     Task { @MainActor in
                         await Task.yield()
-                        if selected == index { proxy.scrollTo(TranscriptSegmentID(index: index), anchor: .center) }
+                        if find.current(in: search)?.row == row {
+                            proxy.scrollTo(TranscriptSegmentID(index: row), anchor: .center)
+                        }
                     }
                 }
                 .onChange(of: player.activeMarker) { _, active in
@@ -150,6 +155,18 @@ struct RecordingTranscript<Header: View>: View {
                 TranscriptPlayerBar(player: player, showsHours: showsHours, segments: segments, waveform: waveform)
             }
         }
+        .onChange(of: recording.persistentModelID) {
+            undoManager?.removeAllActions(withTarget: history)
+            history = CorrectionHistory()
+            find.close()
+            find.speaker = nil
+            find.query = incomingSearch
+            revealed = nil
+        }
+        .onDisappear {
+            undoManager?.removeAllActions(withTarget: history)
+            find.close()
+        }
         // Splitting and joining segments moves the playback markers.
         .onChange(of: segments.map(\.start), initial: true) { _, starts in
             player.markers = starts
@@ -162,7 +179,9 @@ struct RecordingTranscript<Header: View>: View {
 private struct TranscriptSegmentList: View {
     let segments: [Transcript.Segment]
     let search: TranscriptSearch
+    let current: Int?
     let selected: Int?
+    let marks: [Int?: [TranscriptBookmark]]
     var onMark: (TimeInterval, TranscriptBookmark.Kind) -> Void
     let speakerNames: [Int: String]
     /// Number of speakers found, or 0 if speakers have not been told apart.
@@ -190,39 +209,51 @@ private struct TranscriptSegmentList: View {
         LazyVStack(alignment: .leading, spacing: 0) {
             ForEach(search.rows.map(TranscriptSegmentID.init), id: \.self) { id in
                 let index = id.index
-                VStack(alignment: .leading, spacing: 0) {
-                    // A name opens each turn: where the speaker changes.
-                    if let speaker = segments[index].speaker,
-                       index == 0 || segments[index - 1].speaker != speaker {
-                        SpeakerLabel(
-                            speaker: speaker, speakerCount: speakerCount, names: speakerNames, actions: actions
-                        )
-                            .padding(.horizontal, 8)
-                            .padding(.top, index == 0 ? 0 : 16)
-                            .padding(.bottom, 4)
+                if index < 0 {
+                    VStack(alignment: .leading, spacing: 4) {
+                        Text("No timing").font(.caption).foregroundStyle(.secondary)
+                        Text(search.highlighted(row: index, current: current))
+                            .textSelection(.enabled)
                     }
-                    TranscriptSegmentRow(
-                        segment: segments[index], searchTerm: search.term,
-                        onMark: { onMark(segments[index].start, $0) },
-                        showsHours: showsHours,
-                        isActive: selected == index || (player.isLoaded && player.activeMarker == index),
-                        speakerNames: speakerNames,
-                        speakerCount: speakerCount,
-                        // Without audio there is nowhere to jump to.
-                        onPlay: player.isLoaded ? { player.play(fromMarker: index) } : nil,
-                        onAssign: { onAssign(index, $0) },
-                        onEdit: { onEdit(index, $0) },
-                        onMergeUp: index > 0 ? { onMergeUp(index) } : nil,
-                        onPoint: { isPointedAt in
-                            // Entering the next row can be reported before
-                            // leaving this one.
-                            if isPointedAt {
-                                pointer.index = index
-                            } else if pointer.index == index {
-                                pointer.index = nil
-                            }
+                    .padding(8)
+                    .background(selected == index ? Color.accentColor.opacity(0.15) : .clear)
+                } else {
+                    VStack(alignment: .leading, spacing: 0) {
+                        // A name opens each turn: where the speaker changes.
+                        if let speaker = segments[index].speaker,
+                           index == 0 || segments[index - 1].speaker != speaker {
+                            SpeakerLabel(
+                                speaker: speaker, speakerCount: speakerCount, names: speakerNames, actions: actions
+                            )
+                                .padding(.horizontal, 8)
+                                .padding(.top, index == 0 ? 0 : 16)
+                                .padding(.bottom, 4)
                         }
-                    )
+                        TranscriptSegmentRow(
+                            segment: search.document.displaySegment(at: index),
+                            displayText: search.highlighted(row: index, current: current),
+                            marks: marks[index] ?? [],
+                            onMark: { onMark(segments[index].start, $0) },
+                            showsHours: showsHours,
+                            isActive: selected == index || (player.isLoaded && player.activeMarker == index),
+                            speakerNames: speakerNames,
+                            speakerCount: speakerCount,
+                            // Without audio there is nowhere to jump to.
+                            onPlay: player.isLoaded ? { player.play(fromMarker: index) } : nil,
+                            onAssign: { onAssign(index, $0) },
+                            onEdit: { onEdit(index, $0) },
+                            onMergeUp: search.document.separator(before: index) != nil ? { onMergeUp(index) } : nil,
+                            onPoint: { isPointedAt in
+                                // Entering the next row can be reported before
+                                // leaving this one.
+                                if isPointedAt {
+                                    pointer.index = index
+                                } else if pointer.index == index {
+                                    pointer.index = nil
+                                }
+                            }
+                        )
+                    }
                 }
             }
         }
@@ -266,7 +297,8 @@ private final class PointedSegment {
 
 private struct TranscriptSegmentRow: View {
     let segment: Transcript.Segment
-    let searchTerm: String
+    let displayText: AttributedString
+    let marks: [TranscriptBookmark]
     var onMark: (TranscriptBookmark.Kind) -> Void
     let showsHours: Bool
     let isActive: Bool
@@ -351,11 +383,15 @@ private struct TranscriptSegmentRow: View {
                 .monospacedDigit()
                 .foregroundStyle(timeStyle)
                 .frame(width: showsHours ? 52 : 38, alignment: .leading)
-            Text(RecordingSnippet.title(segment.text, matching: searchTerm))
+            Text(displayText)
                 .font(.body)
                 .lineSpacing(4)
                 .multilineTextAlignment(.leading)
                 .frame(maxWidth: .infinity, alignment: .leading)
+            ForEach(TranscriptBookmark.Kind.allCases.filter { kind in marks.contains { $0.kind == kind } }, id: \.self) { kind in
+                Image(systemName: kind.symbol).foregroundStyle(Color.accentColor)
+                    .help(kind.title).accessibilityLabel(kind.title)
+            }
         }
         .padding(.horizontal, 8)
         .padding(.vertical, 3)

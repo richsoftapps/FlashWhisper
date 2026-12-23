@@ -11,6 +11,6 @@ checks="$(mktemp -d "${TMPDIR:-/tmp}/FlashWhisperChecks.XXXXXX")"
 swiftc -parse-as-library -module-cache-path "$derived/ModuleCache.noindex" \
     -I "$products" -I "$includes/MachTaskSelfWrapper/include" -I "$includes/FastClusterWrapper/include" \
     -Xlinker -rpath -Xlinker "$library" "$library/FlashWhisper.debug.dylib" \
-    "$(dirname "$0")/FlashWhisperChecks.swift" -o "$checks/FlashWhisperChecks"
+    "$(dirname "$0")/FlashWhisperChecks.swift" "$(dirname "$0")/BenchmarkChecks.swift" -o "$checks/FlashWhisperChecks"
 # The import pipeline and audio retention must never touch the user's Library.
 HOME="$checks" CFFIXED_USER_HOME="$checks" "$checks/FlashWhisperChecks" "$checks"
