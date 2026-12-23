@@ -90,8 +90,8 @@ private struct MeetingPromptView: View {
         .padding(.leading, 12)
         .padding(.trailing, 10)
         .padding(.vertical, 10)
-        // Room for the name of a meeting next to "Join & Record".
-        .frame(width: 480)
+        // Grows to fit the text, up to where a long meeting name is cut off.
+        .frame(minWidth: 480, maxWidth: 580)
         .background(Color(white: 0.09).opacity(0.97), in: RoundedRectangle(cornerRadius: 16))
         .overlay {
             RoundedRectangle(cornerRadius: 16).strokeBorder(.white.opacity(0.12))
