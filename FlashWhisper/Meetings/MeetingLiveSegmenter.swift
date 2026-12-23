@@ -36,10 +36,16 @@ nonisolated struct MeetingLiveSegmenter {
     private var previewed = 0
 
     private static let frame = Int(MeetingAudio.sampleRate * MeetingSpeaking.frameSeconds)
-    /// In frames, which are tenths of a second.
-    private static let previewInterval = 15
+    /// How far one side may fall behind the other. In frames, which are
+    /// tenths of a second, like everything below.
+    private static let longestLag = 15
     private static let shortest = 10
-    private static let longest = 45
+    /// The model needs the rest of a sentence to get its words right: cut
+    /// after 4.5 seconds, Cohere Nano got 6.7% of Korean letters wrong, and
+    /// 1.1% after 10. Previews show the words long before the cut.
+    private static let longest = 100
+    /// The end of a piece that is too long, searched for a quiet place to cut.
+    private static let cutSearch = 30
     private static let pause = 4
     private static let turn = 8
     /// Less talk than this is a cough, not a sentence.
@@ -58,8 +64,11 @@ nonisolated struct MeetingLiveSegmenter {
     }
 
     /// The next preview or completed piece, if enough new audio has arrived.
-    /// - Parameter flush: Finish the current phrase when recording is paused.
-    mutating func next(flush: Bool = false) -> Chunk? {
+    /// - Parameters:
+    ///   - previewInterval: Seconds of new audio that are worth another preview.
+    ///   - flush: Finish the current phrase when recording is paused.
+    mutating func next(previewInterval: TimeInterval, flush: Bool = false) -> Chunk? {
+        let previewFrames = max(Int((previewInterval / MeetingSpeaking.frameSeconds).rounded()), 1)
         while true {
             align(flush: flush)
             classifyNewFrames()
@@ -72,7 +81,11 @@ nonisolated struct MeetingLiveSegmenter {
             let boundary = cut(in: kinds, flush: flush)
             // Show speech as it arrives, but keep the samples for a better
             // reading at the next pause or speaker change.
-            if boundary == nil, kinds.count < previewed + Self.previewInterval { return nil }
+            if boundary == nil {
+                guard kinds.count >= previewed + previewFrames,
+                      // The last preview has it all if nothing was said since.
+                      kinds[previewed...].contains(where: { $0 != .silence }) else { return nil }
+            }
             let cut = boundary ?? kinds.count
             let mine = kinds[..<cut].count { $0 == .user }
             let theirs = kinds[..<cut].count { $0 == .others }
@@ -130,7 +143,7 @@ nonisolated struct MeetingLiveSegmenter {
             }
             if length >= Self.longest {
                 // Nobody stopped for breath: cut where it was quietest.
-                return quietest(from: Self.longest - 10, to: Self.longest)
+                return quietest(from: Self.longest - Self.cutSearch, to: Self.longest)
             }
         }
         if flush, !kinds.isEmpty { return kinds.count }
@@ -176,7 +189,7 @@ nonisolated struct MeetingLiveSegmenter {
     private mutating func align(flush: Bool) {
         guard hasSystemAudio else { return }
         // A stalled track should not hold up the other side's first preview.
-        let gap = flush ? 1 : Self.previewInterval * Self.frame
+        let gap = flush ? 1 : Self.longestLag * Self.frame
         if microphone.count - system.count >= gap {
             system.append(contentsOf: repeatElement(0, count: microphone.count - system.count))
         } else if system.count - microphone.count >= gap {
