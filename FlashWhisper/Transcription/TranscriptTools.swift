@@ -1,26 +1,19 @@
+import SwiftData
 import SwiftUI
 
-struct TranscriptTools: View {
+/// Finding and replacing in a transcript. Only there while it is used.
+struct TranscriptFindBar: View {
     let recording: any SavedTranscript
-    let player: ImportedAudioPlayer
     let search: TranscriptSearch
     let history: CorrectionHistory
     let speakers: [Int]
     @Bindable var find: TranscriptFind
-    @Binding var panel: Panel?
-    let notes: MeetingNotes?
-    let refreshing: Bool
-    var reveal: (Int, TimeInterval?) -> Void
 
     @Environment(\.undoManager) private var undoManager
     @FocusState private var focus: Field?
     @State private var preview: TranscriptCorrection?
 
     private enum Field { case query, replacement }
-    enum Panel: String, Identifiable {
-        case bookmarks, notes
-        var id: String { rawValue }
-    }
 
     var body: some View {
         VStack(alignment: .leading, spacing: 7) {
@@ -30,7 +23,7 @@ struct TranscriptTools: View {
                         find.expanded = false
                         focus = .query
                     } else {
-                        expand()
+                        find.open(replacing: true)
                     }
                 } label: {
                     Image(systemName: "chevron.right")
@@ -49,16 +42,10 @@ struct TranscriptTools: View {
 
                 VStack(alignment: .trailing, spacing: 7) {
                     HStack(spacing: 9) {
-                        if !search.term.isEmpty || find.expanded { navigation }
+                        navigation
                         if !speakers.isEmpty { speakerPicker }
-                        if !recording.segments.isEmpty || !recording.bookmarks.isEmpty {
-                            Button { panel = .bookmarks } label: {
-                                Label("\(recording.bookmarks.count)", systemImage: "bookmark")
-                            }.help("Bookmarks")
-                        }
-                        Button { panel = .notes } label: {
-                            Label("Notes", systemImage: "list.bullet.rectangle")
-                        }.help("Summary, decisions and action items")
+                        Button("Done", action: finish)
+                            .help("Close Find and list every speaker again")
                     }
                     .buttonStyle(.borderless)
                     .frame(height: 32)
@@ -73,30 +60,15 @@ struct TranscriptTools: View {
         .padding(.horizontal, 20)
         .padding(.vertical, 8)
         .onChange(of: focus) { find.fieldFocused = focus != nil }
-        .background {
-            // Keep keyboard commands independent of the disclosure button's toggle.
-            Group {
-                Button("Find") { focus = .query }.keyboardShortcut("f", modifiers: .command)
-                Button("Find and Replace", action: expand).keyboardShortcut("f", modifiers: [.command, .option])
-                if find.handlesEscape {
-                    Button("Close Find", action: close).keyboardShortcut(.cancelAction)
-                }
-            }
-            .frame(width: 0, height: 0).opacity(0).allowsHitTesting(false).accessibilityHidden(true)
+        .task(id: find.focusRequests) {
+            guard find.focusRequests > 0 else { return }
+            focus = find.expanded && !search.term.isEmpty ? .replacement : .query
         }
         .sheet(item: $preview) { plan in
             CorrectionSheet(recording: recording, preview: plan) { excluded in
                 if history.apply(plan, excluding: excluded, to: recording, undoManager: undoManager) {
                     find.selectFirst()
                 }
-            }
-        }
-        .popover(item: $panel) { panel in
-            TranscriptNotesPanel(recording: recording, player: player, showingNotes: panel == .notes,
-                                 notes: notes, refreshing: refreshing) { index, time in
-                self.panel = nil
-                close()
-                reveal(index, time)
             }
         }
     }
@@ -172,7 +144,6 @@ struct TranscriptTools: View {
             }
             .disabled(!search.hits.contains(where: canReplace))
             .help("Review the matches before replacing them")
-            Button("Done", action: close).buttonStyle(.borderless)
         }.fixedSize()
     }
 
@@ -182,14 +153,31 @@ struct TranscriptTools: View {
         find.replaceCurrent(in: search, recording: recording, history: history, undoManager: undoManager)
     }
 
-    private func expand() {
-        find.expanded = true
-        focus = search.term.isEmpty ? .query : .replacement
-    }
-
     private func close() {
         focus = nil
         find.close()
+    }
+
+    private func finish() {
+        close()
+        find.speaker = nil
+    }
+}
+
+/// ⌘F, ⌥⌘F and esc, which work whether or not the find bar is showing.
+struct TranscriptFindShortcuts: View {
+    let find: TranscriptFind
+
+    var body: some View {
+        Group {
+            Button("Find") { find.open() }.keyboardShortcut("f", modifiers: .command)
+            Button("Find and Replace") { find.open(replacing: true) }
+                .keyboardShortcut("f", modifiers: [.command, .option])
+            if find.handlesEscape {
+                Button("Close Find") { find.close() }.keyboardShortcut(.cancelAction)
+            }
+        }
+        .frame(width: 0, height: 0).opacity(0).allowsHitTesting(false).accessibilityHidden(true)
     }
 }
 
@@ -236,16 +224,25 @@ private struct NoteLabel: View {
         }
         .clipShape(RoundedRectangle(cornerRadius: 6))
         .labelStyle(.titleAndIcon)
-        .font(.body.weight(.semibold))
+        .font(.callout.weight(.semibold))
         .foregroundStyle(.primary)
         .accessibilityElement(children: .combine)
     }
 }
 
+/// What the panel beside a transcript shows.
+enum TranscriptPanelPage: String {
+    case notes, bookmarks
+}
+
+/// The notes and bookmarks of a recording, beside its transcript. It stays
+/// open while going from one to the next.
 struct TranscriptNotesPanel: View {
+    static let width: CGFloat = 280
+
     let recording: any SavedTranscript
     let player: ImportedAudioPlayer
-    let showingNotes: Bool
+    @Binding var page: TranscriptPanelPage
     let notes: MeetingNotes?
     let refreshing: Bool
     var reveal: (Int, TimeInterval?) -> Void
@@ -258,33 +255,36 @@ struct TranscriptNotesPanel: View {
 
     var body: some View {
         VStack(alignment: .leading, spacing: 12) {
-            HStack {
-                Text(showingNotes ? "Meeting notes" : "Bookmarks").font(.title3.bold())
-                Spacer()
-                if showingNotes {
-                    Button(copied ? "Copied" : "Copy Markdown") {
-                        guard let notes else { return }
-                        NSPasteboard.general.clearContents()
-                        NSPasteboard.general.setString(notes.markdown, forType: .string)
-                        copied = true
-                    }
-                    .disabled(notes == nil || refreshing || editing != nil)
-                    .help("Copy all meeting notes as Markdown")
-                } else {
-                    Button("Mark current time") { recording.mark(at: player.currentTime) }
-                        .disabled(!player.isLoaded)
-                }
+            Picker("Panel", selection: $page) {
+                Text("Notes").tag(TranscriptPanelPage.notes)
+                Text("Bookmarks").tag(TranscriptPanelPage.bookmarks)
             }
-            if showingNotes {
+            .labelsHidden().pickerStyle(.segmented)
+            .disabled(editing != nil)
+            if page == .notes {
                 if let notes {
-                    Picker("Show notes", selection: $filter) {
-                        Text("All").tag(Filter.all)
-                        Text("Action items \(notes.actions.count)").tag(Filter.actions)
-                        Text("Decisions \(notes.decisions.count)").tag(Filter.decisions)
-                        Text("Confirmed \(notes.confirmed.count)").tag(Filter.confirmed)
+                    HStack {
+                        Picker("Show notes", selection: $filter) {
+                            Text("All").tag(Filter.all)
+                            Text("Action items (\(notes.actions.count))").tag(Filter.actions)
+                            Text("Decisions (\(notes.decisions.count))").tag(Filter.decisions)
+                            Text("Confirmed (\(notes.confirmed.count))").tag(Filter.confirmed)
+                        }
+                        .labelsHidden().fixedSize()
+                        .disabled(editing != nil)
+                        Spacer()
+                        Button {
+                            NSPasteboard.general.clearContents()
+                            NSPasteboard.general.setString(notes.markdown, forType: .string)
+                            copied = true
+                        } label: {
+                            Image(systemName: copied ? "checkmark" : "doc.on.doc")
+                        }
+                        .buttonStyle(.borderless)
+                        .disabled(refreshing || editing != nil)
+                        .help("Copy the notes as Markdown")
+                        .accessibilityLabel(copied ? "Copied" : "Copy the notes as Markdown")
                     }
-                    .labelsHidden().pickerStyle(.segmented)
-                    .disabled(editing != nil)
                     ScrollView {
                         LazyVStack(alignment: .leading, spacing: 12) {
                             switch filter {
@@ -321,14 +321,14 @@ struct TranscriptNotesPanel: View {
                     ProgressView().frame(maxWidth: .infinity, maxHeight: .infinity)
                 }
             } else {
-                Text("Select a time to go to the transcript. Right-click any segment to mark it.")
-                    .font(.callout).foregroundStyle(.secondary)
-                Divider()
+                Button("Mark Current Time") { recording.mark(at: player.currentTime) }
+                    .disabled(!player.isLoaded)
                 ScrollView {
                     LazyVStack(alignment: .leading, spacing: 14) {
                         let marks = recording.bookmarks
                         if marks.isEmpty {
-                            ContentUnavailableView("No bookmarks yet", systemImage: "bookmark")
+                            Text("Point at a line of the transcript and click its bookmark.")
+                                .foregroundStyle(.secondary)
                         }
                         ForEach(marks) { mark in
                             bookmark(mark)
@@ -338,9 +338,17 @@ struct TranscriptNotesPanel: View {
                 }
             }
         }
-        .padding(20)
-        .frame(width: showingNotes ? 480 : 430, height: showingNotes ? 470 : 430)
+        // The lists run to the lower edge, as the transcript beside them does.
+        .contentMargins(.bottom, 16, for: .scrollContent)
+        .padding([.horizontal, .top], 16)
+        .frame(width: Self.width)
+        .frame(maxHeight: .infinity, alignment: .top)
         .onChange(of: refreshing) { copied = false }
+        .onChange(of: recording.persistentModelID) {
+            editing = nil
+            copied = false
+            filter = .all
+        }
     }
 
     @ViewBuilder
@@ -350,14 +358,9 @@ struct TranscriptNotesPanel: View {
             VStack(alignment: .leading, spacing: 8) {
                 Button { reveal(item.index, item.time) } label: {
                     VStack(alignment: .leading, spacing: 6) {
-                        HStack {
-                            if let key = item.reviewKey {
-                                NoteLabel(kind: key.kind, confirmed: item.confirmed).fixedSize()
-                                Spacer(minLength: 8)
-                            }
-                            Text(verbatim: item.source)
-                                .font(.callout.weight(.medium)).monospacedDigit()
-                                .foregroundStyle(Color.accentColor).lineLimit(1)
+                        ViewThatFits(in: .horizontal) {
+                            HStack { itemHeading(item) }
+                            VStack(alignment: .leading, spacing: 6) { itemHeading(item) }
                         }
                         Text(verbatim: item.text).multilineTextAlignment(.leading).fixedSize(horizontal: false, vertical: true)
                         if !item.quote.isEmpty, item.quote != item.text {
@@ -375,6 +378,16 @@ struct TranscriptNotesPanel: View {
             }
             Divider()
         }
+    }
+
+    @ViewBuilder
+    private func itemHeading(_ item: MeetingNotes.Item) -> some View {
+        if let key = item.reviewKey {
+            NoteLabel(kind: key.kind, confirmed: item.confirmed).fixedSize()
+        }
+        Text(verbatim: item.source)
+            .font(.callout.weight(.medium)).monospacedDigit()
+            .foregroundStyle(Color.accentColor).lineLimit(1)
     }
 
     @ViewBuilder
@@ -399,6 +412,7 @@ struct TranscriptNotesPanel: View {
                 Button("Exclude") { recording.review(key, text: nil) }
             }
             .buttonStyle(.bordered)
+            .controlSize(.small)
         }
     }
 

@@ -7,7 +7,7 @@ import SwiftData
 import SwiftUI
 
 /// How a saved transcript is laid out.
-private enum TranscriptLayout: String, CaseIterable, Identifiable {
+enum TranscriptLayout: String, CaseIterable, Identifiable {
     /// One timed part per row.
     case segments
     /// One block of text, which can be selected as a whole.
@@ -29,12 +29,16 @@ struct RecordingTranscript<Header: View>: View {
     let player: ImportedAudioPlayer
     let waveform: [UInt8]
     let find: TranscriptFind
+    /// Whether the notes and bookmarks are beside the text.
+    let showsPanel: Bool
     @ViewBuilder var header: Header
 
     @Environment(\.recordingSearchTerm) private var incomingSearch
     @Environment(\.undoManager) private var undoManager
     @State private var revealed: Int?
-    @State private var panel: TranscriptTools.Panel?
+    /// Whether the text has little room, as beside the panel in a small window.
+    @State private var isCompact = false
+    @AppStorage(SettingsKey.transcriptPanelPage) private var panelPage: TranscriptPanelPage = .notes
     @State private var snapshot: (input: NotesInput, notes: MeetingNotes)?
     @State private var history = CorrectionHistory()
     @AppStorage(SettingsKey.importTranscriptLayout) private var layout: TranscriptLayout = .segments
@@ -64,7 +68,8 @@ struct RecordingTranscript<Header: View>: View {
         let bookmarks = Set(marks.filter { $0.kind == .bookmark }.compactMap { $0.index(in: segments) })
         let reviews = recording.noteReviews
         // Keep extraction lazy for recordings with no visible annotations.
-        let needsNotes = panel == .notes || marks.contains { $0.kind != .bookmark } || reviews.contains { $0.text != nil }
+        let needsNotes = (showsPanel && panelPage == .notes) || marks.contains { $0.kind != .bookmark }
+            || reviews.contains { $0.text != nil }
         let input = needsNotes ? NotesInput(recordingID: recording.persistentModelID, text: text, segments: segments,
                                            marks: marks, reviews: reviews, names: speakerNames) : nil
         let refreshing = snapshot?.input != input
@@ -75,113 +80,123 @@ struct RecordingTranscript<Header: View>: View {
         let showingSource = segments.isEmpty && (revealed != nil || !markers.isEmpty)
         let showsSegments = ((layout == .segments && !segments.isEmpty) || searching || showingSource) && !text.isEmpty
 
-        VStack(spacing: 0) {
-            ScrollViewReader { proxy in
-                if !text.isEmpty || !marks.isEmpty {
-                    TranscriptTools(
-                        recording: recording, player: player, search: search, history: history,
-                        speakers: speakers, find: find, panel: $panel, notes: notes, refreshing: refreshing
-                    ) { index, time in
-                        find.speaker = nil
-                        layout = .segments
-                        Task { @MainActor in
-                            await Task.yield()
-                            revealed = index
-                            proxy.scrollTo(TranscriptSegmentID(index: index), anchor: .center)
-                            if let time, player.isLoaded { player.seek(to: time); player.play() }
-                        }
+        ScrollViewReader { proxy in
+            VStack(spacing: 0) {
+                if !text.isEmpty {
+                    if find.isVisible {
+                        TranscriptFindBar(
+                            recording: recording, search: search, history: history, speakers: speakers, find: find
+                        )
                     }
                     CorrectionBar(recording: recording, history: history)
-                    Divider()
+                    if find.isVisible { Divider() }
                 }
-                ScrollView {
-                    VStack(alignment: .leading, spacing: 14) {
-                        header
-                        // Resuming replaces the partial transcript's speaker assignments.
-                        if !segments.isEmpty, recording.pausedAt == nil, player.isLoaded {
-                            SpeakerStatusCard(
-                                recording: recording, speakerCount: speakerCount, editing: actions,
-                                showsSegments: showsSegments
-                            )
-                        }
-                        if let warning = TranscriptExport.omissionMessage(search.document.omittedSentences) {
-                            Label(warning, systemImage: "captions.bubble").font(.callout).foregroundStyle(.secondary)
-                        }
-                        if !segments.isEmpty, !searching {
-                            Picker("Transcript Layout", selection: $layout) {
-                                ForEach(TranscriptLayout.allCases) { layout in
-                                    Text(layout.title).tag(layout)
+                HStack(spacing: 0) {
+                    ScrollView {
+                        VStack(alignment: .leading, spacing: 14) {
+                            header
+                            // Resuming replaces the partial transcript's speaker assignments.
+                            if !segments.isEmpty, recording.pausedAt == nil, player.isLoaded {
+                                SpeakerStatusCard(
+                                    recording: recording, speakerCount: speakerCount, editing: actions,
+                                    showsSegments: showsSegments
+                                )
+                            }
+                            if let warning = TranscriptExport.omissionMessage(search.document.omittedSentences) {
+                                Label(warning, systemImage: "captions.bubble").font(.callout).foregroundStyle(.secondary)
+                            }
+                            if text.isEmpty {
+                                if let meeting = recording as? ImportedFile, meeting.isMeeting,
+                                   meeting.existingAudioURL == nil, meeting.pausedAt == nil {
+                                    Label("No speech was transcribed. The meeting audio is no longer available.",
+                                          systemImage: "exclamationmark.triangle")
+                                        .foregroundStyle(.secondary)
+                                } else {
+                                    Text("No voice found in recording").italic().foregroundStyle(.secondary)
                                 }
-                            }
-                            .pickerStyle(.segmented)
-                            .labelsHidden()
-                            .fixedSize()
-                        }
-                        if text.isEmpty {
-                            if let meeting = recording as? ImportedFile, meeting.isMeeting,
-                               meeting.existingAudioURL == nil, meeting.pausedAt == nil {
-                                Label("No speech was transcribed. The meeting audio is no longer available.",
-                                      systemImage: "exclamationmark.triangle")
-                                    .foregroundStyle(.secondary)
+                            } else if showsSegments {
+                                TranscriptSegmentList(
+                                    segments: segments, search: search, current: current?.id,
+                                    selected: searching ? current?.row : revealed, bookmarks: bookmarks, markers: markers,
+                                    isCompact: isCompact,
+                                    onMark: { time, kind in recording.mark(at: time, as: kind) },
+                                    onUnmark: { index in
+                                        recording.bookmarks.removeAll { $0.kind == .bookmark && $0.index(in: segments) == index }
+                                    },
+                                    speakerNames: speakerNames,
+                                    speakerCount: speakerCount,
+                                    showsHours: showsHours,
+                                    player: player,
+                                    actions: actions,
+                                    onAssign: recording.assignSegment(at:to:),
+                                    onEdit: { history.edit(recording, index: $0, text: $1, undoManager: undoManager) },
+                                    onMergeUp: recording.mergeSegmentWithPrevious(at:)
+                                )
                             } else {
-                                Text("No voice found in recording").italic().foregroundStyle(.secondary)
+                                Text(verbatim: recording.textWithSpeakers)
+                                    .font(.body)
+                                    .lineSpacing(4)
+                                    .textSelection(.enabled)
+                                    .frame(maxWidth: .infinity, alignment: .leading)
                             }
-                        } else if showsSegments {
-                            TranscriptSegmentList(
-                                segments: segments, search: search, current: current?.id,
-                                selected: searching ? current?.row : revealed, bookmarks: bookmarks, markers: markers,
-                                onMark: { time, kind in recording.mark(at: time, as: kind) },
-                                speakerNames: speakerNames,
-                                speakerCount: speakerCount,
-                                showsHours: showsHours,
-                                player: player,
-                                actions: actions,
-                                onAssign: recording.assignSegment(at:to:),
-                                onEdit: { history.edit(recording, index: $0, text: $1, undoManager: undoManager) },
-                                onMergeUp: recording.mergeSegmentWithPrevious(at:)
-                            )
-                        } else {
-                            Text(verbatim: recording.textWithSpeakers)
-                                .font(.body)
-                                .lineSpacing(4)
-                                .textSelection(.enabled)
-                                .frame(maxWidth: .infinity, alignment: .leading)
+                        }
+                        .padding(isCompact ? 20 : 28)
+                        .frame(maxWidth: 720, alignment: .leading)
+                        .frame(maxWidth: .infinity)
+                    }
+                    .onGeometryChange(for: Bool.self) { $0.size.width < 520 } action: { isCompact = $0 }
+                    .onAppear { find.show(incomingSearch) }
+                    .onChange(of: speakers) {
+                        if let speaker = find.speaker, !speakers.contains(speaker) { find.speaker = nil }
+                    }
+                    .onChange(of: current?.row, initial: true) { _, row in
+                        guard let row else { return }
+                        revealed = nil
+                        Task { @MainActor in
+                            await Task.yield()
+                            if find.current(in: search)?.row == row {
+                                proxy.scrollTo(TranscriptSegmentID(index: row), anchor: .center)
+                            }
                         }
                     }
-                    .padding(28)
-                    .frame(maxWidth: 720, alignment: .leading)
-                    .frame(maxWidth: .infinity)
-                }
-                .onAppear { find.query = incomingSearch }
-                .onChange(of: speakers) {
-                    if let speaker = find.speaker, !speakers.contains(speaker) { find.speaker = nil }
-                }
-                .onChange(of: current?.row, initial: true) { _, row in
-                    guard let row else { return }
-                    revealed = nil
-                    Task { @MainActor in
-                        await Task.yield()
-                        if find.current(in: search)?.row == row {
-                            proxy.scrollTo(TranscriptSegmentID(index: row), anchor: .center)
+                    .onChange(of: player.activeMarker) { _, active in
+                        guard !searching, showsSegments, player.isLoaded, let active else { return }
+                        // What was picked in the panel comes to the middle.
+                        // Playback then moves on from it, and so does the highlight.
+                        let isPicked = revealed == active
+                        if !isPicked { revealed = nil }
+                        withAnimation(.easeInOut(duration: 0.25)) {
+                            proxy.scrollTo(TranscriptSegmentID(index: active), anchor: isPicked ? .center : nil)
+                        }
+                    }
+                    if showsPanel {
+                        Divider()
+                        TranscriptNotesPanel(
+                            recording: recording, player: player, page: $panelPage, notes: notes, refreshing: refreshing
+                        ) { index, time in
+                            find.close()
+                            find.speaker = nil
+                            layout = .segments
+                            Task { @MainActor in
+                                await Task.yield()
+                                revealed = index
+                                proxy.scrollTo(TranscriptSegmentID(index: index), anchor: .center)
+                                if let time, player.isLoaded { player.seek(to: time); player.play() }
+                            }
                         }
                     }
                 }
-                .onChange(of: player.activeMarker) { _, active in
-                    guard !searching, showsSegments, player.isLoaded, let active else { return }
-                    withAnimation(.easeInOut(duration: 0.25)) {
-                        proxy.scrollTo(TranscriptSegmentID(index: active))
-                    }
+                if player.isLoaded {
+                    Divider()
+                    TranscriptPlayerBar(player: player, showsHours: showsHours, segments: segments, waveform: waveform)
                 }
-            }
-            if player.isLoaded {
-                Divider()
-                TranscriptPlayerBar(player: player, showsHours: showsHours, segments: segments, waveform: waveform)
             }
         }
+        .background { if !text.isEmpty { TranscriptFindShortcuts(find: find) } }
         .task(id: input) {
             guard let input else { snapshot = nil; return }
             // Editing a bookmark writes every keystroke. Wait for a pause before re-reading the transcript.
-            if panel == .bookmarks {
+            if showsPanel, panelPage == .bookmarks {
                 try? await Task.sleep(for: .milliseconds(250))
                 guard !Task.isCancelled else { return }
             }
@@ -193,12 +208,11 @@ struct RecordingTranscript<Header: View>: View {
             snapshot = (input, notes)
         }
         .onChange(of: recording.persistentModelID) {
-            panel = nil
             undoManager?.removeAllActions(withTarget: history)
             history = CorrectionHistory()
             find.close()
             find.speaker = nil
-            find.query = incomingSearch
+            find.show(incomingSearch)
             revealed = nil
         }
         .onDisappear {
@@ -221,7 +235,10 @@ private struct TranscriptSegmentList: View {
     let selected: Int?
     let bookmarks: Set<Int>
     let markers: [Int: [MeetingNotes.Marker]]
+    let isCompact: Bool
     var onMark: (TimeInterval, TranscriptBookmark.Kind) -> Void
+    /// Takes the bookmark off the segment at an index.
+    var onUnmark: (Int) -> Void
     let speakerNames: [Int: String]
     /// Number of speakers found, or 0 if speakers have not been told apart.
     let speakerCount: Int
@@ -274,7 +291,9 @@ private struct TranscriptSegmentList: View {
                             displayText: search.highlighted(row: index, current: current),
                             bookmarked: bookmarks.contains(index),
                             markers: markers[index] ?? [],
+                            isCompact: isCompact,
                             onMark: { onMark(segments[index].start, $0) },
+                            onUnmark: { onUnmark(index) },
                             showsHours: showsHours,
                             isActive: selected == index || (player.isLoaded && player.activeMarker == index),
                             speakerNames: speakerNames,
@@ -341,7 +360,9 @@ private struct TranscriptSegmentRow: View {
     let displayText: AttributedString
     let bookmarked: Bool
     let markers: [MeetingNotes.Marker]
+    let isCompact: Bool
     var onMark: (TranscriptBookmark.Kind) -> Void
+    var onUnmark: () -> Void
     let showsHours: Bool
     let isActive: Bool
     let speakerNames: [Int: String]
@@ -356,8 +377,13 @@ private struct TranscriptSegmentRow: View {
     var onPoint: (Bool) -> Void
 
     @State private var isHovered = false
+    /// The buttons are made the first time the pointer is on the row, and then
+    /// stay: taking them away would close the menu of the last one.
+    @State private var hasActions = false
     @State private var isEditing = false
     @State private var draft = ""
+
+    private static let actionWidth: CGFloat = 24
 
     var body: some View {
         Group {
@@ -370,47 +396,112 @@ private struct TranscriptSegmentRow: View {
                 line
             }
         }
+        // Over the button, not inside it, so that they keep their own clicks.
+        .overlay(alignment: .topTrailing) { rowActions }
         .onHover {
             isHovered = $0
+            if $0 { hasActions = true }
             onPoint($0)
         }
         .accessibilityAddTraits(isActive ? .isSelected : [])
+        .accessibilityActions {
+            Button(bookmarked ? "Remove Bookmark" : "Bookmark", action: toggleBookmark)
+            Button("Edit or Split…", action: edit)
+        }
         .appPopover(isPresented: $isEditing) { editor }
-        .contextMenu {
-            Button("Copy") {
-                NSPasteboard.general.clearContents()
-                NSPasteboard.general.setString(segment.text, forType: .string)
-            }
-            Divider()
-            Menu("Mark this segment") {
-                ForEach(TranscriptBookmark.Kind.allCases, id: \.self) { kind in
-                    Button { onMark(kind) } label: { Label(kind.title, systemImage: kind.symbol) }
+        .contextMenu { menuItems }
+    }
+
+    /// Bookmark, edit and everything else, while the pointer is on the row. A
+    /// bookmark stays to be seen.
+    private var rowActions: some View {
+        HStack(spacing: 0) {
+            if hasActions || bookmarked {
+                let isShown = isHovered || isEditing
+                Button(action: toggleBookmark) {
+                    rowIcon(bookmarked ? "bookmark.fill" : "bookmark")
+                        .foregroundStyle(bookmarked ? AnyShapeStyle(Color.accentColor) : AnyShapeStyle(.secondary))
+                }
+                .help(bookmarked ? "Remove Bookmark" : "Bookmark")
+                .opacity(isShown || bookmarked ? 1 : 0)
+                if hasActions {
+                    Group {
+                        Button(action: edit) { rowIcon("pencil") }
+                            .help("Edit or Split…")
+                        Menu { menuItems } label: { rowIcon("ellipsis") }
+                            .menuStyle(.button)
+                            .menuIndicator(.hidden)
+                            .help("More")
+                    }
+                    .foregroundStyle(.secondary)
+                    .opacity(isShown ? 1 : 0)
+                    .allowsHitTesting(isShown)
+                } else if !isCompact {
+                    Color.clear.frame(width: Self.actionWidth * 2, height: 1)
                 }
             }
-            Button("Edit or Split…") {
-                draft = segment.text
-                isEditing = true
+        }
+        .buttonStyle(.plain)
+        .background {
+            // Without room of their own they are over the end of the first line.
+            if isCompact, isHovered {
+                RoundedRectangle(cornerRadius: 6).fill(Color.contentBackground)
+                    .overlay { RoundedRectangle(cornerRadius: 6).strokeBorder(.primary.opacity(0.15)) }
             }
-            if let onMergeUp {
-                Button("Merge with Previous", action: onMergeUp)
+        }
+        .padding(.trailing, 4)
+        .padding(.top, 1)
+        .accessibilityHidden(true)
+    }
+
+    private func rowIcon(_ name: String) -> some View {
+        Image(systemName: name)
+            .font(.callout)
+            .frame(width: Self.actionWidth, height: 22)
+            .contentShape(Rectangle())
+    }
+
+    private func toggleBookmark() {
+        if bookmarked { onUnmark() } else { onMark(.bookmark) }
+    }
+
+    private func edit() {
+        draft = segment.text
+        isEditing = true
+    }
+
+    @ViewBuilder
+    private var menuItems: some View {
+        Button("Copy") {
+            NSPasteboard.general.clearContents()
+            NSPasteboard.general.setString(segment.text, forType: .string)
+        }
+        Divider()
+        Menu("Mark this segment") {
+            ForEach(TranscriptBookmark.Kind.allCases, id: \.self) { kind in
+                Button { onMark(kind) } label: { Label(kind.title, systemImage: kind.symbol) }
             }
-            if speakerCount > 0 {
-                Divider()
-                // One past the last speaker makes a new one.
-                Menu("Change Speaker") {
-                    ForEach(0...min(speakerCount, 7), id: \.self) { speaker in
-                        Button {
-                            onAssign(speaker)
-                        } label: {
-                            // The number is the key that does the same.
-                            if speaker == speakerCount {
-                                Text(verbatim: "\(speaker + 1)  ") + Text("New Speaker")
-                            } else {
-                                Text(verbatim: "\(speaker + 1)  " + SpeakerStyle.name(for: speaker, in: speakerNames))
-                            }
+        }
+        Button("Edit or Split…", action: edit)
+        if let onMergeUp {
+            Button("Merge with Previous", action: onMergeUp)
+        }
+        if speakerCount > 0 {
+            Divider()
+            // One past the last speaker makes a new one.
+            Menu("Change Speaker") {
+                ForEach(0...min(speakerCount, 7), id: \.self) { speaker in
+                    Button {
+                        onAssign(speaker)
+                    } label: {
+                        // The number is the key that does the same.
+                        if speaker == speakerCount {
+                            Text(verbatim: "\(speaker + 1)  ") + Text("New Speaker")
+                        } else {
+                            Text(verbatim: "\(speaker + 1)  " + SpeakerStyle.name(for: speaker, in: speakerNames))
                         }
-                        .disabled(speaker == segment.speaker)
                     }
+                    .disabled(speaker == segment.speaker)
                 }
             }
         }
@@ -433,11 +524,14 @@ private struct TranscriptSegmentRow: View {
                 if !markers.isEmpty { TranscriptNoteLabels(markers: markers) }
             }
             .frame(maxWidth: .infinity, alignment: .leading)
-            if bookmarked {
-                Image(systemName: "bookmark.fill").foregroundStyle(Color.accentColor)
-                    .help("Bookmark").accessibilityLabel("Bookmark")
+            // Kept free, so that the text does not move when the buttons come.
+            if !isCompact {
+                Color.clear.frame(width: Self.actionWidth * 3 - 6, height: 1)
+            } else if bookmarked {
+                Color.clear.frame(width: Self.actionWidth - 10, height: 1)
             }
         }
+        .accessibilityValue(bookmarked ? Text("Bookmark") : Text(verbatim: ""))
         .padding(.horizontal, 8)
         .padding(.vertical, 3)
         .background(background, in: RoundedRectangle(cornerRadius: 6))

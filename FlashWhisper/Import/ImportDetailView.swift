@@ -29,6 +29,14 @@ struct TranscriptDetailView: View {
     @State private var isRetranscribing = false
     @State private var copies = 0
     @State private var isCopied = false
+    @AppStorage(SettingsKey.showsMeetingPanel) private var showsMeetingPanel = false
+    @AppStorage(SettingsKey.showsTranscriptPanel) private var showsTranscriptPanel = false
+    @AppStorage(SettingsKey.importTranscriptLayout) private var layout: TranscriptLayout = .segments
+
+    /// Remembered for meetings apart from the rest, which seldom have notes.
+    private var showsPanel: Binding<Bool> {
+        (recording as? ImportedFile)?.isMeeting == true ? $showsMeetingPanel : $showsTranscriptPanel
+    }
 
     var body: some View {
         VStack(alignment: .leading, spacing: 0) {
@@ -80,7 +88,32 @@ struct TranscriptDetailView: View {
             if let job {
                 BarGroup { jobActions(job) }
             } else if let recording {
+                let hasText = !recording.transcript.isEmpty
+                BarGroup {
+                    Button {
+                        if find.isVisible {
+                            find.close()
+                            find.speaker = nil
+                        } else {
+                            find.open()
+                        }
+                    } label: {
+                        Image(systemName: "magnifyingglass")
+                    }
+                    .buttonStyle(BarButtonStyle(isOn: find.isVisible))
+                    .disabled(!hasText)
+                    .barTip("Find in transcript", detail: "Replace with ⌥⌘F.", keys: "⌘F")
+                }
                 BarGroup { recordingActions(recording) }
+                BarGroup {
+                    Button { showsPanel.wrappedValue.toggle() } label: {
+                        Image(systemName: "sidebar.right")
+                    }
+                    .buttonStyle(BarButtonStyle(isOn: showsPanel.wrappedValue))
+                    .disabled(!hasText && recording.bookmarks.isEmpty)
+                    .keyboardShortcut("i", modifiers: [.command, .option])
+                    .barTip("Notes and bookmarks", keys: "⌥⌘I")
+                }
             }
         }
     }
@@ -165,6 +198,14 @@ struct TranscriptDetailView: View {
         BarDivider()
         // The rarely used actions stay out of the way.
         Menu {
+            if !recording.segments.isEmpty {
+                Picker("Transcript Layout", selection: $layout) {
+                    ForEach(TranscriptLayout.allCases) { Text($0.title).tag($0) }
+                }
+                .pickerStyle(.inline)
+                .labelsHidden()
+                Divider()
+            }
             if let audioURL {
                 Button {
                     NSWorkspace.shared.activateFileViewerSelecting([audioURL])
@@ -188,7 +229,9 @@ struct TranscriptDetailView: View {
     }
 
     private func finished(_ recording: any SavedTranscript) -> some View {
-        RecordingTranscript(recording: recording, player: player, waveform: waveform, find: find) {
+        RecordingTranscript(recording: recording, player: player, waveform: waveform, find: find,
+            showsPanel: showsPanel.wrappedValue && !(recording.transcript.isEmpty && recording.bookmarks.isEmpty)
+        ) {
             VStack(alignment: .leading, spacing: 6) {
                 EditableRecordingTitle(recording: recording)
                 TranscriptMeta(recording: recording)

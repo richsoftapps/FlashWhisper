@@ -35,6 +35,11 @@ enum SettingsKey {
     static let dismissedFnKeyUse = "dismissedFnKeyUse"
     static let lastSettingsPane = "lastSettingsPane"
     static let importTranscriptLayout = "importTranscriptLayout"
+    /// Whether the notes and bookmarks are open beside a meeting.
+    static let showsMeetingPanel = "showsMeetingPanel"
+    /// The same beside dictations and imported files.
+    static let showsTranscriptPanel = "showsTranscriptPanel"
+    static let transcriptPanelPage = "transcriptPanelPage"
     static let playbackRate = "playbackRate"
     static let playerShowsRemainingTime = "playerShowsRemainingTime"
     /// Shared by dictation and file imports. Keep the original key for existing users.
