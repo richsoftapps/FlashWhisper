@@ -67,6 +67,9 @@ final class MeetingController {
     @ObservationIgnored private var pausedSeconds: TimeInterval = 0
     @ObservationIgnored private var pausedSince: Date?
 
+    @ObservationIgnored private let calendar: MeetingCalendar
+    /// Meetings in the calendar that have been announced.
+    @ObservationIgnored private var announcedEvents: Set<MeetingEvent.ID> = []
     @ObservationIgnored private let speechModels: SpeechModelManager
     @ObservationIgnored private let modelContainer: ModelContainer
     @ObservationIgnored private let live = LiveAudio()
@@ -82,14 +85,19 @@ final class MeetingController {
     @ObservationIgnored private var startedAutomatically = false
     @ObservationIgnored private var promptTask: Task<Void, Never>?
 
-    init(importer: FileImportController, speechModels: SpeechModelManager, modelContainer: ModelContainer) {
+    init(
+        importer: FileImportController, speechModels: SpeechModelManager, calendar: MeetingCalendar,
+        modelContainer: ModelContainer
+    ) {
         self.importer = importer
+        self.calendar = calendar
         self.speechModels = speechModels
         self.modelContainer = modelContainer
         detectionTask = Task { [weak self] in
             while !Task.isCancelled {
                 try? await Task.sleep(for: .seconds(2))
                 await self?.lookForCall()
+                self?.announceNextEvent()
             }
         }
     }
@@ -107,9 +115,20 @@ final class MeetingController {
 
     // MARK: Recording
 
-    func start() async {
+    /// Opens the meeting in its own app and records it.
+    func joinAndRecord(_ event: MeetingEvent) async {
+        guard phase == .idle else { return }
+        if let link = event.link { MeetingCalendar.join(link) }
+        await start(for: event)
+    }
+
+    /// - Parameter event: The meeting in the calendar that is recorded. Without
+    ///   one, the meeting that is on now, if any.
+    func start(for event: MeetingEvent? = nil) async {
         guard phase == .idle else { return }
         phase = .starting
+        // One that was offered is answered by this, wherever it was started.
+        hidePrompt()
         errorMessage = nil
 
         if AVCaptureDevice.authorizationStatus(for: .audio) == .notDetermined {
@@ -162,7 +181,7 @@ final class MeetingController {
             pausedSeconds = 0
             pausedSince = nil
             isPaused = false
-            title = ""
+            title = (event ?? calendar.event(for: activeCall))?.title ?? ""
             history = []
             liveLines = []
             recordedCall = activeCall
@@ -332,7 +351,12 @@ final class MeetingController {
     /// to stop recording, as the "When a Call Starts" setting says.
     private func lookForCall() async {
         let mode = MeetingDetectionMode.current
-        let found = mode == .off ? nil : await Self.findCall()
+        var ignored = Set(
+            (UserDefaults.standard.string(forKey: SettingsKey.meetingIgnoredApps) ?? "").split(separator: "\n").map(String.init)
+        )
+        // Leaving an app alone from now on does not mean that its call is over.
+        if let recordedCall { ignored.remove(recordedCall.appName) }
+        let found = mode == .off ? nil : await Self.findCall(ignoring: ignored)
         seenCall = seenCall.call == found ? (found, seenCall.count + 1) : (found, 1)
         // A call is one once it has been there for two looks. It is over once
         // it has been gone for five: an app can let go of the microphone for
@@ -347,8 +371,8 @@ final class MeetingController {
     }
 
     @concurrent
-    private static func findCall() async -> MeetingCallDetector.Call? {
-        MeetingCallDetector.currentCall()
+    private static func findCall(ignoring ignored: Set<String>) async -> MeetingCallDetector.Call? {
+        MeetingCallDetector.currentCall(ignoring: ignored)
     }
 
     private func callStarted(_ call: MeetingCallDetector.Call, mode: MeetingDetectionMode) {
@@ -364,15 +388,17 @@ final class MeetingController {
             }
             return
         }
+        let event = calendar.event(for: call)
+        if let event { announcedEvents.insert(event.id) }
         showPrompt(
             MeetingPromptPanel.Prompt(
-                title: String(localized: "Meeting detected"),
+                title: event?.title ?? String(localized: "Meeting detected"),
                 detail: call.appName,
                 primaryTitle: String(localized: "Record"),
                 secondaryTitle: String(localized: "Dismiss"),
                 onPrimary: { [weak self] in
                     self?.hidePrompt()
-                    Task { await self?.start() }
+                    Task { await self?.start(for: event) }
                 },
                 onSecondary: { [weak self] in
                     self?.declinedCall = call
@@ -413,6 +439,37 @@ final class MeetingController {
             guard endsByItself, self?.startedAutomatically == true else { return }
             Task { await self?.stop() }
         }
+    }
+
+    // MARK: Calendar
+
+    /// Offers to join and record a meeting in the calendar when it is about
+    /// to start. Not during another call or recording; if that ends in the
+    /// first minutes of the meeting, it is offered then.
+    private func announceNextEvent() {
+        guard phase == .idle, activeCall == nil,
+              UserDefaults.standard.object(forKey: SettingsKey.meetingReminders) as? Bool ?? SettingsDefault.meetingReminders
+        else { return }
+        let now = Date.now
+        guard let event = calendar.events.first(where: {
+            $0.link != nil && !announcedEvents.contains($0.id)
+                && $0.start.addingTimeInterval(-60) <= now && now < min($0.start.addingTimeInterval(120), $0.end)
+        }), let link = event.link else { return }
+        announcedEvents.insert(event.id)
+        showPrompt(
+            MeetingPromptPanel.Prompt(
+                title: event.title,
+                detail: "\(event.start.formatted(date: .omitted, time: .shortened)) · \(link.service.name)",
+                primaryTitle: String(localized: "Join & Record"),
+                secondaryTitle: String(localized: "Dismiss"),
+                onPrimary: { [weak self] in
+                    self?.hidePrompt()
+                    Task { await self?.joinAndRecord(event) }
+                },
+                onSecondary: { [weak self] in self?.hidePrompt() }
+            ),
+            for: .seconds(90)
+        )
     }
 
     /// Shows a prompt, and takes it away again after a while.

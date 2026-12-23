@@ -120,15 +120,16 @@ struct RecordingEntryList: View {
     @Environment(SpeakerAnalysisController.self) private var speakers
     @Environment(ImportedAudioPlayer.self) private var player
     @Environment(RecordingSelection.self) private var selection: RecordingSelection?
+    @Environment(\.listsOnlyMeetings) private var showsCards
     /// Waits for the user to confirm: a deleted recording cannot be brought back.
     @State private var deleting: RecordingEntry?
 
     var body: some View {
         let firstID = entries.first?.id
-        LazyVStack(spacing: 0) {
+        LazyVStack(spacing: showsCards ? MeetingCardMetrics.spacing : 0) {
             ForEach(entries) { entry in
                 VStack(spacing: 0) {
-                    if entry.id != firstID {
+                    if entry.id != firstID, !showsCards {
                         // From where the text begins.
                         Divider()
                             .opacity(0.7)
@@ -141,7 +142,7 @@ struct RecordingEntryList: View {
             }
         }
         // The text is in line with the page; the highlight reaches past it.
-        .padding(.horizontal, -RecordingRowMetrics.inset)
+        .padding(.horizontal, showsCards ? 0 : -RecordingRowMetrics.inset)
         .confirmationDialog(
             "Delete this recording?",
             isPresented: Binding { deleting != nil } set: { if !$0 { deleting = nil } },

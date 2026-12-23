@@ -13,6 +13,9 @@ struct SearchField: View {
 
     let prompt: LocalizedStringKey
     @Binding var text: String
+    /// For a field that is only there while searching: called on esc. It gets
+    /// the cursor as it appears.
+    var onClose: (() -> Void)?
 
     @FocusState private var isFocused: Bool
 
@@ -26,6 +29,7 @@ struct SearchField: View {
                 .onExitCommand {
                     text = ""
                     isFocused = false
+                    onClose?()
                 }
             if !text.isEmpty {
                 Button {
@@ -48,7 +52,7 @@ struct SearchField: View {
         .help("Search (⌘F). Press esc to clear.")
         // The first field of a page would get the cursor by itself.
         .onAppear {
-            DispatchQueue.main.async { isFocused = false }
+            DispatchQueue.main.async { isFocused = onClose != nil }
         }
         .background {
             // Not seen: gives the page ⌘F.

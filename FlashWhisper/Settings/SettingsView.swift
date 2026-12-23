@@ -21,7 +21,7 @@ struct SettingsView: View {
             sidebar
             content
         }
-        .frame(width: 840, height: 620)
+        .frame(width: 760, height: 600)
         .background(Color.sidebarBackground)
         .onChange(of: pane, initial: true) { _, pane in
             UserDefaults.standard.set(pane.rawValue, forKey: SettingsKey.lastSettingsPane)
@@ -31,8 +31,8 @@ struct SettingsView: View {
     private var sidebar: some View {
         VStack(alignment: .leading, spacing: 2) {
             Text("Settings")
-                .font(.headline)
-                .padding(.leading, 8)
+                .font(.system(size: 13, weight: .semibold))
+                .padding(.leading, 6)
                 .padding(.bottom, 10)
 
             ForEach(SettingsPane.groups, id: \.self) { group in
@@ -55,7 +55,7 @@ struct SettingsView: View {
         }
         .padding(.horizontal, 10)
         .padding(.vertical, 16)
-        .frame(width: 216)
+        .frame(width: 196)
         .frame(maxHeight: .infinity, alignment: .top)
     }
 
@@ -76,9 +76,12 @@ struct SettingsView: View {
                     .accessibilityLabel("Back to Models")
                     .help("Back to Models")
                 }
-                Text(isShowingLicenses ? "Model Licenses" : pane.title)
-                    .font(.title3.weight(.semibold))
-                    .accessibilityAddTraits(.isHeader)
+                // The sidebar shows which pane this is.
+                if isShowingLicenses {
+                    Text("Model Licenses")
+                        .font(.system(size: 13, weight: .semibold))
+                        .accessibilityAddTraits(.isHeader)
+                }
                 Spacer()
                 Button {
                     dismiss()
@@ -93,10 +96,10 @@ struct SettingsView: View {
                 .keyboardShortcut(.cancelAction)
                 .accessibilityLabel("Close")
             }
-            .padding(.leading, 28)
-            .padding(.trailing, 12)
-            .padding(.top, 12)
-            .padding(.bottom, 10)
+            .padding(.leading, 24)
+            .padding(.trailing, 10)
+            .padding(.top, 10)
+            .padding(.bottom, 6)
 
             ScrollView {
                 Group {
@@ -123,8 +126,7 @@ struct SettingsView: View {
                         }
                     }
                 }
-                .padding(.horizontal, 28)
-                .padding(.top, 4)
+                .padding(.horizontal, 24)
                 .padding(.bottom, 24)
             }
             // Each page starts at its top, wherever the last was scrolled to.

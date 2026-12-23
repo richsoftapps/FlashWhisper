@@ -37,8 +37,8 @@ struct PermissionsView: View {
                 .padding(.bottom, 28)
 
             VStack(spacing: 0) {
-                ForEach(AppPermission.allCases) { permission in
-                    if permission != AppPermission.allCases.first {
+                ForEach(AppPermission.onboarding) { permission in
+                    if permission != AppPermission.onboarding.first {
                         Divider().padding(.leading, 54)
                     }
                     PermissionRow(permission: permission, isNext: permission == nextPermission)

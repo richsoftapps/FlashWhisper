@@ -180,7 +180,7 @@ private struct FnKeyNote: View {
                 .fixedSize()
         }
         .settingsRowPadding()
-        .cardBackground()
+        .meetingCard()
     }
 }
 

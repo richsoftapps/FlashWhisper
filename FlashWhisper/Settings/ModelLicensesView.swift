@@ -48,7 +48,7 @@ struct ModelLicensesView: View {
                     credit: "[GigaAM](https://huggingface.co/ai-sage/GigaAM-v4) © 2026 Giga. Converted to Core ML by [smkrv](https://huggingface.co/smkrv/gigaam-v4-e2e-rnnt-coreml) and [igyo](https://huggingface.co/igyo/gigaam-v4-coreml). The decoder is based on [work](https://huggingface.co/beshkenadze/gigaam-v4-coreml) © 2026 Aleksandr Beshkenadze."
                 )
             }
-            .cardBackground()
+            .meetingCard()
 
             Text("Speaker Identification")
                 .font(.headline)
@@ -58,7 +58,7 @@ struct ModelLicensesView: View {
                 license: "[OpenMDW 1.1](https://github.com/OpenMDW/OpenMDW/blob/main/1.1/LICENSE.OpenMDW-1.1)",
                 credit: "[FluidInference](https://huggingface.co/FluidInference/nemotron-3-diarization-coreml) converted [NVIDIA’s speaker diarization model](https://huggingface.co/nvidia/Nemotron-3-Diarization) to Core ML."
             )
-            .cardBackground()
+            .meetingCard()
         }
     }
 }

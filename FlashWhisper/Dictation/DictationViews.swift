@@ -248,6 +248,12 @@ enum AppIcons {
         icons[bundleID] = icon
         return icon
     }
+
+    /// The icon of an app that calls are made in, by its name in
+    /// `MeetingCallDetector`. `nil` if it is not installed.
+    static func icon(forCallApp name: String) -> NSImage? {
+        MeetingCallDetector.bundleIDs(ofAppNamed: name).lazy.compactMap { icon(forBundleID: $0) }.first
+    }
 }
 
 extension View {
