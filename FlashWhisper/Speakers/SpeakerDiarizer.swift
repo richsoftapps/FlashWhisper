@@ -17,15 +17,39 @@ nonisolated struct SpeakerTimeline: Sendable {
     let frameCount: Int
     let speakerCount: Int
 
-    /// The speaker who talks for most of the given span, or `nil` if nobody
-    /// is heard in it.
-    func speaker(from start: TimeInterval, to end: TimeInterval) -> Int? {
+    /// A speaker heard for less than both of these in the whole recording is
+    /// taken for a mistake. In long recordings the model now and then gives a
+    /// second or two of someone's talk to a speaker who does not exist. Both
+    /// have to hold, so that a short recording keeps someone who says little,
+    /// and a long one someone who only says a few sentences.
+    private static let minimumSpeakerSeconds = 5.0
+    private static let minimumSpeakerShare = 0.01
+
+    /// The speakers who are really there, without the mistaken ones.
+    func significantSpeakers() -> [Int] {
+        var active = [Int](repeating: 0, count: speakerCount)
+        for frame in 0..<frameCount {
+            for speaker in 0..<speakerCount where probabilities[frame * speakerCount + speaker] > 0.5 {
+                active[speaker] += 1
+            }
+        }
+        let total = Double(active.reduce(0, +))
+        return active.indices.filter { speaker in
+            let frames = Double(active[speaker])
+            return frames > 0 && (frames * Self.frameSeconds >= Self.minimumSpeakerSeconds
+                || frames >= total * Self.minimumSpeakerShare)
+        }
+    }
+
+    /// The one of `candidates` who talks for most of the given span, or `nil`
+    /// if none of them is heard in it.
+    func speaker(from start: TimeInterval, to end: TimeInterval, among candidates: [Int]) -> Int? {
         let first = max(0, Int((start / Self.frameSeconds).rounded(.down)))
         let last = min(frameCount, Int((end / Self.frameSeconds).rounded(.up)))
         guard first < last else { return nil }
         var active = [Int](repeating: 0, count: speakerCount)
         for frame in first..<last {
-            for speaker in 0..<speakerCount where probabilities[frame * speakerCount + speaker] > 0.5 {
+            for speaker in candidates where probabilities[frame * speakerCount + speaker] > 0.5 {
                 active[speaker] += 1
             }
         }
@@ -36,13 +60,15 @@ nonisolated struct SpeakerTimeline: Sendable {
     /// Gives each segment the speaker heard for most of it. Speakers are
     /// numbered from 0 in the order they first speak. A segment in which
     /// nobody is heard keeps the speaker before it, since a transcript
-    /// segment is by definition someone talking.
+    /// segment is by definition someone talking. So does one given to a
+    /// mistaken speaker, unless a real one is heard in it as well.
     func assigningSpeakers(to segments: [Transcript.Segment]) -> [Transcript.Segment] {
+        let candidates = significantSpeakers()
         var numbers: [Int: Int] = [:]
         var previous: Int?
         var result = segments
         for index in result.indices {
-            let heard = speaker(from: result[index].start, to: result[index].end).map { raw in
+            let heard = speaker(from: result[index].start, to: result[index].end, among: candidates).map { raw in
                 numbers[raw] ?? {
                     numbers[raw] = numbers.count
                     return numbers.count - 1

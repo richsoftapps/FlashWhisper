@@ -153,6 +153,9 @@ final class SpeechModelManager {
             let isInstalled = await engine.isInstalled(model)
             // A download may have started while we were checking.
             guard downloads[model.id] == nil else { continue }
+            // Why a download failed stays until it is tried again, or nobody
+            // who had left the list by then would ever know.
+            if !isInstalled, case .failed = installState(of: model) { continue }
             installStates[model.id] = isInstalled ? .installed : .notInstalled
         }
     }
