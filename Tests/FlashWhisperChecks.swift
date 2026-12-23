@@ -1,0 +1,321 @@
+import AVFAudio
+import Foundation
+import SwiftData
+@testable import FlashWhisper
+
+/// Uses a throwaway database, never the running app's store, microphone or models.
+@main @MainActor
+struct FlashWhisperChecks {
+    static var count = 0
+    static func check(_ condition: Bool, _ description: String) {
+        guard condition else {
+            print("Failed check \(count + 1) — \(description)")
+            exit(1)
+        }
+        count += 1
+    }
+
+    static func main() async throws {
+        let temp = URL(fileURLWithPath: CommandLine.arguments[1], isDirectory: true)
+        let support = ImportedAudioStore.directory.resolvingSymlinksInPath().path
+        check(support.hasPrefix(temp.resolvingSymlinksInPath().path + "/"), "private Application Support directory")
+        try migration(at: temp.appendingPathComponent("fixture.store"))
+        try corrections()
+        try profiles()
+        try await firstRun()
+        try await notesAndExports(in: temp)
+        try await watcher(in: temp)
+        try await pipeline(in: temp.appendingPathComponent("watch", isDirectory: true))
+        print("Passed \(count) FlashWhisper checks.")
+    }
+
+    static func migration(at url: URL) throws {
+        let id = UUID()
+        let watchID = UUID()
+        do {
+            let schema = Schema(versionedSchema: SchemaV4.self)
+            let config = ModelConfiguration(schema: schema, url: url, cloudKitDatabase: .none)
+            let old = try ModelContainer(for: schema, configurations: config)
+            let file = SchemaV4.ImportedFile(importID: id, title: "Call", transcript: "기존 기록",
+                segments: [.init(text: "기존 기록", start: 1, end: 2, speaker: 0)])
+            file.speakerNames = [0: "민지"]
+            old.mainContext.insert(file)
+            old.mainContext.insert(SchemaV4.VocabularyWord(term: "메모", replacement: "Memo"))
+            old.mainContext.insert(SchemaV4.Dictation(text: "Hello"))
+            try old.mainContext.save()
+        }
+        let schema = Schema(versionedSchema: CurrentSchema.self)
+        let config = ModelConfiguration(schema: schema, url: url, cloudKitDatabase: .none)
+        do {
+            let store = try ModelContainer(for: schema, migrationPlan: AppMigrationPlan.self, configurations: config)
+            let ctx = store.mainContext
+            let file = try ctx.fetch(FetchDescriptor<ImportedFile>())[0]
+            check(file.stableID == id && file.transcript == "기존 기록", "keep file identity and text")
+            check(file.speakerNames[0] == "민지" && file.segments.first?.start == 1, "keep time and speaker")
+            check(!file.discardAudioAfterProcessing && file.bookmarks.isEmpty, "non-destructive migration")
+            check(try ctx.fetch(FetchDescriptor<Dictation>())[0].text == "Hello", "dictation migration")
+            check(try !ctx.fetch(FetchDescriptor<VocabularyWord>())[0].matchesInsideWords, "safe defaults")
+            check(file.pendingWatchID == nil, "no automatic export of existing recordings")
+            file.pendingWatchID = watchID
+            file.pausedAt = 1
+            file.mark(at: 1.5, as: .decision)
+            try ctx.save()
+        }
+        let reopened = try ModelContainer(for: schema, migrationPlan: AppMigrationPlan.self, configurations: config)
+        let resumed = try reopened.mainContext.fetch(FetchDescriptor<ImportedFile>())[0]
+        check(resumed.pendingWatchID == watchID && resumed.pausedAt == 1, "pending export survives a pause")
+        let marks = resumed.bookmarks
+        check(marks.first?.kind == .decision && marks.first?.time == 1.5, "durable bookmarks")
+    }
+
+    static func corrections() throws {
+        let r = VocabularyReplacer(rules: [
+            .init(term: "노션", replacement: "Notion"), .init(term: "플래시 위스퍼", replacement: "FlashWhisper"),
+            .init(term: "cat", replacement: "CAT"), .init(term: "Notion", replacement: "wrong")
+        ])
+        check(r.apply(to: "이노션 캠페인") == "이노션 캠페인", "Korean prefix")
+        check(r.apply(to: "노션에서 확인") == "Notion에서 확인", "Korean particle")
+        check(r.apply(to: "노션북") == "노션북", "Korean compound")
+        check(r.apply(to: "category cat") == "category CAT", "Latin boundaries")
+        check(r.apply(to: "플래시  위스퍼를".decomposedStringWithCanonicalMapping) == "FlashWhisper를", "NFD")
+        let partial = VocabularyReplacer(rules: [.init(term: "노션", replacement: "Notion", matchesInsideWords: true)])
+        check(partial.apply(to: "이노션") == "이Notion", "explicit partial replacement")
+        var source = Transcript(text: "플래시 위스퍼를 테스트합니다.", segments: [
+            .init(text: "플래시", start: 0, end: 1), .init(text: "위스퍼를 테스트합니다.", start: 1, end: 2)
+        ])
+        let result = r.apply(to: source, offset: 10)
+        check(result.text == "FlashWhisper를 테스트합니다.", "whole transcript")
+        check(result.segments.first?.text == result.text && result.segments.count == 1, "joined phrase")
+        check(result.segments.first?.start == 10 && result.segments.last?.end == 12, "preserve timings")
+        check(TranscriptExport.subtitles(from: result.segments).contains(result.text), "SRT matches body")
+        var split = Transcript(text: "이노션 캠페인", segments: [
+            .init(text: "이", start: 0, end: 1), .init(text: "노션 캠페인", start: 1, end: 2)
+        ])
+        check(r.apply(to: split) == split, "timing cut inside Korean brand is not a word boundary")
+        split.text = "이 노션 캠페인"
+        check(r.apply(to: split).text == "이 Notion 캠페인", "real space remains a word boundary")
+        split = Transcript(text: "노션에서 플래시 위스퍼를 확인", segments: [
+            .init(text: "노션에서 플래시", start: 0, end: 1), .init(text: "위스퍼를", start: 1, end: 2),
+            .init(text: "확인", start: 2, end: 3)
+        ])
+        check(r.apply(to: split).segments.map(\.text) == ["Notion에서 FlashWhisper를", "확인"], "multiple edits keep unrelated cuts")
+        split.segments[1].start = 3
+        split.segments[1].end = 4
+        check(r.apply(to: split).text == "Notion에서 플래시 위스퍼를 확인", "do not join across a pause")
+        let partialTiming = Transcript(text: "노션에서 나머지 문장", segments: [.init(text: "노션에서", start: 0, end: 1)])
+        check(r.apply(to: partialTiming).text == "Notion에서 나머지 문장", "retain untimed speech")
+        source.segments[0].speaker = 0
+        source.segments[1].speaker = 1
+        check(r.apply(to: source).text == source.text && r.apply(to: source).segments.count == 2, "speaker boundary")
+        let entry = Dictation(text: "할수 있습니다.", segments: [.init(text: "할수 있습니다.", start: 0, end: 2)])
+        entry.replaceSegment(at: 0, with: "할 수 있습니다.")
+        check(entry.textWithSpeakers == "할 수 있습니다.", "whitespace-only edit reaches copy")
+        check(RecordingEntry.dictation(entry).matches("할 수"), "whitespace-only edit reaches search")
+        check(TranscriptExport.plainText(of: entry) == entry.text, "TXT matches copy")
+        entry.replaceSegment(at: 0, with: "할 수\n있습니다.")
+        check(entry.segments.count == 2 && entry.transcript == "할 수 있습니다.", "split")
+        entry.mergeSegmentWithPrevious(at: 1)
+        check(entry.segments.count == 1 && entry.segments.first?.end == 2, "merge")
+        let name = Dictation(text: "FlashWhisper", segments: [.init(text: "FlashWhisper", start: 0, end: 1)])
+        name.replaceSegment(at: 0, with: "Flash\nWhisper")
+        check(name.transcript == "FlashWhisper", "split inside a name")
+    }
+
+    static func firstRun() async throws {
+        let domain = "FlashWhisperChecks-\(UUID().uuidString)"
+        let defaults = UserDefaults(suiteName: domain)!
+        defer { defaults.removePersistentDomain(forName: domain) }
+        let models = SpeechModelManager(engines: [PreviewTranscriptionEngine()], defaults: defaults)
+        await models.refresh()
+        check(models.firstModels(for: "en").first?.id == "preview/small", "prefer small English model")
+        let korean = models.firstModels(for: "ko")
+        check(korean.map(\.id) == ["preview/large"], "exclude incompatible models")
+        models.download(korean[0])
+        for _ in 0..<100 {
+            if models.installState(of: korean[0]) == .installed { break }
+            try await Task.sleep(for: .milliseconds(50))
+        }
+        check(models.selectedModel == korean[0], "select downloaded model")
+        check(models.firstModels(for: "en").first == korean[0], "reuse selected model")
+        let trial = try await models.transcribe(.samples(Array(repeating: 0, count: 16_000), sampleRate: 16_000),
+            options: .init(language: "ko"))
+        check(trial.text.contains("Large") && trial.language == "ko", "try the selected model")
+    }
+
+    static func profiles() throws {
+        check(!DictationStorage.off.keepsText && !DictationStorage.off.keepsAudio, "private dictation")
+        check(DictationStorage.textOnly.keepsText && !DictationStorage.textOnly.keepsAudio, "text only")
+        check(DictationStorage.audioAndText.keepsText && DictationStorage.audioAndText.keepsAudio, "default storage")
+        var profile = DictationProfile(id: "com.example.demo", name: "Demo", style: .message, language: "ko")
+        check(profile.options(defaultLanguage: "en").language == "ko", "app override")
+        check(profile.options(defaultLanguage: nil).cleanSpeech == true, "clean mode")
+        let source = Transcript(text: "Thanks.", segments: [.init(text: "Thanks.", start: 0, end: 1)])
+        let chat = profile.format(source, after: nil)
+        check(chat.text == "Thanks" && chat.segments[0].text == "Thanks", "message")
+        check(profile.format(.init(text: "OK?"), after: nil).text == "OK?", "question")
+        profile.style = .email
+        check(profile.format(chat, after: nil) == source, "email")
+        profile.style = .code
+        check(profile.format(.init(text: "appID"), after: "").text == "appID", "identifier")
+        check(DictationProfile.read(try JSONEncoder().encode([profile])) == [profile], "persistent profile")
+    }
+
+    static func notesAndExports(in folder: URL) async throws {
+        let lines: [Transcript.Segment] = [
+            .init(text: "다음 주 배포를 확정했습니다.", start: 0, end: 2.25, speaker: 0),
+            .init(text: "I'll send the plan <today> & review.", start: 2.25, end: 6, speaker: 1),
+            .init(text: "다음 주 일정입니다.", start: 6, end: 8, speaker: 1)
+        ]
+        let file = ImportedFile(title: "Demo", duration: 8, transcript: lines.map(\.text).joined(separator: " "), segments: lines)
+        file.speakerNames = [0: "민지", 1: "Alex"]
+        file.mark(at: 7, as: .bookmark)
+        let notes = MeetingNotes(segments: lines, names: file.speakerNames, marks: file.bookmarks)
+        check(!notes.summary.isEmpty && notes.decisions.map(\.index) == [0], "summary and decisions")
+        check(notes.actions.map(\.index) == [1] && notes.actions[0].speaker == "Alex", "action grounding")
+        check(notes.markdown.contains("0:02") && notes.markdown.contains("- [ ]"), "timestamp and task")
+        let hits = TranscriptSearch(segments: lines, query: "다음 주", speaker: 1)
+        check(hits.matches == [2] && hits.rows == [1, 2], "speaker filter keeps original indices")
+        check(file.bookmarks[0].index(in: lines) == 2, "bookmark lookup")
+        check(TranscriptExport.markdown(of: file).contains("0:07"), "bookmarks in Markdown")
+        let vtt = TranscriptExport.subtitles(from: lines, webVTT: true)
+        check(vtt.hasPrefix("WEBVTT\n\n") && vtt.contains("00:00:02.250") && vtt.contains("&lt;today&gt; &amp;"), "WebVTT")
+        check(TranscriptExport.subtitles(from: lines).contains("00:00:02,250"), "SubRip")
+        let original = folder.appendingPathComponent("Demo.md")
+        try "keep".write(to: original, atomically: true, encoding: .utf8)
+        let document = ExportDocument(file, format: .markdown)!
+        let first = try await document.write(in: folder)
+        let second = try await document.write(in: folder)
+        check(first != second && first != original, "unique output names")
+        check(try String(contentsOf: original, encoding: .utf8) == "keep", "existing files preserved")
+        check(ExportDocument(Dictation(text: "Untimed"), format: .webVTT) == nil, "skip untimed subtitles")
+    }
+
+    static func watcher(in folder: URL) async throws {
+        let source = folder.appendingPathComponent("test.wav")
+        let original = try await FolderSnapshot.scan(folder)
+        try Data([1]).write(to: source)
+        let first = try await FolderSnapshot.scan(folder)
+        check(first.ready(since: original, excluding: original).isEmpty, "wait for stable media")
+        try Data([1, 2]).write(to: source)
+        let changed = try await FolderSnapshot.scan(folder)
+        check(changed.ready(since: first, excluding: original).isEmpty, "file still growing")
+        let ready = try await FolderSnapshot.scan(folder)
+        check(ready.ready(since: changed, excluding: original) == ["test.wav"], "one ready file \(changed) / \(ready)")
+        check(ready.ready(since: changed, excluding: ready).isEmpty, "no duplicate imports")
+    }
+
+    static func makeWAV(_ url: URL) throws {
+        let format = AVAudioFormat(standardFormatWithSampleRate: 16_000, channels: 1)!
+        let audio = try AVAudioFile(forWriting: url, settings: format.settings)
+        let buffer = AVAudioPCMBuffer(pcmFormat: format, frameCapacity: 32_000)!
+        buffer.frameLength = buffer.frameCapacity
+        buffer.floatChannelData![0].initialize(repeating: 0, count: 32_000)
+        try audio.write(from: buffer)
+    }
+
+    static func pipeline(in folder: URL) async throws {
+        let fm = FileManager.default
+        try fm.createDirectory(at: folder, withIntermediateDirectories: true)
+        let sample = folder.appendingPathComponent("existing.wav")
+        try makeWAV(sample)
+        let container = try ModelContainer.inMemory()
+        let engine = PausableFixture()
+        let models = SpeechModelManager(engines: [engine])
+        await models.refresh()
+        models.selectedModelID = engine.model.id
+        let importer = FileImportController(speechModels: models, speakers: SpeakerAnalysisController(), modelContainer: container)
+        defer { importer.watcher.stop() }
+        try fm.createDirectory(at: ImportedAudioStore.directory, withIntermediateDirectories: true)
+        await importer.watcher.choose(ImportedAudioStore.directory)
+        check(importer.watcher.directory == nil && importer.watcher.issue != nil, "prevent recursive media imports")
+        let alias = folder.appendingPathComponent("alias")
+        try fm.createSymbolicLink(at: alias, withDestinationURL: ImportedAudioStore.directory)
+        await importer.watcher.choose(alias)
+        check(importer.watcher.directory == nil, "reject symlinks into managed storage")
+        await importer.watcher.choose(folder)
+        importer.watcher.output = .both
+        for number in 1...5 {
+            for separator in [" ", "_"] {
+                try fm.copyItem(at: sample, to: folder.appendingPathComponent("Demo\(separator)\(number).wav"))
+            }
+        }
+        let descriptor = FetchDescriptor<ImportedFile>()
+        var paused = false
+        var resumed = false
+        var outputs = [String]()
+        for _ in 0..<300 {
+            try await Task.sleep(for: .milliseconds(100))
+            if let failed = importer.jobs.first(where: { if case .failed = $0.state { true } else { false } }) {
+                check(false, "import failed \(failed.state)")
+            }
+            if !paused, let job = importer.jobs.first(where: { $0.live?.fraction == 0.5 }) {
+                importer.pause(job.id)
+                paused = true
+            }
+            if paused, !resumed, let item = try container.mainContext.fetch(descriptor).first(where: { $0.pausedAt != nil }) {
+                check(item.pendingWatchID != nil && item.transcript == "First.", "pause without exporting a partial transcript")
+                importer.resume(item)
+                resumed = true
+            }
+            outputs = try fm.contentsOfDirectory(atPath: folder.path).filter { $0.hasSuffix(".vtt") || $0.hasSuffix(".md") }
+            if outputs.count == 20, importer.jobs.isEmpty { break }
+        }
+        let files = try container.mainContext.fetch(descriptor)
+        check(paused && resumed, "watch folder pause and resume")
+        check(files.count == 10 && files.allSatisfy { $0.title != "existing" }, "only new files imported")
+        check(outputs.filter { $0.hasSuffix(".md") }.count == 10 && outputs.filter { $0.hasSuffix(".vtt") }.count == 10,
+              "two collision-safe exports for each item \(outputs.count), \(importer.watcher.outputIssue ?? "")")
+        let resumedFile = files.first { $0.transcript == "First. Last." }
+        check(resumedFile?.segments.last?.start == 1 && resumedFile?.pendingWatchID == nil, "resume from one second")
+        var complete = 0
+        for name in outputs {
+            let text = try String(contentsOf: folder.appendingPathComponent(name), encoding: .utf8)
+            if text.contains("First.") && text.contains("Last.") { complete += 1 }
+        }
+        check(complete == 2, "resumed recording exported once per format, with both parts")
+
+        let stored = try await ImportedAudioStore.storeMeeting(sample, speaking: Data())
+        let meeting = ImportedFile(title: "Meeting", duration: 2, transcript: "Keep this.", audioFileName: stored)
+        container.mainContext.insert(meeting)
+        meeting.mark(at: 1)
+        try container.mainContext.save()
+        meeting.discardProcessedAudio()
+        check(meeting.existingAudioURL != nil, "keep audio by default")
+        meeting.discardAudioAfterProcessing = true
+        meeting.pausedAt = 1
+        meeting.discardProcessedAudio()
+        check(meeting.existingAudioURL != nil, "retain audio until completion")
+        meeting.pausedAt = nil
+        meeting.discardProcessedAudio()
+        check(meeting.existingAudioURL == nil && meeting.transcript == "Keep this." && meeting.bookmarks.count == 1,
+              "opt-in cleanup preserves transcript and bookmarks")
+        check(fm.fileExists(atPath: sample.path), "source untouched")
+    }
+}
+
+/// Only the inference is simulated. The real importer decodes two-second WAVs,
+/// pauses on the first model update, saves with SwiftData and exports to disk.
+private actor PausableFixture: TranscriptionEngine, Transcriber {
+    nonisolated let id = "fixture"
+    nonisolated let displayName = "Fixture"
+    nonisolated let model = SpeechModel(id: "fixture/one", engineID: "fixture", name: "Test",
+                                        summary: "", downloadSize: 0, languages: [])
+    nonisolated var models: [SpeechModel] { [model] }
+    var first = true
+
+    func isInstalled(_ model: SpeechModel) -> Bool { true }
+    func download(_ model: SpeechModel, onProgress: @escaping @Sendable (Double) -> Void) {}
+    func delete(_ model: SpeechModel) {}
+    func loadTranscriber(for model: SpeechModel) -> any Transcriber { self }
+    func unload() {}
+
+    func transcribe(_ audio: AudioSource, options: TranscriptionOptions,
+                    onProgress: @escaping @Sendable (TranscriptionUpdate) -> Void) async throws -> Transcript {
+        if first {
+            first = false
+            onProgress(.init(fraction: 0.5, text: "First.", segments: [.init(text: "First.", start: 0, end: 1)]))
+            try await Task.sleep(for: .seconds(15))
+        }
+        return Transcript(text: "Last.", segments: [.init(text: "Last.", start: 0, end: 1)])
+    }
+}

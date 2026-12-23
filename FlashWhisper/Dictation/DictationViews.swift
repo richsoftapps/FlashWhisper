@@ -10,6 +10,8 @@ import SwiftUI
 /// the shortcut so the app receiving the text stays in front.
 struct DictationBanner: View {
     let showsHint: Bool
+    @Environment(SpeechModelManager.self) private var models
+    @Environment(PermissionsModel.self) private var permissions
 
     @Environment(DictationController.self) private var dictation
     @Environment(AppNavigation.self) private var navigation
@@ -20,6 +22,22 @@ struct DictationBanner: View {
         switch dictation.phase {
         case .idle where !showsHint:
             EmptyView()
+        case .idle where models.selectedModel == nil:
+            Button { navigation.openSettings(.models) } label: {
+                banner(symbol: "arrow.down.circle") {
+                    Text("Download a transcription model").font(.headline)
+                    Spacer()
+                    Image(systemName: "chevron.right")
+                }
+            }.buttonStyle(.plain)
+        case .idle where !permissions.requiredPermissionsGranted:
+            Button { navigation.openSettings(.permissions) } label: {
+                banner(symbol: "mic") {
+                    Text("Set up dictation").font(.headline)
+                    Spacer()
+                    Image(systemName: "chevron.right")
+                }
+            }.buttonStyle(.plain)
         case .idle:
             Button { navigation.openSettings(.shortcuts) } label: {
                 banner(symbol: "mic.fill") {

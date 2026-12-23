@@ -22,6 +22,8 @@ nonisolated final class MeetingRecorder: @unchecked Sendable {
         /// `false` for a recording made outside Meetings. Missing in folders
         /// from before there were any, which are all meetings.
         var isMeeting: Bool?
+        var bookmarks: [TranscriptBookmark]?
+        var discardAudio: Bool?
     }
 
     struct Finished: Sendable {
@@ -60,9 +62,9 @@ nonisolated final class MeetingRecorder: @unchecked Sendable {
     private var isPaused = false
     private var hasSavedDelay = false
 
-    init(startedAt: Date = .now, isMeeting: Bool = true) throws {
+    init(startedAt: Date = .now, isMeeting: Bool = true, discardAudio: Bool = false) throws {
         folder = Self.directory.appending(path: UUID().uuidString, directoryHint: .isDirectory)
-        info = Info(startedAt: startedAt, isMeeting: isMeeting)
+        info = Info(startedAt: startedAt, isMeeting: isMeeting, discardAudio: discardAudio)
         try FileManager.default.createDirectory(at: folder, withIntermediateDirectories: true)
         try save(info)
     }
@@ -215,6 +217,13 @@ nonisolated final class MeetingRecorder: @unchecked Sendable {
         info.microphoneDelay = microphone >= system
             ? HostClock.seconds(microphone - system) : -HostClock.seconds(system - microphone)
         try? save(info)
+    }
+
+    func updateBookmarks(_ marks: [TranscriptBookmark]) throws {
+        try lock.withLock {
+            info.bookmarks = marks
+            try save(info)
+        }
     }
 
     private func save(_ info: Info) throws {

@@ -27,6 +27,18 @@ final class MeetingController {
     private(set) var recordsSystemAudio = false
     /// What the user calls the meeting under way. Empty for the date and time.
     var title = ""
+    private(set) var bookmarks: [TranscriptBookmark] = []
+
+    func bookmark(_ kind: TranscriptBookmark.Kind = .bookmark) {
+        guard isRecording, !isPaused, let recorder else { return }
+        let marks = bookmarks + [TranscriptBookmark(time: elapsed(), kind: kind)]
+        do {
+            try recorder.updateBookmarks(marks)
+            bookmarks = marks
+        } catch {
+            errorMessage = error.localizedDescription
+        }
+    }
     /// The last few seconds of the meeting, oldest first, for a waveform.
     private(set) var history: [Moment] = []
     /// What has been said so far in the meeting under way, oldest first.
@@ -150,7 +162,7 @@ final class MeetingController {
         let chosen = UserDefaults.standard.string(forKey: SettingsKey.microphoneUID) ?? ""
         let microphone = AudioDevices.device(withUID: chosen) ?? AudioDevices.defaultDevice(.input)
         do {
-            let recorder = try MeetingRecorder()
+            let recorder = try MeetingRecorder(discardAudio: UserDefaults.standard.bool(forKey: SettingsKey.discardMeetingAudio))
             do {
                 // The Mac's sound arrives a hundred times a second. The
                 // loudest of it is picked up from here ten times a second.
@@ -276,7 +288,10 @@ final class MeetingController {
         } else {
             title = String(localized: "Meeting, \(date)")
         }
-        return importer.enqueueMeeting(audio: finished.audio, title: title, speaking: finished.mix.speaking)
+        return importer.enqueueMeeting(
+            audio: finished.audio, title: title, speaking: finished.mix.speaking,
+            bookmarks: finished.info.bookmarks ?? [], discardAudio: finished.info.discardAudio == true
+        )
     }
 
     private func fail(_ message: String) {
@@ -293,6 +308,7 @@ final class MeetingController {
         liveLines = []
         liveDraft = nil
         isLiveTranscriptOn = false
+        bookmarks = []
         recordedCall = nil
         startedAutomatically = false
         hidePrompt()

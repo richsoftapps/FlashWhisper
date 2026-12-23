@@ -17,6 +17,7 @@ enum TranscriptExport: CaseIterable, Identifiable {
     case markdown
     /// SubRip subtitles, one cue per segment.
     case subtitles
+    case webVTT
     /// A copy of the kept audio, in the format it was imported in.
     case audio
 
@@ -28,6 +29,7 @@ enum TranscriptExport: CaseIterable, Identifiable {
         case .textWithSpeakers: "Text with Speakers (.txt)"
         case .markdown: "Markdown (.md)"
         case .subtitles: "Subtitles (.srt)"
+        case .webVTT: "WebVTT (.vtt)"
         case .audio: "Audio"
         }
     }
@@ -37,7 +39,7 @@ enum TranscriptExport: CaseIterable, Identifiable {
         case .text: "doc.text"
         case .textWithSpeakers: "person.2"
         case .markdown: "text.document"
-        case .subtitles: "captions.bubble"
+        case .subtitles, .webVTT: "captions.bubble"
         case .audio: "waveform"
         }
     }
@@ -47,7 +49,7 @@ enum TranscriptExport: CaseIterable, Identifiable {
         switch self {
         case .text, .markdown: !file.transcript.isEmpty
         case .textWithSpeakers: file.segments.contains { $0.speaker != nil }
-        case .subtitles: file.segments.contains(where: Self.isValidCue)
+        case .subtitles, .webVTT: file.segments.contains(where: Self.isValidCue)
         case .audio: file.existingAudioURL != nil
         }
     }
@@ -62,6 +64,7 @@ enum TranscriptExport: CaseIterable, Identifiable {
         case .text, .textWithSpeakers: "txt"
         case .markdown: "md"
         case .subtitles: "srt"
+        case .webVTT: "vtt"
         case .audio: audioURL?.pathExtension ?? ""
         }
         panel.nameFieldStringValue = TranscriptExport.fileName(for: file.title)
@@ -86,8 +89,8 @@ enum TranscriptExport: CaseIterable, Identifiable {
                     .write(to: destination, atomically: true, encoding: .utf8)
             case .markdown:
                 try TranscriptExport.markdown(of: file).write(to: destination, atomically: true, encoding: .utf8)
-            case .subtitles:
-                try TranscriptExport.subtitles(from: file.segments)
+            case .subtitles, .webVTT:
+                try TranscriptExport.subtitles(from: file.segments, webVTT: self == .webVTT)
                     .write(to: destination, atomically: true, encoding: .utf8)
             case .audio:
                 guard let audioURL,
@@ -135,7 +138,14 @@ enum TranscriptExport: CaseIterable, Identifiable {
         if file.duration >= 1 {
             details.append(time(file.duration, showsHours: file.duration >= 3600))
         }
-        return "# \(title)\n\n\(details.joined(separator: " · "))\n\n\(body)\n"
+        let marks = file.bookmarks.map { mark in
+            let index = mark.index(in: segments)
+            let excerpt = index.map { segments[$0].text } ?? ""
+            let label = mark.note.isEmpty ? excerpt : mark.note
+            return "- \(time(mark.time, showsHours: file.duration >= 3600)) · \(mark.kind.title) · \(label)"
+        }
+        let bookmarks = marks.isEmpty ? "" : "## \(String(localized: "Bookmarks"))\n\n" + marks.joined(separator: "\n") + "\n\n"
+        return "# \(title)\n\n\(details.joined(separator: " · "))\n\n\(bookmarks)\(body)\n"
     }
 
     /// Turns under a "**Name** 0:05" line each, with a blank line between.
@@ -198,8 +208,13 @@ enum TranscriptExport: CaseIterable, Identifiable {
 
     /// SubRip cues, numbered from 1. Segments without text or a length are
     /// left out, as players reject them.
-    nonisolated static func subtitles(from segments: [Transcript.Segment]) -> String {
-        segments
+    nonisolated static func subtitles(from segments: [Transcript.Segment], webVTT: Bool = false) -> String {
+        func stamp(_ value: TimeInterval) -> String {
+            let stamp = cueTime(value)
+            return webVTT ? stamp.replacingOccurrences(of: ",", with: ".") : stamp
+        }
+        let header = webVTT ? "WEBVTT\n\n" : ""
+        return header + segments
             .filter(isValidCue)
             .enumerated()
             .map { index, segment in
@@ -209,7 +224,10 @@ enum TranscriptExport: CaseIterable, Identifiable {
                     .map { $0.trimmingCharacters(in: .whitespaces) }
                     .filter { !$0.isEmpty }
                     .joined(separator: "\n")
-                return "\(index + 1)\n\(cueTime(segment.start)) --> \(cueTime(segment.end))\n\(text)\n\n"
+                let payload = webVTT ? text.replacingOccurrences(of: "&", with: "&amp;")
+                    .replacingOccurrences(of: "<", with: "&lt;")
+                    .replacingOccurrences(of: ">", with: "&gt;") : text
+                return "\(index + 1)\n\(stamp(segment.start)) --> \(stamp(segment.end))\n\(payload)\n\n"
             }
             .joined()
     }

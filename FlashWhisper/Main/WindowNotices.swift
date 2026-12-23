@@ -30,10 +30,14 @@ struct WindowNotices: View {
 
 /// The required permissions that are missing, in a bar across the top. Takes no room while there are none.
 struct PermissionBar: View {
+    @AppStorage(SettingsKey.startGoal) private var goal = StartGoal.dictation
     @Environment(PermissionsModel.self) private var permissions
 
     var body: some View {
-        let missing = AppPermission.allCases.filter { !$0.isOptional && permissions.status(of: $0) != .granted }
+        let missing = AppPermission.allCases.filter { permission in
+            let needed = goal == .dictation || (goal == .meetings && permission == .microphone)
+            return needed && !permission.isOptional && permissions.status(of: permission) != .granted
+        }
         if !missing.isEmpty {
             VStack(spacing: 0) {
                 ForEach(missing) { permission in

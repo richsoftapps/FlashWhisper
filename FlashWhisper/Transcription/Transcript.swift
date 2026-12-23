@@ -19,6 +19,8 @@ nonisolated struct TranscriptionOptions: Sendable {
     /// Whether a model that does not know `language` detects it instead of
     /// failing, for a language that was not chosen with this model in mind.
     var detectsUnsupportedLanguage = false
+    /// An app-specific override for engines which offer both modes.
+    var cleanSpeech: Bool?
 }
 
 /// Where a running transcription has got to.

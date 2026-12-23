@@ -93,7 +93,7 @@ struct VocabularyView: View {
         .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .top)
         .sheet(item: $draft) { draft in
             DictionaryEditor(draft: draft, words: words) { rule in
-                save(term: rule.term, replacement: rule.replacement, existing: draft.word)
+                save(term: rule.term, replacement: rule.replacement, existing: draft.word).matchesInsideWords = rule.matchesInsideWords
                 importError = nil
                 search = ""
             }
@@ -151,9 +151,11 @@ private struct DictionaryDraft: Identifiable {
     let word: VocabularyWord?
     var spelling: String
     var heardAs: String
+    var matchesInsideWords: Bool
 
     init(_ word: VocabularyWord? = nil) {
         self.word = word
+        matchesInsideWords = word?.matchesInsideWords ?? false
         spelling = word?.replacement ?? ""
         heardAs = word?.alternateSpelling ?? ""
     }
@@ -162,7 +164,7 @@ private struct DictionaryDraft: Identifiable {
         let spelling = spelling.trimmingCharacters(in: .whitespacesAndNewlines)
         guard !spelling.isEmpty else { return nil }
         let term = heardAs.trimmingCharacters(in: .whitespacesAndNewlines)
-        return .init(term: term.isEmpty ? spelling : term, replacement: spelling)
+        return .init(term: term.isEmpty ? spelling : term, replacement: spelling, matchesInsideWords: matchesInsideWords)
     }
 
     func conflict(in words: [VocabularyWord]) -> VocabularyWord? {
@@ -221,6 +223,8 @@ private struct DictionaryEditor: View {
                         .foregroundStyle(.secondary)
                 }
             }
+            Toggle("Replace inside other words", isOn: $draft.matchesInsideWords)
+                .help("By default a word can still be followed by a Korean particle.")
             HStack {
                 Spacer()
                 Button("Cancel") { dismiss() }

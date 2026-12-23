@@ -46,7 +46,7 @@ enum RecordingEntry: Identifiable {
         }
     }
 
-    private var recording: any SavedTranscript {
+    var recording: any SavedTranscript {
         switch self {
         case .dictation(let dictation): dictation
         case .file(let file): file

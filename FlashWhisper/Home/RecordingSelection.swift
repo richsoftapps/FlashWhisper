@@ -129,6 +129,8 @@ struct SelectionHeader: View {
                 .keyboardShortcut("c", modifiers: .command)
                 .disabled(count == 0)
                 .barTip("Copy the text", keys: "⌘C")
+                BatchExportMenu(selection: selection)
+                    .disabled(count == 0)
                 Button { selection.confirmsDeletion = true } label: {
                     Image(systemName: "trash")
                 }

@@ -68,6 +68,7 @@ final class SpeakerAnalysisController {
         guard tasks[id] == nil else { return }
         let segments = recording.segments
         guard !segments.isEmpty, let audioURL = recording.speakerAudioURL else {
+            (recording as? ImportedFile)?.discardProcessedAudio()
             phases[id] = .failed(String(localized: "This file has no audio or no timed transcript to work with."))
             return
         }
@@ -124,12 +125,17 @@ final class SpeakerAnalysisController {
                 self?.phases[id] = .failed(error.localizedDescription)
             }
             self?.tasks[id] = nil
+            if !Task.isCancelled { (recording as? ImportedFile)?.discardProcessedAudio() }
         }
     }
 
     private static func samples(from url: URL, in turns: AnalysisTurns, turn: UUID) async throws -> [Float] {
         try await turns.wait(turn)
         return try await AudioFileDecoder.samples(from: url)
+    }
+
+    func waitForResult(_ recording: some SpeakerRecording) async {
+        await tasks[recording.persistentModelID]?.value
     }
 
     /// Stops an analysis, or clears a failed one.

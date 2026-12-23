@@ -27,6 +27,7 @@ struct MeetingsView: View {
                 MeetingDetail(id: openID) {
                     self.openID = nil
                 }
+                .environment(\.recordingSearchTerm, search)
             } else if meetings.isUnderWay, !leftLiveMeeting {
                 MeetingLiveView {
                     leftLiveMeeting = true

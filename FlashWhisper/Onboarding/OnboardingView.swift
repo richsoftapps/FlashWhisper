@@ -5,13 +5,21 @@
 
 import SwiftUI
 
-/// First-run flow: welcome screen, the permissions checklist, then a try of
-/// the microphone and of the shortcut, which only work once those are given.
+/// First-run setup asks only for access needed by the chosen workflow.
 struct OnboardingView: View {
     /// Called when the user finishes the last step.
     var onFinish: () -> Void
 
     @State private var step: Step = .welcome
+    @State private var goal: StartGoal = .dictation
+    @Environment(AppNavigation.self) private var navigation
+
+    private func finish(openPicker: Bool = true) {
+        UserDefaults.standard.set(goal.rawValue, forKey: SettingsKey.startGoal)
+        navigation.selection = goal == .meetings ? .meetings : .home
+        onFinish()
+        if goal == .files && openPicker { navigation.importFiles() }
+    }
     @Environment(\.accessibilityReduceMotion) private var reduceMotion
     #if DEBUG
     @Environment(PermissionsModel.self) private var permissions
@@ -19,6 +27,7 @@ struct OnboardingView: View {
 
     private enum Step: Int, CaseIterable {
         case welcome
+        case model
         case permissions
         case microphone
         case shortcut
@@ -31,22 +40,43 @@ struct OnboardingView: View {
             Group {
                 switch step {
                 case .welcome:
-                    WelcomeView { go(to: .permissions) }
+                    WelcomeView(goal: $goal) { go(to: .model) }
+                case .model:
+                    FirstModelView {
+                        if goal == .files { finish() } else { go(to: .permissions) }
+                    }
                 case .permissions:
-                    PermissionsView { go(to: .microphone) }
+                    PermissionsView(forMeeting: goal == .meetings) {
+                        if goal == .meetings { finish() } else { go(to: .microphone) }
+                    }
                 case .microphone:
                     MicrophoneTestView { go(to: .shortcut) }
                 case .shortcut:
-                    ShortcutTestView(onContinue: onFinish)
+                    ShortcutTestView { finish() }
                 }
             }
             .transition(reduceMotion ? .opacity : .onboardingStep)
         }
         .overlay(alignment: .top) {
             if step != .welcome {
-                StepDots(count: Step.allCases.count - 1, current: step.rawValue - 1)
+                StepDots(count: goal == .dictation ? 4 : (goal == .files ? 1 : 2), current: step.rawValue - 1)
                     .padding(.top, 20)
                     .transition(.opacity)
+            }
+        }
+        .overlay(alignment: .topLeading) {
+            if step != .welcome {
+                Button { go(to: .welcome) } label: { Label("Back", systemImage: "chevron.left") }
+                    .buttonStyle(.plain)
+                    .padding(18)
+            }
+        }
+        .overlay(alignment: .bottom) {
+            if step == .model {
+                Button("Set Up Later") { finish(openPicker: false) }
+                    .buttonStyle(.plain)
+                    .foregroundStyle(.secondary)
+                    .padding(.bottom, 28)
             }
         }
         .frame(width: 520, height: 660)
@@ -93,20 +123,65 @@ private struct StepDots: View {
     }
 }
 
+enum StartGoal: String, CaseIterable {
+    case dictation, files, meetings
+
+    var title: LocalizedStringKey {
+        switch self {
+        case .dictation: "Dictate in any app"
+        case .files: "Transcribe audio or video"
+        case .meetings: "Record a meeting"
+        }
+    }
+
+    var symbol: String {
+        switch self {
+        case .dictation: "mic"
+        case .files: "doc.badge.plus"
+        case .meetings: "person.2"
+        }
+    }
+}
+
 private struct WelcomeView: View {
+    @Binding var goal: StartGoal
     var onGetStarted: () -> Void
 
     var body: some View {
         VStack(spacing: 8) {
             Spacer()
 
+            Image(nsImage: NSApp.applicationIconImage)
+                .resizable().frame(width: 76, height: 76)
             Text(verbatim: "FlashWhisper")
                 .font(.system(size: 28, weight: .semibold))
                 .foregroundStyle(.white.opacity(0.75))
-            Text("Talk instead of typing, in any app.")
+            Text("What would you like to do first?")
                 .font(.callout)
                 .foregroundStyle(.white.opacity(0.7))
 
+            VStack(spacing: 10) {
+                ForEach(StartGoal.allCases, id: \.self) { choice in
+                    Button {
+                        goal = choice
+                    } label: {
+                        HStack(spacing: 12) {
+                            Image(systemName: choice.symbol).frame(width: 24)
+                            Text(choice.title).fontWeight(.medium)
+                            Spacer()
+                            Image(systemName: goal == choice ? "checkmark.circle.fill" : "circle")
+                                .foregroundStyle(goal == choice ? OnboardingStyle.accent : Color.gray)
+                        }
+                        .padding(18)
+                        .background(.white.opacity(goal == choice ? 0.13 : 0.05), in: RoundedRectangle(cornerRadius: 14))
+                    }
+                    .buttonStyle(.plain)
+                }
+            }
+            .padding(.top, 28)
+            .frame(width: 380)
+            Text(goal == .files ? "No microphone or Accessibility access needed." : "Your audio is processed on this Mac.")
+                .font(.callout).foregroundStyle(.secondary).padding(.top, 10)
             Spacer()
 
             Button("Get Started", action: onGetStarted)
@@ -158,4 +233,6 @@ struct OnboardingButtonStyle: ButtonStyle {
 #Preview {
     OnboardingView(onFinish: {})
         .environment(PermissionsModel())
+        .environment(AppNavigation())
+        .environment(SpeechModelManager(engines: [PreviewTranscriptionEngine()]))
 }

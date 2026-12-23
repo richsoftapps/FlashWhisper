@@ -33,6 +33,7 @@ struct HomeView: View {
                 RecordingDetail(recording: opened) {
                     self.opened = nil
                 }
+                .environment(\.recordingSearchTerm, search)
             } else {
                 list
             }

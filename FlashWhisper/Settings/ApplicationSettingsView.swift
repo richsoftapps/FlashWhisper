@@ -10,6 +10,8 @@ import SwiftUI
 /// where it shows.
 struct ApplicationSettingsView: View {
     @Environment(RecordingCleaner.self) private var cleaner
+    @AppStorage(SettingsKey.dictationStorage) private var storage = DictationStorage.audioAndText
+    @AppStorage(SettingsKey.discardMeetingAudio) private var discardMeetingAudio = false
     @AppStorage(SettingsKey.errorLogging) private var logsErrors = false
     @AppStorage(SettingsKey.recordingRetention) private var retention = RecordingRetention.forever
     @AppStorage(SettingsKey.showInDock) private var showsInDock = SettingsDefault.showInDock
@@ -50,6 +52,18 @@ struct ApplicationSettingsView: View {
             }
 
             SettingsSection(title: "Storage") {
+                SettingsRow(title: "New dictations", detail: "No history also disables Paste Last. Existing entries are unchanged.") {
+                    Picker("New dictations", selection: $storage) {
+                        Text("Text and audio").tag(DictationStorage.audioAndText)
+                        Text("Text only").tag(DictationStorage.textOnly)
+                        Text("No history").tag(DictationStorage.off)
+                    }.labelsHidden().fixedSize()
+                }
+                SettingsToggle(
+                    title: "Delete new meeting audio after processing",
+                    detail: "Keep the transcript and bookmarks. Audio is deleted after transcription and the speaker analysis attempt. Playback and retranscription will be unavailable.",
+                    isOn: $discardMeetingAudio
+                )
                 SettingsRow(
                     title: "Keep recordings for",
                     help: "How long the audio of dictations and meetings stays on this Mac. Older audio is deleted; the text stays in your history. Dictations without speech are deleted after 7 days. Files you imported are not touched."
@@ -63,6 +77,8 @@ struct ApplicationSettingsView: View {
                     .fixedSize()
                 }
             }
+
+            WatchFolderSettings()
 
             SettingsSection(title: "Troubleshooting") {
                 SettingsRow(

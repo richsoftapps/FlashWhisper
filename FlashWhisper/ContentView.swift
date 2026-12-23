@@ -84,7 +84,7 @@ struct ContentView: View {
             SettingsView(initialPane: pane)
         }
         .task {
-            dictation.startMonitoring()
+            if permissions.status(of: .accessibility) == .granted { dictation.startMonitoring() }
             // Load the model now, so the first dictation does not wait for it.
             speechModels.preloadSelectedModel()
             // What a quit or a crash left unfinished is not lost.
@@ -110,7 +110,7 @@ struct ContentView: View {
             permissions.appDidBecomeActive()
             // Events from other apps only start arriving once Accessibility
             // access is granted, which happens while the app is in the background.
-            if dictation.phase == .idle {
+            if dictation.phase == .idle, permissions.status(of: .accessibility) == .granted {
                 dictation.startMonitoring()
             }
         }

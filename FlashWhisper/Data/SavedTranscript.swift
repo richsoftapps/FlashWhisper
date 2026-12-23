@@ -11,6 +11,7 @@ import SwiftData
 protocol SavedTranscript: SpeakerRecording {
     var title: String { get set }
     var recordedAt: Date { get }
+    var bookmarksData: Data? { get set }
     var duration: TimeInterval { get }
     var audioFileName: String { get }
     var transcript: String { get set }
@@ -23,6 +24,8 @@ protocol SavedTranscript: SpeakerRecording {
 
 extension SavedTranscript {
     var existingAudioURL: URL? {
+        // Observe completion of an opt-in deletion even though the meeting keeps its file name.
+        _ = (self as? ImportedFile)?.discardAudioAfterProcessing
         guard let url = speakerAudioURL, FileManager.default.fileExists(atPath: url.path(percentEncoded: false)) else {
             return nil
         }

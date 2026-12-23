@@ -50,6 +50,10 @@ final class FileImportController {
         /// For a recorded meeting, when the microphone was the one talking
         /// (`MeetingMixer.Mix.speaking`). `nil` for an imported file.
         fileprivate var meetingSpeaking: Data?
+        fileprivate var bookmarks: [TranscriptBookmark] = []
+        fileprivate var discardAudio = false
+        fileprivate var watchID: UUID?
+        fileprivate var onFinish: (() -> Void)?
         /// The folder `MeetingRecorder` made for a recording, which is removed
         /// once the transcript is saved. `nil` for an imported file.
         fileprivate var recordingFolder: URL?
@@ -154,6 +158,13 @@ final class FileImportController {
         }
     }
 
+    let watcher = WatchFolder()
+    var canTranscribe: Bool { speechModels.selectedModel != nil }
+
+    func waitForSpeakers(_ recording: any SavedTranscript) async {
+        await speakers.waitForResult(recording)
+    }
+
     private var queue = JobQueue()
 
     /// Files still being worked on, and files that failed, oldest first.
@@ -179,12 +190,15 @@ final class FileImportController {
         self.speechModels = speechModels
         self.speakers = speakers
         self.modelContainer = modelContainer
+        watcher.start(importer: self)
     }
 
     /// Queues files for transcription.
-    func enqueue(_ urls: [URL]) {
+    func enqueue(_ urls: [URL], watchID: UUID? = nil, onFinish: (() -> Void)? = nil) {
         for url in urls {
             let job = Job(url: url)
+            job.watchID = watchID
+            job.onFinish = onFinish
             job.language = UserDefaults.standard.spokenLanguage
             job.isSecurityScoped = url.startAccessingSecurityScopedResource()
             let type = UTType(filenameExtension: url.pathExtension)
@@ -200,10 +214,14 @@ final class FileImportController {
     /// the folder it is in is removed once the transcript is saved.
     /// - Returns: The id of its job, which the saved file keeps as `importID`.
     @discardableResult
-    func enqueueMeeting(audio url: URL, title: String, speaking: Data) -> Job.ID {
+    func enqueueMeeting(
+        audio url: URL, title: String, speaking: Data, bookmarks: [TranscriptBookmark] = [], discardAudio: Bool = false
+    ) -> Job.ID {
         let job = Job(url: url, title: title)
         job.language = UserDefaults.standard.spokenLanguage
         job.meetingSpeaking = speaking
+        job.bookmarks = bookmarks
+        job.discardAudio = discardAudio
         job.recordingFolder = url.deletingLastPathComponent()
         queue.append(job)
         startWorkerIfNeeded()
@@ -261,6 +279,7 @@ final class FileImportController {
     /// Cancels a waiting or running job, or dismisses a failed one.
     func remove(_ id: Job.ID) {
         guard let job = queue.remove(id) else { return }
+        job.onFinish?()
         if transcription?.jobID == id {
             transcription?.task.cancel()
         }
@@ -402,9 +421,9 @@ final class FileImportController {
                 return
             }
 
-            var text = replacer.apply(to: transcript.text)
-                .trimmingCharacters(in: .whitespacesAndNewlines)
-            var segments = replacer.timedSegments(of: transcript, offset: offset)
+            let corrected = replacer.apply(to: transcript, offset: offset)
+            var text = corrected.text
+            var segments = corrected.segments
             if let kept {
                 // Added to what was transcribed before the pause.
                 text = Self.joined([kept.transcript, text])
@@ -437,6 +456,8 @@ final class FileImportController {
                 let imported = ImportedFile(
                     importID: job.id, title: job.title, duration: audioSeconds, audioFileName: storedName
                 )
+                imported.bookmarks = job.bookmarks
+                imported.discardAudioAfterProcessing = job.discardAudio
                 context.insert(imported)
                 file = imported
             }
@@ -444,6 +465,10 @@ final class FileImportController {
             // unrelated changes in the shared context.
             let previous = (file.transcript, file.segments, file.speakerNames, file.transcriptionModelNames,
                             file.transcriptionSeconds, file.pausedAt, file.pausedLanguage)
+            let imported = file as? ImportedFile
+            let previousWatchID = imported?.pendingWatchID
+            let watchID = job.watchID ?? previousWatchID
+            imported?.pendingWatchID = pausedAt == nil ? nil : watchID
             file.transcript = text
             file.segments = segments
             file.speakerNames = [:]
@@ -457,6 +482,7 @@ final class FileImportController {
                 if job.replacement == nil {
                     context.delete(file)
                 } else {
+                    imported?.pendingWatchID = previousWatchID
                     (file.transcript, file.segments, file.speakerNames, file.transcriptionModelNames,
                      file.transcriptionSeconds, file.pausedAt, file.pausedLanguage) = previous
                 }
@@ -472,6 +498,7 @@ final class FileImportController {
                 } else {
                     speakers.analyzeIfEnabled(file)
                 }
+                if let watchID { watcher.export(file, id: watchID) }
             }
             if let folder = job.recordingFolder {
                 // Kept now, with its transcript: the recording has done its job.

@@ -28,6 +28,19 @@ struct MeetingLiveView: View {
                 }
                 Spacer()
                 BarGroup {
+                    Button { meetings.bookmark() } label: {
+                        Label("Bookmark (\(meetings.bookmarks.count))", systemImage: "bookmark")
+                    }
+                    .keyboardShortcut("b", modifiers: .command)
+                    .barTip("Bookmark this moment", keys: "⌘B")
+                    Menu {
+                        Button("Decision") { meetings.bookmark(.decision) }
+                        Button("Action item") { meetings.bookmark(.action) }
+                    } label: { Image(systemName: "chevron.down") }
+                    .help("Mark a decision or action")
+                }
+                .disabled(!meetings.isRecording || meetings.isPaused)
+                BarGroup {
                     Button("Discard…", role: .destructive) { confirmsDiscard = true }
                         .disabled(!meetings.isRecording)
                         .barTip("Discard…", detail: "Ends the recording and deletes it.")

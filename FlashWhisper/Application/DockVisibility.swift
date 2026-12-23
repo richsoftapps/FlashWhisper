@@ -51,6 +51,7 @@ struct MenuBarContent: View {
     @Environment(VoiceRecordingController.self) private var voiceRecording
     @Environment(MeetingController.self) private var meetings
     @AppStorage(SettingsKey.dictationLanguage) private var language = ""
+    @AppStorage(SettingsKey.dictationStorage) private var storage = DictationStorage.audioAndText
     @Query(Self.recent) private var recentDictations: [Dictation]
 
     private static var recent: FetchDescriptor<Dictation> {
@@ -86,7 +87,7 @@ struct MenuBarContent: View {
             .disabled(meetings.phase != .idle && meetings.phase != .recording)
             Divider()
             Button("Paste Last Dictation") { pasteLast() }
-                .disabled(recentDictations.isEmpty || dictation.phase != .idle)
+                .disabled(storage == .off || recentDictations.isEmpty || dictation.phase != .idle)
             Menu("Copy Recent Dictation") {
                 ForEach(recentDictations) { recent in
                     Button { copy(recent.text) } label: {
@@ -94,7 +95,7 @@ struct MenuBarContent: View {
                     }
                 }
             }
-            .disabled(recentDictations.isEmpty)
+            .disabled(storage == .off || recentDictations.isEmpty)
             Divider()
             MicrophoneOptions()
             let installed = speechModels.installedModels

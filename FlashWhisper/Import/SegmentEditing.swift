@@ -66,7 +66,10 @@ extension SavedTranscript {
         self.segments = segments
         // A split alone leaves the words as they were. A correction has to
         // reach the full text too, which is kept apart from the segments.
-        if text.filter({ !$0.isWhitespace }) != before.filter({ !$0.isWhitespace }) {
+        let lines = text.components(separatedBy: .newlines)
+        let splitOnly = lines.count > 1 && (lines.joined() == before ||
+            lines.map { $0.trimmingCharacters(in: .whitespaces) }.joined(separator: separator) == before)
+        if !splitOnly, text != before {
             transcript = segments.map(\.text).joined(separator: separator)
         }
     }

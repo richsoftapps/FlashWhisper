@@ -50,6 +50,7 @@ final class DictationController {
     @ObservationIgnored private var transcription: (id: UUID, task: Task<Void, Never>)?
     @ObservationIgnored private let overlay = RecordingOverlay()
     @ObservationIgnored private let soundControl = RecordingSoundControl()
+    @ObservationIgnored private var storage = DictationStorage.audioAndText
     /// The app that was in front when the current recording started.
     @ObservationIgnored private var targetApp: NSRunningApplication?
     /// The microphone of the current recording, and when it started.
@@ -127,6 +128,7 @@ final class DictationController {
             return
         }
         targetApp = NSWorkspace.shared.frontmostApplication
+        storage = .current
         microphoneName = microphone.flatMap(AudioDevices.name(of:)) ?? String(localized: "the microphone")
         startTime = .now
         levels = Array(repeating: 0, count: Self.levelCount)
@@ -168,15 +170,14 @@ final class DictationController {
         setPhase(.transcribing)
         let previous = transcription?.task
         let id = UUID()
-        let task = Task { [targetApp, microphoneName] in
+        let profile = DictationProfile.current(for: targetApp?.bundleIdentifier)
+        let options = profile.options(defaultLanguage: UserDefaults.standard.spokenLanguage)
+        let task = Task { [targetApp, microphoneName, storage] in
             await previous?.value
             var unheard: UnheardDictation?
             var isLeftOut = false
             do {
                 let replacer = modelContainer.mainContext.vocabularyReplacer()
-                let options = TranscriptionOptions(
-                    language: UserDefaults.standard.spokenLanguage, detectsUnsupportedLanguage: true
-                )
                 var modelName: String?
                 let transcript = try await speechModels.transcribe(
                     .samples(recording.samples, sampleRate: recording.sampleRate), options: options,
@@ -185,16 +186,16 @@ final class DictationController {
                 // A subsequent press may already belong to a different app.
                 // Keep this result in history without typing into that app.
                 let inTarget = targetApp == NSWorkspace.shared.frontmostApplication
-                let preceding = inTarget && Self.autocapitalizes ? Autocapitalization.textBeforeCursor() : nil
-                let replaced = replacer.apply(to: transcript.text)
-                    .trimmingCharacters(in: .whitespacesAndNewlines)
-                let text = Autocapitalization.apply(to: replaced, after: preceding)
+                let preceding = inTarget && Self.autocapitalizes && profile.style != .code
+                    ? Autocapitalization.textBeforeCursor() : nil
+                let corrected = profile.format(replacer.apply(to: transcript), after: preceding)
+                let text = corrected.text
                 if text.isEmpty {
                     unheard = UnheardDictation(
                         samples: recording.samples, heldTime: heldTime, microphone: microphoneName
                     )
                 }
-                isLeftOut = !inTarget && !text.isEmpty
+                isLeftOut = !inTarget && !text.isEmpty && storage.keepsText
                 if inTarget, !text.isEmpty {
                     let isInserted = TextInserter.insert(text)
                     if transcription?.id == id, phase != .recording {
@@ -213,16 +214,12 @@ final class DictationController {
                 // is kept for a while too: if the words were missed, this is
                 // the only copy. One of silence or a slip of the finger is not.
                 let isWorthKeeping = !text.isEmpty || unheard?.reason == .noSpeech
-                let audioFileName = isWorthKeeping
+                let audioFileName = storage.keepsAudio && isWorthKeeping
                     ? try? await DictationAudioStore.store(recording.samples, sampleRate: recording.sampleRate) : nil
-                var segments = replacer.timedSegments(of: transcript)
-                if !segments.isEmpty {
-                    segments[0].text = Autocapitalization.apply(to: segments[0].text, after: preceding)
-                }
                 // Text is saved even if its recording could not be written.
-                if !text.isEmpty || audioFileName != nil {
+                if storage.keepsText, !text.isEmpty || audioFileName != nil {
                     try save(
-                        text, segments: segments, modelName: modelName, targetApp: targetApp,
+                        text, segments: corrected.segments, modelName: modelName, targetApp: targetApp,
                         duration: recording.duration, audioFileName: audioFileName ?? "",
                         waveform: audioFileName == nil ? nil : DictationAudioStore.waveform(of: recording.samples)
                     )
@@ -249,7 +246,7 @@ final class DictationController {
     /// Types the last dictation again, where the cursor is now.
     func pasteLast() {
         // One that is under way is about to be the last.
-        guard phase == .idle, let last = lastText() else {
+        guard DictationStorage.current != .off, phase == .idle, let last = lastText() else {
             NSSound.beep()
             return
         }

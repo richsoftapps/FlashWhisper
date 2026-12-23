@@ -5,11 +5,16 @@
 
 import SwiftUI
 
-/// Onboarding step: practice the push-to-talk shortcut three times, or choose another.
-/// Nothing is recorded.
+/// Practice locally. No audio or text leaves this view or goes into history.
 struct ShortcutTestView: View {
     var onContinue: () -> Void
 
+    @Environment(SpeechModelManager.self) private var models
+    @State private var recorder = MicrophoneRecorder()
+    @State private var listening = false
+    @State private var testTask: Task<Void, Never>?
+    @State private var sample = ""
+    @State private var problem: String?
     @State private var store = ShortcutStore.shared
     @State private var capture = ShortcutCapture()
     @State private var press = ShortcutPress()
@@ -22,14 +27,14 @@ struct ShortcutTestView: View {
 
     var body: some View {
         OnboardingTestPage(
-            title: Text("Test your shortcut"), instruction: instruction,
+            title: Text("Try dictation"), instruction: instruction,
             waiting: waiting, skipTitle: "Skip shortcut test",
-            isDone: press.isComplete && !isCapturing, onContinue: onContinue
+            isDone: !sample.isEmpty && !isCapturing && !listening && testTask == nil, onContinue: onContinue
         ) {
             progress
                 .padding(.bottom, 16)
             KeyboardView(
-                shortcut: shortcut, isPressed: press.isDown, isInviting: !press.isComplete && !isCapturing
+                shortcut: shortcut, isPressed: press.isDown, isInviting: sample.isEmpty && !isCapturing
             )
 
             VStack(spacing: 10) {
@@ -52,8 +57,15 @@ struct ShortcutTestView: View {
             .frame(height: 74, alignment: .top)
             .padding(.top, 14)
         }
-        .onAppear { press.watch(store) }
+        .onAppear {
+            press.watch(store)
+            models.preloadSelectedModel()
+        }
+        .onChange(of: press.isDown) { _, down in
+            if down { startTrial() } else { endTrial() }
+        }
         .onDisappear {
+            cancelTrial()
             press.stop()
             stopCapturing()
         }
@@ -73,6 +85,7 @@ struct ShortcutTestView: View {
         }
         .onReceive(NotificationCenter.default.publisher(for: NSApplication.didResignActiveNotification)) { _ in
             // The key coming back up goes to the other app.
+            cancelTrial()
             press.release()
             stopCapturing()
         }
@@ -84,31 +97,64 @@ struct ShortcutTestView: View {
 
     private var instruction: Text {
         guard let shortcut else { return Text("Choose a shortcut to hold while you dictate.") }
-        return Text("Hold \(shortcut.label) until you see “Release”, then let go.\nDo this \(ShortcutPress.requiredCount) times. Nothing is recorded.")
+        return Text("Hold \(shortcut.label), say a sentence and release.\nThis test is not saved.")
     }
 
     private var waiting: Text {
-        guard let shortcut, !isCapturing else { return Text("Waiting for a shortcut…") }
-        if press.canRelease { return Text("Release \(shortcut.label)") }
-        if press.isDown { return Text("Keep holding \(shortcut.label)…") }
-        if press.wasTooShort { return Text("Too quick. Hold \(shortcut.label) a little longer.") }
-        return press.count == 0 ? Text("Press and hold \(shortcut.label)") : Text("Hold \(shortcut.label) again")
+        if testTask != nil { return Text("Transcribing…") }
+        if listening { return Text("Listening… Release when done.") }
+        if let shortcut { return Text("Press and hold \(shortcut.label)") }
+        return Text("Choose a shortcut")
     }
 
     private var progress: some View {
-        HStack(spacing: 8) {
-            ForEach(0..<ShortcutPress.requiredCount, id: \.self) { index in
-                Capsule()
-                    .fill(index < press.count ? Color.mint : .white.opacity(0.16))
-                    .frame(width: 34, height: 5)
-            }
-            Text("\(press.count) / \(ShortcutPress.requiredCount)")
-                .font(.system(size: 13, weight: .semibold).monospacedDigit())
-                .padding(.leading, 4)
+        Text(verbatim: problem ?? sample)
+            .foregroundStyle(problem == nil ? Color.mint : .orange)
+            .lineLimit(2).frame(height: 36)
+    }
+
+    private func startTrial() {
+        guard testTask == nil, !listening, MicrophoneAccess.isGranted else { return }
+        sample = ""
+        problem = nil
+        do {
+            let uid = UserDefaults.standard.string(forKey: SettingsKey.microphoneUID) ?? ""
+            try recorder.start(device: AudioDevices.device(withUID: uid) ?? AudioDevices.defaultDevice(.input))
+            listening = true
+        } catch {
+            problem = error.localizedDescription
         }
-        .accessibilityElement()
-        .accessibilityLabel("Shortcut test")
-        .accessibilityValue("\(press.count) of \(ShortcutPress.requiredCount) completed")
+    }
+
+    private func cancelTrial() {
+        if listening { _ = recorder.stop() }
+        listening = false
+        testTask?.cancel()
+        testTask = nil
+    }
+
+    private func endTrial() {
+        guard listening else { return }
+        listening = false
+        let recording = recorder.stop()
+        guard !press.wasTooShort, !recording.samples.isEmpty, recording.sampleRate > 0 else {
+            problem = String(localized: "Hold the shortcut a little longer.")
+            return
+        }
+        testTask = Task {
+            defer { testTask = nil }
+            do {
+                let transcript = try await models.transcribe(
+                    .samples(recording.samples, sampleRate: recording.sampleRate),
+                    options: TranscriptionOptions(language: UserDefaults.standard.spokenLanguage)
+                )
+                guard !Task.isCancelled else { return }
+                sample = transcript.text.trimmingCharacters(in: .whitespacesAndNewlines)
+                if sample.isEmpty { problem = String(localized: "No speech detected. Try again.") }
+            } catch {
+                if !Task.isCancelled { problem = error.localizedDescription }
+            }
+        }
     }
 
     /// What there is to know about the shortcut chosen, if anything.
@@ -142,9 +188,6 @@ struct ShortcutTestView: View {
 @Observable
 final class ShortcutPress {
     private(set) var isDown = false
-    static let requiredCount = 3
-    private(set) var count = 0
-    var isComplete: Bool { count == Self.requiredCount }
     private(set) var canRelease = false
     /// It was let go of too soon the last time.
     private(set) var wasTooShort = false
@@ -174,7 +217,6 @@ final class ShortcutPress {
     /// Forgets what was pressed, for another shortcut.
     func reset() {
         release()
-        count = 0
         wasTooShort = false
     }
 
@@ -225,7 +267,7 @@ final class ShortcutPress {
     }
 
     private func down() {
-        guard !isDown, !isComplete else { return }
+        guard !isDown else { return }
         wasTooShort = false
         isDown = true
         holding = Task { [weak self] in
@@ -239,11 +281,7 @@ final class ShortcutPress {
         guard isDown else { return }
         let valid = canRelease
         release()
-        if valid {
-            count += 1
-        } else {
-            wasTooShort = true
-        }
+        wasTooShort = !valid
     }
 }
 
@@ -252,6 +290,7 @@ final class ShortcutPress {
         OnboardingBackground()
         ShortcutTestView(onContinue: {})
     }
+    .environment(SpeechModelManager(engines: [PreviewTranscriptionEngine(installed: ["preview/large"])]))
     .frame(width: 520, height: 660)
     .preferredColorScheme(.dark)
 }

@@ -8,6 +8,17 @@ import Observation
 import SwiftUI
 import SwiftData
 
+extension ImportedFile {
+    /// Only a new meeting explicitly marked for deletion can take this path.
+    func discardProcessedAudio() {
+        guard modelContext != nil, !isDeleted, isMeeting, discardAudioAfterProcessing, pausedAt == nil else { return }
+        ImportedAudioStore.delete(fileNamed: audioFileName)
+        guard existingAudioURL == nil else { return }
+        discardAudioAfterProcessing = false
+        try? modelContext?.save()
+    }
+}
+
 /// How long the audio of dictations and meetings is kept.
 enum RecordingRetention: String, CaseIterable, Identifiable {
     case forever
@@ -81,10 +92,21 @@ final class RecordingCleaner {
         guard schedule == nil else { return }
         schedule = Task { [weak self] in
             while !Task.isCancelled {
+                self?.removeProcessedAudio()
                 self?.sweep()
                 self?.deleteDictationsWithoutText()
                 try? await Task.sleep(for: Self.interval)
             }
+        }
+    }
+
+    /// Also handles an app quit during speaker analysis, and retries file removal errors.
+    private func removeProcessedAudio() {
+        let pending = FetchDescriptor<ImportedFile>(predicate: #Predicate { $0.discardAudioAfterProcessing })
+        let busy = busyRecordings
+        for file in (try? modelContainer.mainContext.fetch(pending)) ?? [] {
+            guard !busy.contains(file.persistentModelID), speakers.phase(for: file)?.isRunning != true else { continue }
+            file.discardProcessedAudio()
         }
     }
 

@@ -151,7 +151,7 @@ private actor CohereTranscriber: Transcriber {
         let samples = try audio.modelSamples()
         let seconds = Double(samples.count) / AudioSource.modelSampleRate
         let language = try resolvedLanguage(options.language, audioSeconds: seconds)
-        let mode: CohereAsrConfig.TranscriptMode = model.cohereTranscriptMode == .clean ? .clean : .verbatim
+        let mode: CohereAsrConfig.TranscriptMode = (options.cleanSpeech.map { $0 ? CohereTranscriptMode.clean : .verbatim } ?? model.cohereTranscriptMode) == .clean ? .clean : .verbatim
         onProgress(TranscriptionUpdate(fraction: 0, text: ""))
 
         // The model takes one window at a time and reports nothing while it

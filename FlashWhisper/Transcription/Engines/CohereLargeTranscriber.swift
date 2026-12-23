@@ -88,7 +88,7 @@ private actor CohereLargeTranscriber: Transcriber {
         let samples = try audio.modelSamples()
         let seconds = Double(samples.count) / AudioSource.modelSampleRate
         let language = try resolvedLanguage(options.language, audioSeconds: seconds)
-        let mode = model.cohereTranscriptMode
+        let mode = (options.cleanSpeech.map { $0 ? CohereTranscriptMode.clean : .verbatim } ?? model.cohereTranscriptMode)
         onProgress(TranscriptionUpdate(fraction: 0, text: ""))
 
         // Windows go through the decoder four at a time, cut as they were

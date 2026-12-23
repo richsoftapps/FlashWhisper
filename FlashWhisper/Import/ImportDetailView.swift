@@ -193,7 +193,8 @@ struct TranscriptDetailView: View {
                 .disabled(recording.existingAudioURL == nil)
             }
         }
-        .task(id: recording.audioFileName) {
+        .task(id: recording.existingAudioURL) {
+            player.unload()
             waveform = []
             guard let url = recording.existingAudioURL else {
                 player.unload()

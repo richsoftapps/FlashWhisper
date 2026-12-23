@@ -41,6 +41,8 @@ struct DictationSettingsView: View {
                 )
             }
 
+            DictationProfilesView()
+
             SettingsSection(title: "Speakers") {
                 SettingsToggle(
                     title: "Identify speakers automatically",

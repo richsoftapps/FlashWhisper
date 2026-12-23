@@ -6,13 +6,16 @@
 import SwiftUI
 
 struct PermissionsView: View {
+    var forMeeting = false
     var onContinue: () -> Void
+    private var requested: [AppPermission] { forMeeting ? [.microphone, .systemAudio] : [.microphone, .accessibility] }
+    private var ready: Bool { requested.allSatisfy { $0.isOptional || model.status(of: $0) == .granted } }
 
     @Environment(PermissionsModel.self) private var model
 
     /// Highlight one action at a time. System audio is always optional.
     private var nextPermission: AppPermission? {
-        AppPermission.allCases.first { !$0.isOptional && model.action(for: $0) != nil }
+        requested.first { !$0.isOptional && model.action(for: $0) != nil }
     }
 
     var body: some View {
@@ -23,10 +26,10 @@ struct PermissionsView: View {
                 .accessibilityHidden(true)
                 .padding(.bottom, 12)
 
-            Text("Set up dictation")
+            Text(forMeeting ? "Set up meetings" : "Set up dictation")
                 .font(.system(size: 26, weight: .semibold))
                 .accessibilityAddTraits(.isHeader)
-            Text("Allow microphone and Accessibility access to type with your voice in any app.")
+            Text(forMeeting ? "Allow the microphone for your voice and system audio to include other people on the call." : "Allow microphone and Accessibility access to type with your voice in any app.")
                 .font(.system(size: 14))
                 .foregroundStyle(.white.opacity(0.7))
                 .multilineTextAlignment(.center)
@@ -37,8 +40,8 @@ struct PermissionsView: View {
                 .padding(.bottom, 28)
 
             VStack(spacing: 0) {
-                ForEach(AppPermission.onboarding) { permission in
-                    if permission != AppPermission.onboarding.first {
+                ForEach(requested) { permission in
+                    if permission != requested.first {
                         Divider().padding(.leading, 54)
                     }
                     PermissionRow(permission: permission, isNext: permission == nextPermission)
@@ -53,9 +56,9 @@ struct PermissionsView: View {
                 Text("Continue")
                     .frame(maxWidth: .infinity)
             }
-            .buttonStyle(OnboardingButtonStyle(isPrimary: model.requiredPermissionsGranted, isLarge: true))
+            .buttonStyle(OnboardingButtonStyle(isPrimary: ready, isLarge: true))
             .keyboardShortcut(.defaultAction)
-            .disabled(!model.requiredPermissionsGranted)
+            .disabled(!ready)
             .padding(.top, 24)
         }
         .foregroundStyle(.white)
