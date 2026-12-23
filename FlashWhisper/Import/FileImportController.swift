@@ -21,6 +21,7 @@ final class FileImportController {
             case transcribing
             /// Asked to pause; the model is stopping.
             case pausing
+            case review(TranscriptCandidate)
             case failed(String)
         }
 
@@ -34,6 +35,8 @@ final class FileImportController {
         /// that does not know it is an error. Otherwise it is the app-wide
         /// choice, and such a model detects the language.
         fileprivate(set) var requiresLanguage = false
+        fileprivate(set) var pinnedModelID: SpeechModel.ID?
+        fileprivate(set) var needsReview = false
         /// When set, use this recording's audio and replace only its transcript.
         let replacement: (any SavedTranscript)?
         /// Seconds of the audio that are already transcribed and kept, when
@@ -159,6 +162,7 @@ final class FileImportController {
     }
 
     let watcher = WatchFolder()
+    var emptyMeetingWarnings: [String] = []
     var canTranscribe: Bool { speechModels.selectedModel != nil }
 
     func waitForSpeakers(_ recording: any SavedTranscript) async {
@@ -245,8 +249,9 @@ final class FileImportController {
 
     /// A replacement stays in the queue across navigation. Its original
     /// recording and transcript remain on disk until the new result is saved.
-    func retranscribe(_ recording: any SavedTranscript, language: String?) {
-        enqueueReplacement(recording, language: language, startOffset: 0)
+    func retranscribe(_ recording: any SavedTranscript, language: String?, modelID: SpeechModel.ID? = nil) {
+        guard let id = modelID ?? speechModels.selectedModelID else { return }
+        enqueueReplacement(recording, language: language, startOffset: 0, reviewWith: id)
     }
 
     func resume(_ recording: any SavedTranscript) {
@@ -254,14 +259,17 @@ final class FileImportController {
         enqueueReplacement(recording, language: recording.pausedLanguage, startOffset: pausedAt)
     }
 
-    private func enqueueReplacement(_ recording: any SavedTranscript, language: String?, startOffset: TimeInterval) {
+    private func enqueueReplacement(_ recording: any SavedTranscript, language: String?, startOffset: TimeInterval,
+                                    reviewWith modelID: SpeechModel.ID? = nil) {
         guard job(for: recording) == nil, let url = recording.existingAudioURL else { return }
         let id = (recording as? ImportedFile)?.stableID ?? UUID()
         guard queue[id] == nil else { return }
-        speakers.cancel(recording)
+        if modelID == nil { speakers.cancel(recording) }
         let job = Job(id: id, url: url, title: recording.title, replacement: recording)
         job.language = language
         job.requiresLanguage = true
+        job.pinnedModelID = modelID
+        job.needsReview = modelID != nil
         job.startOffset = startOffset
         queue.append(job)
         startWorkerIfNeeded()
@@ -353,7 +361,8 @@ final class FileImportController {
             // While the samples are here: the file's page draws its
             // waveform at once instead of decoding the audio again.
             // Dictations already store a waveform with the history entry.
-            if !(job.replacement is Dictation) {
+            let deletingAudio = job.discardAudio || (job.replacement as? ImportedFile)?.discardAudioAfterProcessing == true
+            if !(job.replacement is Dictation), !deletingAudio {
                 Task.detached(priority: .utility) {
                     ImportedAudioStore.keepWaveform(of: samples, forAudioAt: audioURL)
                 }
@@ -375,28 +384,34 @@ final class FileImportController {
             // count towards the speed.
             var started: ContinuousClock.Instant?
             let task = Task { [weak self, speechModels] in
-                try await speechModels.transcribe(
-                    .samples(remainingSamples, sampleRate: AudioSource.modelSampleRate),
-                    options: TranscriptionOptions(
-                        language: job.language, detectsUnsupportedLanguage: !job.requiresLanguage
-                    ),
-                    onModel: { model in
-                        guard self?.queue[job.id] === job else { return }
-                        job.modelName = model.name
-                    }
-                ) { [weak self] update in
-                    progress.record(update)
-                    let now = clock.now
-                    Task { @MainActor [weak self] in
-                        let start = started ?? now
-                        started = start
-                        self?.report(
-                            update, elapsed: (now - start).seconds, audioSeconds: remainingSeconds,
-                            doneBefore: audioSeconds > 0 ? offset / audioSeconds : 0, textBefore: keptText,
-                            replacer: replacer, for: job
-                        )
+                func attempt(_ language: String?) async throws -> Transcript {
+                    try await speechModels.transcribe(
+                        .samples(remainingSamples, sampleRate: AudioSource.modelSampleRate),
+                        options: TranscriptionOptions(
+                            language: language, detectsUnsupportedLanguage: !job.requiresLanguage
+                        ),
+                        using: job.pinnedModelID,
+                        onModel: { model in
+                            guard self?.queue[job.id] === job else { return }
+                            job.modelName = model.name
+                        }
+                    ) { [weak self] update in
+                        progress.record(update)
+                        let now = clock.now
+                        Task { @MainActor [weak self] in
+                            let start = started ?? now
+                            started = start
+                            self?.report(
+                                update, elapsed: (now - start).seconds, audioSeconds: remainingSeconds,
+                                doneBefore: audioSeconds > 0 ? offset / audioSeconds : 0, textBefore: keptText,
+                                replacer: replacer, for: job
+                            )
+                        }
                     }
                 }
+                return try await Self.transcribeWithRetry(
+                    ifEmpty: deletingAudio && keptText.isEmpty, language: job.language, attempt: attempt
+                )
             }
             transcription = (job.id, task)
             defer { transcription = nil }
@@ -461,50 +476,17 @@ final class FileImportController {
                 context.insert(imported)
                 file = imported
             }
-            // Restore just this recording on failure, without rolling back
-            // unrelated changes in the shared context.
-            let previous = (file.transcript, file.segments, file.speakerNames, file.transcriptionModelNames,
-                            file.transcriptionSeconds, file.pausedAt, file.pausedLanguage)
-            let imported = file as? ImportedFile
-            let previousWatchID = imported?.pendingWatchID
-            let watchID = job.watchID ?? previousWatchID
-            imported?.pendingWatchID = pausedAt == nil ? nil : watchID
-            file.transcript = text
-            file.segments = segments
-            file.speakerNames = [:]
-            file.transcriptionModelNames = names.isEmpty ? nil : names
-            file.transcriptionSeconds = transcriptionSeconds
-            file.pausedAt = pausedAt
-            file.pausedLanguage = pausedAt == nil ? nil : job.language
-            do {
-                try context.save()
-            } catch {
-                if job.replacement == nil {
-                    context.delete(file)
-                } else {
-                    imported?.pendingWatchID = previousWatchID
-                    (file.transcript, file.segments, file.speakerNames, file.transcriptionModelNames,
-                     file.transcriptionSeconds, file.pausedAt, file.pausedLanguage) = previous
-                }
-                throw error
+            var result = TranscriptCandidate(text: text, segments: segments, models: names,
+                                             seconds: transcriptionSeconds, pausedAt: pausedAt)
+            if job.needsReview {
+                result.inheritSpeakers(from: file.segments)
+                setState(.review(result), of: job)
+                return
             }
-            // Carries on after the import is done; the detail screen shows it.
-            // Not for a paused file: its segments are not all there yet.
-            if pausedAt == nil {
-                if (file as? ImportedFile)?.isMeeting == true {
-                    // A meeting is several people by nature, so it is always
-                    // worked out who said what.
-                    speakers.analyze(file)
-                } else {
-                    speakers.analyzeIfEnabled(file)
-                }
-                if let watchID { watcher.export(file, id: watchID) }
+            try save(result, for: job, to: file)
+            if deletingAudio, pausedAt == nil, text.isEmpty {
+                emptyMeetingWarnings.append(job.title)
             }
-            if let folder = job.recordingFolder {
-                // Kept now, with its transcript: the recording has done its job.
-                MeetingRecorder.discard(folder)
-            }
-            remove(job.id)
         } catch {
             ImportedAudioStore.delete(fileNamed: storedName)
             // Nothing to show for a job the user removed, which is also what
@@ -513,6 +495,81 @@ final class FileImportController {
             ErrorLog.record(error, in: job.isMeeting ? "Meeting transcription" : "Import")
             setState(.failed(error.localizedDescription), of: job)
         }
+    }
+
+    /// Only automatic deletion opts into a second pass. The caller holds the
+    /// decoded samples through both passes. Cancellation must never finalize a job.
+    static func transcribeWithRetry(
+        ifEmpty retry: Bool, language: String?, attempt: (String?) async throws -> Transcript
+    ) async throws -> Transcript {
+        func normalized(_ result: Transcript) -> Transcript {
+            guard result.text.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty else { return result }
+            var result = result
+            result.text = joined(result.segments.map { $0.text.trimmingCharacters(in: .whitespacesAndNewlines) })
+            return result
+        }
+        let first = normalized(try await attempt(language))
+        try Task.checkCancellation()
+        guard retry, first.text.isEmpty else { return first }
+        do {
+            let second = normalized(try await attempt(nil))
+            try Task.checkCancellation()
+            return second
+        } catch {
+            try Task.checkCancellation()
+            // A failed retry follows the same deletion and warning path as an empty one.
+            return first
+        }
+    }
+
+    func adopt(_ job: Job) throws {
+        guard queue[job.id] === job, case .review(let result) = job.state, let file = job.replacement,
+              file.modelContext != nil, !file.isDeleted else { return }
+        speakers.cancel(file)
+        try save(result, for: job, to: file)
+    }
+
+    private func save(_ result: TranscriptCandidate, for job: Job, to file: any SavedTranscript) throws {
+        let context = modelContainer.mainContext
+        let previous = (file.transcript, file.segments, file.speakerNames, file.transcriptionModelNames,
+                        file.transcriptionSeconds, file.pausedAt, file.pausedLanguage, file.bookmarksData)
+        let imported = file as? ImportedFile
+        let previousWatchID = imported?.pendingWatchID
+        let watchID = job.watchID ?? previousWatchID
+        imported?.pendingWatchID = result.pausedAt == nil ? nil : watchID
+        file.transcript = result.text
+        file.segments = result.segments
+        if job.needsReview { file.noteReviews = [] }
+        else { file.speakerNames = [:] }
+        file.transcriptionModelNames = result.models.isEmpty ? nil : result.models
+        file.transcriptionSeconds = result.seconds
+        file.pausedAt = result.pausedAt
+        file.pausedLanguage = result.pausedAt == nil ? nil : job.language
+        do {
+            try context.save()
+        } catch {
+            if job.replacement == nil {
+                context.delete(file)
+            } else {
+                imported?.pendingWatchID = previousWatchID
+                (file.transcript, file.segments, file.speakerNames, file.transcriptionModelNames,
+                 file.transcriptionSeconds, file.pausedAt, file.pausedLanguage, file.bookmarksData) = previous
+            }
+            throw error
+        }
+        if result.pausedAt == nil {
+            if job.needsReview && (!file.speakerNames.isEmpty || result.segments.contains { $0.speaker != nil }) {
+                // A second diarization would overwrite the speaker edits we just transferred.
+                imported?.discardProcessedAudio()
+            } else if imported?.isMeeting == true {
+                speakers.analyze(file)
+            } else {
+                speakers.analyzeIfEnabled(file)
+            }
+            if let watchID { watcher.export(file, id: watchID) }
+        }
+        if let folder = job.recordingFolder { MeetingRecorder.discard(folder) }
+        remove(job.id)
     }
 
     /// Parts of a transcript as one text, with spaces between them unless

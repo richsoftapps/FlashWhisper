@@ -23,7 +23,9 @@ struct ImportJobRow: View {
             Button(action: onOpen) {
                 HStack(alignment: .top, spacing: 12) {
                     Group {
-                        if case .failed = job.state {
+                        if case .review = job.state {
+                            Image(systemName: "rectangle.split.2x1").foregroundStyle(.tint)
+                        } else if case .failed = job.state {
                             Image(systemName: "xmark.octagon.fill").foregroundStyle(.red)
                         } else {
                             ProgressView().controlSize(.small)
@@ -62,7 +64,10 @@ struct ImportJobRow: View {
             }
             .buttonStyle(.plain)
 
-            if case .failed = job.state {
+            if case .review = job.state {
+                Button("Compare", action: onOpen)
+                Button("Keep Original", action: onRemove)
+            } else if case .failed = job.state {
                 Button("Try Again", action: onRetry)
                 Button("Dismiss", action: onRemove)
             } else {
@@ -314,6 +319,7 @@ struct ImportJobStatus: View {
                 } else {
                     Text("Transcribing…")
                 }
+            case .review: Text("New transcript ready to compare")
             case .pausing: Text("Pausing…")
             case .failed(let message): Text(verbatim: message)
             }

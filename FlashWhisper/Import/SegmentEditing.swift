@@ -58,24 +58,28 @@ extension SavedTranscript {
     /// Replaces the segment at `index` with one segment per line of `text`.
     func replaceSegment(at index: Int, with text: String) {
         var segments = segments
-        guard segments.indices.contains(index) else { return }
-        let before = segments[index].text
-        SegmentEditing.replace(
-            segmentAt: index, withLines: text.components(separatedBy: .newlines), in: &segments
-        )
-        self.segments = segments
-        // A split alone leaves the words as they were. A correction has to
-        // reach the full text too, which is kept apart from the segments.
+        let doc = document
+        guard segments.indices.contains(index), let range = doc.anchors[index] else { return }
         let lines = text.components(separatedBy: .newlines)
-        let splitOnly = lines.count > 1 && (lines.joined() == before ||
-            lines.map { $0.trimmingCharacters(in: .whitespaces) }.joined(separator: separator) == before)
-        if !splitOnly, text != before {
-            transcript = segments.map(\.text).joined(separator: separator)
+            .map { $0.trimmingCharacters(in: .whitespaces) }.filter { !$0.isEmpty }
+        guard !lines.isEmpty else { return }
+        let original = String(doc.text[range])
+        let replacement = lines.joined(separator: separator)
+        let splitOnly = lines.count > 1 && lines.joined() == original
+        if !splitOnly, replacement != original {
+            transcript = doc.text.replacingCharacters(in: range, with: replacement)
         }
+        SegmentEditing.replace(segmentAt: index, withLines: lines, in: &segments)
+        self.segments = segments
     }
 
     func mergeSegmentWithPrevious(at index: Int) {
         var segments = segments
+        let doc = document
+        guard let separator = doc.separator(before: index),
+              let left = doc.anchors[index - 1], let right = doc.anchors[index] else { return }
+        segments[index - 1].text = String(doc.text[left])
+        segments[index].text = String(doc.text[right])
         SegmentEditing.mergeWithPrevious(at: index, separator: separator, in: &segments)
         self.segments = segments
     }

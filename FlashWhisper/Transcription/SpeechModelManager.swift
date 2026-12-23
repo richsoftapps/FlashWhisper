@@ -253,12 +253,14 @@ final class SpeechModelManager {
     func transcribe(
         _ audio: AudioSource,
         options: TranscriptionOptions = TranscriptionOptions(),
+        using pinnedModelID: SpeechModel.ID? = nil,
         onModel: (SpeechModel) -> Void = { _ in },
         onProgress: @escaping @Sendable (TranscriptionUpdate) -> Void = { _ in }
     ) async throws -> Transcript {
         while true {
-            guard let selectedModelID else { throw TranscriptionError.noModelSelected }
-            guard let model = selectedModel else { throw TranscriptionError.unknownModel(id: selectedModelID) }
+            try Task.checkCancellation()
+            guard let id = pinnedModelID ?? selectedModelID else { throw TranscriptionError.noModelSelected }
+            guard let model = models.first(where: { $0.id == id }) else { throw TranscriptionError.unknownModel(id: id) }
             // Goes by the model that runs: the selection can change while one loads.
             var options = options
             if options.detectsUnsupportedLanguage, let language = options.language,
@@ -271,13 +273,13 @@ final class SpeechModelManager {
             let transcriber: any Transcriber
             do {
                 transcriber = try await self.transcriber(for: model)
-            } catch is CancellationError where !Task.isCancelled && self.selectedModelID != model.id {
-                // Its load was dropped for a model chosen meanwhile: use that one.
+            } catch is CancellationError where !Task.isCancelled && loaded != nil && loaded?.modelID != model.id {
+                // A newer load took the slot. Let it start before retrying the pinned request.
+                await lastOperation?.value
                 continue
             }
-            // Another model was chosen while this one loaded: the choice is
-            // for what comes next, and this has not started yet.
-            guard self.selectedModelID == model.id, inMemory?.modelID == model.id else { continue }
+            try Task.checkCancellation()
+            guard (pinnedModelID ?? selectedModelID) == model.id, inMemory?.modelID == model.id else { continue }
 
             // From here to the end the model must stay in memory.
             transcriptionCount += 1

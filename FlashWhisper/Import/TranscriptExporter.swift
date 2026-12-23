@@ -60,6 +60,9 @@ enum TranscriptExport: CaseIterable, Identifiable {
         let audioURL = file.existingAudioURL
         let panel = NSSavePanel()
         panel.canCreateDirectories = true
+        if self == .subtitles || self == .webVTT {
+            panel.message = Self.omissionMessage(file.document.omittedSentences) ?? ""
+        }
         let fileExtension = switch self {
         case .text, .textWithSpeakers: "txt"
         case .markdown: "md"
@@ -85,7 +88,7 @@ enum TranscriptExport: CaseIterable, Identifiable {
             case .text:
                 try TranscriptExport.plainText(of: file).write(to: destination, atomically: true, encoding: .utf8)
             case .textWithSpeakers:
-                try TranscriptExport.speakerText(from: file.segments, names: file.speakerNames)
+                try file.document.render(timed: { Self.speakerText(from: $0, names: file.speakerNames) })
                     .write(to: destination, atomically: true, encoding: .utf8)
             case .markdown:
                 try TranscriptExport.markdown(of: file).write(to: destination, atomically: true, encoding: .utf8)
@@ -109,10 +112,14 @@ enum TranscriptExport: CaseIterable, Identifiable {
 
     /// One line per segment, or the whole text for a file without segments.
     static func plainText(of file: any SavedTranscript) -> String {
-        let lines = file.segments
-            .map { $0.text.trimmingCharacters(in: .whitespacesAndNewlines) }
-            .filter { !$0.isEmpty }
-        return lines.isEmpty ? file.transcript : lines.joined(separator: "\n")
+        guard !file.segments.isEmpty else { return file.transcript }
+        return file.document.render(separator: "\n", timed: { $0.map(\.text).joined(separator: "\n") })
+    }
+
+    static func omissionMessage(_ count: Int) -> String? {
+        guard count > 0 else { return nil }
+        if count == 1 { return String(localized: "Subtitles omit one sentence without timing.") }
+        return String(localized: "Subtitles omit \(count) sentences without timing.")
     }
 
     /// Turns under a "[Name] 0:05 ~ 0:12" line each, with a blank line between.
@@ -131,7 +138,8 @@ enum TranscriptExport: CaseIterable, Identifiable {
     static func markdown(of file: any SavedTranscript) -> String {
         let segments = file.segments
         let body = segments.contains { $0.speaker != nil }
-            ? markdownTurns(from: segments, names: file.speakerNames)
+            ? file.document.render(timed: { markdownTurns(from: $0, names: file.speakerNames) },
+                                   untimed: { markdownText($0.components(separatedBy: .newlines)) })
             : markdownText(plainText(of: file).components(separatedBy: .newlines))
         let title = file.title.split(whereSeparator: \.isNewline).joined(separator: " ")
         var details = [file.recordedAt.formatted(date: .long, time: .shortened)]
@@ -234,7 +242,7 @@ enum TranscriptExport: CaseIterable, Identifiable {
 
     // MARK: Pieces
 
-    nonisolated private static func isValidCue(_ segment: Transcript.Segment) -> Bool {
+    nonisolated static func isValidCue(_ segment: Transcript.Segment) -> Bool {
         segment.start.isFinite && segment.end.isFinite && segment.start >= 0 && segment.end > segment.start
             && !segment.text.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty
     }

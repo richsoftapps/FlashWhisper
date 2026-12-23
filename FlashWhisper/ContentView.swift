@@ -61,6 +61,16 @@ struct ContentView: View {
                 }
         }
         .showsBarTips()
+        .alert("No speech found after retrying", isPresented: Binding {
+            !importer.emptyMeetingWarnings.isEmpty
+        } set: { visible in
+            if !visible { importer.emptyMeetingWarnings.removeAll() }
+        }) {
+            Button("OK", role: .cancel) {}
+        } message: {
+            let names = importer.emptyMeetingWarnings.joined(separator: "\n")
+            Text("The transcript is still empty after one retry. Your automatic audio deletion setting applies to these meetings.\n\n\(names)")
+        }
         .overlay {
             if isDropTargeted {
                 RoundedRectangle(cornerRadius: 14)

@@ -21,6 +21,7 @@ struct FlashWhisperChecks {
         check(support.hasPrefix(temp.resolvingSymlinksInPath().path + "/"), "private Application Support directory")
         try migration(at: temp.appendingPathComponent("fixture.store"))
         try corrections()
+        try await benchmarkChecks(in: temp)
         speakers()
         try await failedDownload()
         try profiles()
