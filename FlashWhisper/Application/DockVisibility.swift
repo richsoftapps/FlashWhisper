@@ -4,10 +4,11 @@
 //
 
 import AppKit
+import SwiftData
 import SwiftUI
 
-/// Whether the app has a Dock icon. Without one it lives in the menu bar:
-/// see `MenuBarContent`.
+/// Whether the app has a Dock icon. Without one the menu bar icon is always
+/// there: see `MenuBarContent`.
 enum DockVisibility {
     static var isShown: Bool {
         UserDefaults.standard.object(forKey: SettingsKey.showInDock) as? Bool ?? SettingsDefault.showInDock
@@ -36,9 +37,9 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
     }
 }
 
-/// The menu of the menu bar icon, which is there while the Dock icon is not:
-/// the way back to the window once it is closed, and what the sidebar of the
-/// window chooses, for changing it from within another app.
+/// The menu of the menu bar icon: the way back to the window once it is
+/// closed, and what is wanted from within another app, which is to record, to
+/// get at a recent dictation, and to change what the window's sidebar chooses.
 struct MenuBarContent: View {
     let navigation: AppNavigation
     /// `false` during onboarding, when the main window is not showing yet.
@@ -46,7 +47,19 @@ struct MenuBarContent: View {
 
     @Environment(\.openWindow) private var openWindow
     @Environment(SpeechModelManager.self) private var speechModels
+    @Environment(DictationController.self) private var dictation
+    @Environment(VoiceRecordingController.self) private var voiceRecording
+    @Environment(MeetingController.self) private var meetings
     @AppStorage(SettingsKey.dictationLanguage) private var language = ""
+    @Query(Self.recent) private var recentDictations: [Dictation]
+
+    private static var recent: FetchDescriptor<Dictation> {
+        var newest = FetchDescriptor<Dictation>(
+            predicate: #Predicate { $0.text != "" }, sortBy: [SortDescriptor(\.createdAt, order: .reverse)]
+        )
+        newest.fetchLimit = 5
+        return newest
+    }
 
     var body: some View {
         Button("Open FlashWhisper") { showMainWindow() }
@@ -56,6 +69,32 @@ struct MenuBarContent: View {
         }
         .disabled(!isEnabled)
         if isEnabled {
+            Divider()
+            Button(voiceRecording.isRecording ? "Stop Recording" : "Start Recording") {
+                Task { await voiceRecording.toggle() }
+            }
+            .disabled(voiceRecording.isBusy)
+            Button(meetings.phase == .recording ? "End Meeting" : "Record Meeting") {
+                Task {
+                    if meetings.phase == .recording {
+                        await meetings.stop()
+                    } else {
+                        await meetings.start()
+                    }
+                }
+            }
+            .disabled(meetings.phase != .idle && meetings.phase != .recording)
+            Divider()
+            Button("Paste Last Dictation") { pasteLast() }
+                .disabled(recentDictations.isEmpty || dictation.phase != .idle)
+            Menu("Copy Recent Dictation") {
+                ForEach(recentDictations) { recent in
+                    Button { copy(recent.text) } label: {
+                        Text(verbatim: Self.menuTitle(of: recent.text))
+                    }
+                }
+            }
+            .disabled(recentDictations.isEmpty)
             Divider()
             MicrophoneOptions()
             let installed = speechModels.installedModels
@@ -71,6 +110,25 @@ struct MenuBarContent: View {
         }
         Divider()
         Button("Quit FlashWhisper") { NSApp.terminate(nil) }
+    }
+
+    private func pasteLast() {
+        Task {
+            // Once the menu is gone and the app in front has the keyboard again.
+            try? await Task.sleep(for: .milliseconds(150))
+            dictation.pasteLast()
+        }
+    }
+
+    private func copy(_ text: String) {
+        NSPasteboard.general.clearContents()
+        NSPasteboard.general.setString(text, forType: .string)
+    }
+
+    /// The start of a text, on one line.
+    private static func menuTitle(of text: String) -> String {
+        let line = text.prefix(200).split(whereSeparator: \.isWhitespace).joined(separator: " ")
+        return line.count > 50 ? line.prefix(50).trimmingCharacters(in: .whitespaces) + "…" : line
     }
 
     private func showMainWindow() {

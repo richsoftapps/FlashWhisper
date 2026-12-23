@@ -13,6 +13,8 @@ enum TranscriptExport: CaseIterable, Identifiable {
     case text
     /// The transcript in speaker turns, each under the speaker's name and times.
     case textWithSpeakers
+    /// The title, date and transcript, for a notes app such as Obsidian.
+    case markdown
     /// SubRip subtitles, one cue per segment.
     case subtitles
     /// A copy of the kept audio, in the format it was imported in.
@@ -24,6 +26,7 @@ enum TranscriptExport: CaseIterable, Identifiable {
         switch self {
         case .text: "Text (.txt)"
         case .textWithSpeakers: "Text with Speakers (.txt)"
+        case .markdown: "Markdown (.md)"
         case .subtitles: "Subtitles (.srt)"
         case .audio: "Audio"
         }
@@ -33,6 +36,7 @@ enum TranscriptExport: CaseIterable, Identifiable {
         switch self {
         case .text: "doc.text"
         case .textWithSpeakers: "person.2"
+        case .markdown: "text.document"
         case .subtitles: "captions.bubble"
         case .audio: "waveform"
         }
@@ -41,7 +45,7 @@ enum TranscriptExport: CaseIterable, Identifiable {
     /// Whether the file has what this format is made from.
     func isAvailable(for file: any SavedTranscript) -> Bool {
         switch self {
-        case .text: !file.transcript.isEmpty
+        case .text, .markdown: !file.transcript.isEmpty
         case .textWithSpeakers: file.segments.contains { $0.speaker != nil }
         case .subtitles: file.segments.contains(where: Self.isValidCue)
         case .audio: file.existingAudioURL != nil
@@ -56,6 +60,7 @@ enum TranscriptExport: CaseIterable, Identifiable {
         panel.canCreateDirectories = true
         let fileExtension = switch self {
         case .text, .textWithSpeakers: "txt"
+        case .markdown: "md"
         case .subtitles: "srt"
         case .audio: audioURL?.pathExtension ?? ""
         }
@@ -79,6 +84,8 @@ enum TranscriptExport: CaseIterable, Identifiable {
             case .textWithSpeakers:
                 try TranscriptExport.speakerText(from: file.segments, names: file.speakerNames)
                     .write(to: destination, atomically: true, encoding: .utf8)
+            case .markdown:
+                try TranscriptExport.markdown(of: file).write(to: destination, atomically: true, encoding: .utf8)
             case .subtitles:
                 try TranscriptExport.subtitles(from: file.segments)
                     .write(to: destination, atomically: true, encoding: .utf8)
@@ -107,22 +114,77 @@ enum TranscriptExport: CaseIterable, Identifiable {
 
     /// Turns under a "[Name] 0:05 ~ 0:12" line each, with a blank line between.
     nonisolated static func speakerText(from segments: [Transcript.Segment], names: [Int: String]) -> String {
-        let showsHours = (segments.map(\.end).max() ?? 0) >= 3600
-        var blocks: [String] = []
-        var turn: (speaker: Int, start: TimeInterval, end: TimeInterval, lines: [String])?
+        let showsHours = showsHours(for: segments)
+        return turns(in: segments).map { turn in
+            let name = SpeakerStyle.name(for: turn.speaker, in: names)
+            let times = "\(time(turn.start, showsHours: showsHours)) ~ \(time(turn.end, showsHours: showsHours))"
+            return "[\(name)] \(times)\n" + turn.lines.joined(separator: "\n")
+        }
+        .joined(separator: "\n\n")
+    }
+
+    /// The title as a heading, when it was and how long it took, then the
+    /// text: in speaker turns if the speakers are known.
+    static func markdown(of file: any SavedTranscript) -> String {
+        let segments = file.segments
+        let body = segments.contains { $0.speaker != nil }
+            ? markdownTurns(from: segments, names: file.speakerNames)
+            : markdownText(plainText(of: file).components(separatedBy: .newlines))
+        let title = file.title.split(whereSeparator: \.isNewline).joined(separator: " ")
+        var details = [file.recordedAt.formatted(date: .long, time: .shortened)]
+        if file.duration >= 1 {
+            details.append(time(file.duration, showsHours: file.duration >= 3600))
+        }
+        return "# \(title)\n\n\(details.joined(separator: " · "))\n\n\(body)\n"
+    }
+
+    /// Turns under a "**Name** 0:05" line each, with a blank line between.
+    nonisolated static func markdownTurns(from segments: [Transcript.Segment], names: [Int: String]) -> String {
+        let showsHours = showsHours(for: segments)
+        return turns(in: segments).map { turn in
+            let name = SpeakerStyle.name(for: turn.speaker, in: names)
+            return "**\(name)** \(time(turn.start, showsHours: showsHours))\n\n" + markdownText(turn.lines)
+        }
+        .joined(separator: "\n\n")
+    }
+
+    /// Each line as a paragraph, since Markdown joins lines that follow each other.
+    nonisolated static func markdownText(_ lines: [String]) -> String {
+        lines.map { $0.trimmingCharacters(in: .whitespaces) }
+            .filter { !$0.isEmpty }
+            // Speech that starts like a heading, a quote or a list is not one.
+            .map { $0.replacing(/^([#>+\-*]|\d+(?=[.)]\s))/) { match in
+                match.output.1.first?.isNumber == true ? "\(match.output.1)\\" : "\\\(match.output.1)"
+            } }
+            .joined(separator: "\n\n")
+    }
+
+    private nonisolated struct Turn {
+        let speaker: Int
+        let start: TimeInterval
+        var end: TimeInterval
+        var lines: [String] = []
+    }
+
+    nonisolated private static func showsHours(for segments: [Transcript.Segment]) -> Bool {
+        (segments.map(\.end).max() ?? 0) >= 3600
+    }
+
+    /// Segments one after the other by the same speaker, those without text left out.
+    nonisolated private static func turns(in segments: [Transcript.Segment]) -> [Turn] {
+        var turns: [Turn] = []
+        var turn: Turn?
 
         func flush() {
             guard let turn, !turn.lines.isEmpty else { return }
-            let name = SpeakerStyle.name(for: turn.speaker, in: names)
-            let times = "\(time(turn.start, showsHours: showsHours)) ~ \(time(turn.end, showsHours: showsHours))"
-            blocks.append("[\(name)] \(times)\n" + turn.lines.joined(separator: "\n"))
+            turns.append(turn)
         }
         for segment in segments {
             // A segment nobody was matched to stays with the turn it is in.
             let speaker = segment.speaker ?? turn?.speaker ?? 0
             if speaker != turn?.speaker {
                 flush()
-                turn = (speaker, segment.start, segment.end, [])
+                turn = Turn(speaker: speaker, start: segment.start, end: segment.end)
             }
             let text = segment.text.trimmingCharacters(in: .whitespacesAndNewlines)
             if let previousEnd = turn?.end {
@@ -131,7 +193,7 @@ enum TranscriptExport: CaseIterable, Identifiable {
             }
         }
         flush()
-        return blocks.joined(separator: "\n\n")
+        return turns
     }
 
     /// SubRip cues, numbered from 1. Segments without text or a length are

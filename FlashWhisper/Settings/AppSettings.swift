@@ -65,6 +65,8 @@ enum SettingsKey {
     /// Whether errors are written to `ErrorLog.fileURL`.
     nonisolated static let errorLogging = "errorLogging"
     static let showInDock = "showInDock"
+    /// Whether the menu bar icon is there next to a Dock icon. Without one it always is.
+    static let showInMenuBar = "showInMenuBar"
 }
 
 extension UserDefaults {
@@ -92,6 +94,7 @@ enum SettingsDefault {
     static let meetingLiveTranscript = true
     static let meetingReminders = true
     static let showInDock = true
+    static let showInMenuBar = true
 }
 
 /// How long a model may sit unused before its memory is given back.

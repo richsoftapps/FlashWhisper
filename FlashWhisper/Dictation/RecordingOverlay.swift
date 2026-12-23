@@ -16,7 +16,7 @@ final class RecordingOverlay {
         let style = UserDefaults.standard.string(forKey: SettingsKey.recordingWindowStyle)
             .flatMap(RecordingWindowStyle.init(rawValue:)) ?? .classic
 
-        guard controller.phase != .idle || controller.unheard != nil, style != .none else {
+        guard controller.phase != .idle || controller.unheard != nil || controller.isTextWaiting, style != .none else {
             panel?.orderOut(nil)
             return
         }
@@ -26,7 +26,8 @@ final class RecordingOverlay {
         let view = NSHostingView(rootView: RecordingOverlayView(controller: controller, style: style))
         panel.contentView = view
         // Only a message with a button takes clicks; the rest lets them through.
-        panel.ignoresMouseEvents = controller.phase != .idle || controller.unheard?.reason != .noSound
+        panel.ignoresMouseEvents = controller.phase != .idle
+            || (controller.unheard?.reason != .noSound && !controller.isTextWaiting)
         panel.setContentSize(view.fittingSize)
         position(panel)
         panel.orderFrontRegardless()
@@ -62,6 +63,8 @@ private struct RecordingOverlayView: View {
         Group {
             if controller.phase == .idle, let unheard = controller.unheard {
                 UnheardMessage(controller: controller, unheard: unheard, isCompact: style == .mini)
+            } else if controller.phase == .idle, controller.isTextWaiting {
+                TextWaitingMessage(controller: controller, isCompact: style == .mini)
             } else if style == .mini {
                 mini
             } else {
@@ -227,6 +230,65 @@ private struct UnheardMessage: View {
             let message = isSilent
                 ? String(localized: "No sound from the microphone") : String(localized: "Didn't catch that")
             AccessibilityNotification.Announcement(message).post()
+        }
+    }
+}
+
+/// Shown when the text was not inserted, because the user had gone to another
+/// app before it was ready.
+private struct TextWaitingMessage: View {
+    let controller: DictationController
+    let isCompact: Bool
+
+    var body: some View {
+        HStack(spacing: isCompact ? 8 : 12) {
+            Image(systemName: "text.badge.xmark")
+                .font(.system(size: isCompact ? 12 : 16, weight: .medium))
+                .foregroundStyle(.white.opacity(0.7))
+                .accessibilityHidden(true)
+            VStack(alignment: .leading, spacing: 2) {
+                Text("Text not inserted")
+                    .font(.system(size: isCompact ? 12 : 13, weight: .semibold))
+                    .foregroundStyle(.white)
+                if !isCompact {
+                    Text("You switched apps.")
+                        .font(.system(size: 12))
+                        .foregroundStyle(.white.opacity(0.55))
+                }
+            }
+            .lineLimit(1)
+            if !isCompact { Spacer(minLength: 8) }
+            // The window does not take the focus, so this goes where the cursor is.
+            Button { controller.pasteLast() } label: {
+                HStack(spacing: 6) {
+                    Text("Paste Here")
+                    if !isCompact, let shortcut = ShortcutStore.shared.shortcut(for: .pasteLast) {
+                        Text(verbatim: shortcut.label)
+                            .foregroundStyle(.white.opacity(0.55))
+                    }
+                }
+                .font(.system(size: 12, weight: .medium))
+                .foregroundStyle(.white)
+                .padding(.horizontal, 10)
+                .frame(height: isCompact ? 20 : 26)
+                .background(.white.opacity(0.16), in: Capsule())
+                .contentShape(Capsule())
+            }
+            .buttonStyle(.plain)
+            .fixedSize()
+        }
+        .padding(.leading, isCompact ? 12 : 18)
+        .padding(.trailing, isCompact ? 5 : 14)
+        .frame(height: isCompact ? 30 : 60)
+        .frame(minWidth: isCompact ? nil : 340)
+        .fixedSize()
+        .background(Color(white: 0.07).opacity(0.97), in: RoundedRectangle(cornerRadius: isCompact ? 15 : 18))
+        .overlay {
+            RoundedRectangle(cornerRadius: isCompact ? 15 : 18).strokeBorder(.white.opacity(0.12))
+        }
+        .shadow(color: .black.opacity(isCompact ? 0 : 0.45), radius: 12, y: 6)
+        .onAppear {
+            AccessibilityNotification.Announcement(String(localized: "Text not inserted")).post()
         }
     }
 }
