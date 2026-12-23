@@ -47,7 +47,7 @@ private struct OptionTile<Thumbnail: View>: View {
         Button(action: action) {
             VStack(spacing: 6) {
                 thumbnail
-                    .frame(width: 100, height: 48)
+                    .frame(width: 84, height: 48)
                     .clipShape(RoundedRectangle(cornerRadius: 7))
                     .overlay {
                         RoundedRectangle(cornerRadius: 7).strokeBorder(.primary.opacity(0.12))

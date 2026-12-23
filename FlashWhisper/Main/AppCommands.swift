@@ -109,7 +109,7 @@ struct DebugCommands: Commands {
                 }
                 Divider()
                 Button { confirmReset(AppPermission.allCases) } label: {
-                    Text(verbatim: "All Three…")
+                    Text(verbatim: "All…")
                 }
             }
             .disabled(!canReset)

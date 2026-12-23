@@ -133,6 +133,13 @@ final class PermissionsModel {
             } else {
                 openSettings(for: .systemAudio)
             }
+
+        case .calendar:
+            if MeetingCalendar.status == .notDetermined {
+                await MeetingCalendar.requestAccess()
+            } else {
+                openSettings(for: .calendar)
+            }
         }
         refresh()
     }
@@ -227,6 +234,8 @@ final class PermissionsModel {
             }
         case .systemAudio:
             SystemAudioPermission.status
+        case .calendar:
+            MeetingCalendar.status
         }
     }
 }

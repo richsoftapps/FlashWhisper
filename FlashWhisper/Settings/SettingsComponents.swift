@@ -16,9 +16,7 @@ struct SettingsSection<Content: View>: View {
         VStack(alignment: .leading, spacing: 8) {
             if let title {
                 Text(title)
-                    .font(.callout.weight(.semibold))
-                    .foregroundStyle(.secondary)
-                    .padding(.leading, 4)
+                    .font(.system(size: 13, weight: .semibold))
                     .accessibilityAddTraits(.isHeader)
             }
             VStack(spacing: 0) {
@@ -32,7 +30,7 @@ struct SettingsSection<Content: View>: View {
                     }
                 }
             }
-            .cardBackground()
+            .meetingCard()
             if let footer {
                 Text(footer)
                     .font(.caption)

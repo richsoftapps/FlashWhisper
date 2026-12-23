@@ -60,6 +60,7 @@ private struct MeetingPromptView: View {
             Image(nsImage: NSApp.applicationIconImage)
                 .resizable()
                 .frame(width: 32, height: 32)
+                .accessibilityHidden(true)
             VStack(alignment: .leading, spacing: 2) {
                 Text(verbatim: prompt.title)
                     .font(.system(size: 13, weight: .semibold))
@@ -89,7 +90,8 @@ private struct MeetingPromptView: View {
         .padding(.leading, 12)
         .padding(.trailing, 10)
         .padding(.vertical, 10)
-        .frame(width: 400)
+        // Grows to fit the text, up to where a long meeting name is cut off.
+        .frame(minWidth: 480, maxWidth: 580)
         .background(Color(white: 0.09).opacity(0.97), in: RoundedRectangle(cornerRadius: 16))
         .overlay {
             RoundedRectangle(cornerRadius: 16).strokeBorder(.white.opacity(0.12))

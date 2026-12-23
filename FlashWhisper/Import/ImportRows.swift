@@ -138,6 +138,9 @@ struct ImportedFileRow: View {
                     .accessibilityHidden(true)
                 Text(file.isMeeting ? "Meeting" : isNamedByDate ? "Recording" : "File")
                 Text(verbatim: "·").foregroundStyle(.tertiary)
+            } else {
+                Text(file.importedAt, format: .dateTime.hour().minute())
+                Text(verbatim: "·").foregroundStyle(.tertiary)
             }
             Text(
                 Duration.seconds(file.duration.rounded()),

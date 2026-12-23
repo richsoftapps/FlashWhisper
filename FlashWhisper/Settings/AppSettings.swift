@@ -52,6 +52,12 @@ enum SettingsKey {
     static let meetingDetection = "meetingDetection"
     /// Whether a meeting is transcribed while it is recorded.
     static let meetingLiveTranscript = "meetingLiveTranscript"
+    /// Whether a meeting in the calendar is announced when it is about to start.
+    static let meetingReminders = "meetingReminders"
+    /// Names of the apps whose calls are left alone, separated by newlines.
+    static let meetingIgnoredApps = "meetingIgnoredApps"
+    /// Whether the user has put away the offer to connect the calendar.
+    static let hidesCalendarOffer = "hidesCalendarOffer"
     /// JSON of the shortcut for each `ShortcutAction`. See `ShortcutStore`.
     static let shortcuts = "shortcuts"
     /// A `RecordingRetention`: how long the audio of recordings is kept.
@@ -84,6 +90,7 @@ enum SettingsDefault {
     static let soundEffectVolume = 0.7
     static let autocapitalizeInsert = true
     static let meetingLiveTranscript = true
+    static let meetingReminders = true
     static let showInDock = true
 }
 
@@ -119,9 +126,17 @@ enum MeetingDetectionMode: String, CaseIterable, Identifiable {
 
     var title: LocalizedStringKey {
         switch self {
-        case .off: "Do Nothing"
-        case .ask: "Ask to Record"
-        case .automatic: "Record Automatically"
+        case .off: "Off"
+        case .ask: "Ask"
+        case .automatic: "Auto"
+        }
+    }
+
+    var detail: LocalizedStringKey {
+        switch self {
+        case .off: "Calls are not noticed."
+        case .ask: "Offers to record it."
+        case .automatic: "Records it without asking."
         }
     }
 

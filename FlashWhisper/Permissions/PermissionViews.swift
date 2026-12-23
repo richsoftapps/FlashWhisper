@@ -110,8 +110,6 @@ struct SystemAudioNote: View {
                     .controlSize(.small)
                     .fixedSize()
             }
-            .padding(12)
-            .background(.primary.opacity(0.04), in: RoundedRectangle(cornerRadius: 10))
         }
     }
 

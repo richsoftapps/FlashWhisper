@@ -17,6 +17,7 @@ struct PermissionsSettingsView: View {
 
             SettingsSection(title: "Meetings") {
                 PermissionSettingsRow(permission: .systemAudio)
+                PermissionSettingsRow(permission: .calendar)
             }
 
             HStack(spacing: 4) {

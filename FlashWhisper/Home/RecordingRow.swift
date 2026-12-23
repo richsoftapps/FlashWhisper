@@ -45,6 +45,7 @@ struct RecordingRow<Content: View, Actions: View, MenuItems: View>: View {
 
     /// `nil` in a list whose rows cannot be picked.
     @Environment(RecordingSelection.self) private var selection: RecordingSelection?
+    @Environment(\.listsOnlyMeetings) private var isCard
     @State private var isHovered = false
 
     var body: some View {
@@ -54,13 +55,16 @@ struct RecordingRow<Content: View, Actions: View, MenuItems: View>: View {
             if selection?.click(id, modifiers: NSEvent.modifierFlags) != true { onOpen() }
         } label: {
             HStack(alignment: .firstTextBaseline, spacing: RecordingRowMetrics.spacing) {
-                Text(date, format: .dateTime.hour().minute())
-                    .font(.subheadline)
-                    .monospacedDigit()
-                    .foregroundStyle(.secondary)
-                    .lineLimit(1)
-                    .minimumScaleFactor(0.8)
-                    .frame(width: RecordingRowMetrics.timeWidth, alignment: .leading)
+                // A card has the time in its last line.
+                if !isCard {
+                    Text(date, format: .dateTime.hour().minute())
+                        .font(.subheadline)
+                        .monospacedDigit()
+                        .foregroundStyle(.secondary)
+                        .lineLimit(1)
+                        .minimumScaleFactor(0.8)
+                        .frame(width: RecordingRowMetrics.timeWidth, alignment: .leading)
+                }
                 VStack(alignment: .leading, spacing: 5) {
                     content
                         .lineSpacing(2)
@@ -89,12 +93,14 @@ struct RecordingRow<Content: View, Actions: View, MenuItems: View>: View {
             // They are taller than the line they are on.
             .offset(y: 4)
         }
-        .padding(.horizontal, RecordingRowMetrics.inset)
+        .padding(.horizontal, isCard ? MeetingCardMetrics.inset : RecordingRowMetrics.inset)
         .padding(.vertical, 12)
         .background(
-            isSelected ? AnyShapeStyle(Color.accentColor.opacity(0.14)) : AnyShapeStyle(.primary.opacity(isHovered ? 0.05 : 0)),
-            in: RoundedRectangle(cornerRadius: 10)
+            isSelected ? AnyShapeStyle(Color.accentColor.opacity(0.14))
+                : AnyShapeStyle(.primary.opacity(isHovered ? (isCard ? 0.04 : 0.05) : 0)),
+            in: RoundedRectangle(cornerRadius: isCard ? MeetingCardMetrics.cornerRadius : 10)
         )
+        .meetingCard(isShown: isCard)
         .contentShape(Rectangle())
         .onHover { isHovered = $0 }
         .contextMenu {

@@ -18,6 +18,7 @@ struct FlashWhisperApp: App {
     @State private var permissions = PermissionsModel()
     @State private var speakers: SpeakerAnalysisController
     @State private var meetings: MeetingController
+    @State private var calendar: MeetingCalendar
     @State private var voiceRecording: VoiceRecordingController
     @State private var recordingCleaner: RecordingCleaner
     @NSApplicationDelegateAdaptor private var appDelegate: AppDelegate
@@ -35,8 +36,10 @@ struct FlashWhisperApp: App {
             _speakers = State(initialValue: speakers)
             let importer = FileImportController(speechModels: models, speakers: speakers, modelContainer: container)
             _fileImporter = State(initialValue: importer)
+            let calendar = MeetingCalendar()
+            _calendar = State(initialValue: calendar)
             _meetings = State(initialValue: MeetingController(
-                importer: importer, speechModels: models, modelContainer: container
+                importer: importer, speechModels: models, calendar: calendar, modelContainer: container
             ))
             let voiceRecording = VoiceRecordingController(importer: importer)
             _voiceRecording = State(initialValue: voiceRecording)
@@ -76,6 +79,7 @@ struct FlashWhisperApp: App {
         .environment(permissions)
         .environment(speakers)
         .environment(meetings)
+        .environment(calendar)
         .environment(voiceRecording)
         .environment(recordingCleaner)
         .windowStyle(.hiddenTitleBar)

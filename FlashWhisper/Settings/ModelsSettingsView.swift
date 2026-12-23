@@ -56,7 +56,7 @@ struct ModelsSettingsView: View {
                     )
                 }
             }
-            .cardBackground()
+            .meetingCard()
 
             SettingsSection(title: "Memory") {
                 SettingsRow(

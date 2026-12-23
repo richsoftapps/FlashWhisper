@@ -17,6 +17,8 @@ struct MeetingsView: View {
     /// Whether the user went back to the list while a meeting is recorded.
     @State private var leftLiveMeeting = false
     @State private var search = ""
+    @State private var showsSearch = false
+    @Environment(AppNavigation.self) private var navigation
     @State private var selection = RecordingSelection()
 
     var body: some View {
@@ -47,20 +49,38 @@ struct MeetingsView: View {
                 SelectionHeader(selection: selection)
             } else {
                 PageHeader(title: "Meetings") {
-                    Text("Who said what, written down")
+                    EmptyView()
                 } actions: {
-                    SearchField(prompt: "Search meetings", text: $search)
+                    if showsSearch {
+                        SearchField(prompt: "Search meetings", text: $search) { showsSearch = false }
+                    } else {
+                        BarGroup {
+                            Button { showsSearch = true } label: {
+                                Image(systemName: "magnifyingglass")
+                            }
+                            .keyboardShortcut("f", modifiers: .command)
+                            .barTip("Search meetings", keys: "⌘F")
+                        }
+                    }
+                    BarGroup {
+                        Button { navigation.openSettings(.meetings) } label: {
+                            Image(systemName: "gearshape")
+                        }
+                        .barTip("Meeting settings")
+                    }
                     if !meetings.isUnderWay {
                         StartMeetingButton()
                     }
                 }
             }
             ScrollView {
-                VStack(alignment: .leading, spacing: 20) {
+                VStack(alignment: .leading, spacing: 24) {
                     if meetings.isUnderWay {
                         MeetingUnderWayBar { leftLiveMeeting = false }
-                    } else {
+                    } else if search.isEmpty, !selection.isActive {
+                        // Out of the way of what is searched for or picked.
                         MeetingNotices()
+                        MeetingsComingUp()
                     }
                     MeetingJobs { openID = $0 }
                     MeetingHistory(search: search, selection: selection) { openID = $0 }
@@ -99,26 +119,27 @@ private struct StartMeetingButton: View {
 /// it would be heard, and why the last recording failed. Nothing otherwise.
 private struct MeetingNotices: View {
     @Environment(MeetingController.self) private var meetings
+    @Environment(MeetingCalendar.self) private var calendar
     @Environment(PermissionsModel.self) private var permissions
 
     var body: some View {
         let needsSystemAudio = permissions.status(of: .systemAudio) != .granted
-        if meetings.activeCall != nil || needsSystemAudio || meetings.errorMessage != nil {
-            VStack(alignment: .leading, spacing: 10) {
-                if let call = meetings.activeCall {
-                    HStack(spacing: 10) {
-                        Label("\(call.appName) call in progress", systemImage: "phone.fill")
-                            .foregroundStyle(.green)
+        // One in the calendar has its own row below, with the same button.
+        let call = meetings.activeCall.flatMap { calendar.event(for: $0) == nil ? $0 : nil }
+        if call != nil || needsSystemAudio || meetings.errorMessage != nil {
+            VStack(alignment: .leading, spacing: 14) {
+                if let call {
+                    HStack(spacing: 12) {
+                        Text("\(call.appName) call in progress")
                         Spacer(minLength: 12)
-                        Button("Record This Call") {
+                        Button("Record") {
                             Task { await meetings.start() }
                         }
                         .disabled(meetings.phase != .idle)
                     }
-                    .font(.callout.weight(.medium))
-                    .padding(.horizontal, 14)
-                    .padding(.vertical, 10)
-                    .background(.green.opacity(0.1), in: RoundedRectangle(cornerRadius: 10))
+                    .padding(.horizontal, MeetingCardMetrics.inset)
+                    .padding(.vertical, 12)
+                    .meetingCard()
                 }
                 SystemAudioNote()
                 if let message = meetings.errorMessage {
@@ -161,7 +182,7 @@ private struct MeetingUnderWayBar: View {
             }
             .padding(.horizontal, 14)
             .padding(.vertical, 12)
-            .cardBackground()
+            .meetingCard()
             .contentShape(Rectangle())
         }
         .buttonStyle(.plain)
@@ -197,52 +218,23 @@ private struct MeetingJobs: View {
 
 /// The page before the first meeting: what recording one does.
 private struct MeetingsIntroduction: View {
+    @Environment(MeetingController.self) private var meetings
+
     var body: some View {
-        VStack(spacing: 18) {
-            Image(systemName: "person.2.wave.2.fill")
-                .font(.system(size: 26, weight: .medium))
-                .foregroundStyle(.tint)
-                .frame(width: 60, height: 60)
-                .background(.tint.opacity(0.12), in: RoundedRectangle(cornerRadius: 15))
-                .accessibilityHidden(true)
-            VStack(spacing: 6) {
-                Text("No meetings yet")
-                    .font(.title3.weight(.semibold))
-                Text("Press Record when your next call begins. FlashWhisper records you and the call, then writes down who said what.")
-                    .foregroundStyle(.secondary)
-                    .multilineTextAlignment(.center)
-                    .frame(maxWidth: 400)
-            }
-            VStack(alignment: .leading, spacing: 10) {
-                MeetingPromise(title: "No bot joins the call", symbolName: "person.crop.circle.badge.xmark")
-                MeetingPromise(title: "Stays on this Mac", symbolName: "lock")
-                MeetingPromise(title: "Works with any meeting app", symbolName: "video")
-            }
-            Text("Let the others know that you are recording.")
-                .font(.caption)
+        VStack(spacing: 6) {
+            Text("No Meetings Yet")
+                .font(.system(size: 13, weight: .semibold))
+            Text("Record a call and read who said what. It stays on this Mac. Let the others know that you are recording.")
+                .font(.system(size: 13))
                 .foregroundStyle(.secondary)
+                .multilineTextAlignment(.center)
+                .frame(maxWidth: 290)
+            Button("Record") { Task { await meetings.start() } }
+                .disabled(meetings.phase != .idle)
+                .padding(.top, 12)
         }
         .frame(maxWidth: .infinity)
-        .padding(.vertical, 48)
-    }
-}
-
-/// One thing that holds of every recording, said in a few words.
-private struct MeetingPromise: View {
-    let title: LocalizedStringKey
-    let symbolName: String
-
-    var body: some View {
-        HStack(spacing: 8) {
-            // As wide for each, so that the texts line up.
-            Image(systemName: symbolName)
-                .frame(width: 22)
-                .accessibilityHidden(true)
-            Text(title)
-        }
-        .font(.callout)
-        .foregroundStyle(.secondary)
-        .lineLimit(1)
+        .padding(.vertical, 64)
     }
 }
 
@@ -298,10 +290,11 @@ private struct MeetingHistory: View {
                 ContentUnavailableView.search(text: search)
                     .frame(maxWidth: .infinity)
             }
-            LazyVStack(alignment: .leading, spacing: 28) {
+            LazyVStack(alignment: .leading, spacing: 16) {
+                if !days.isEmpty { MeetingSectionTitle(title: "Recorded") }
                 ForEach(days, id: \.day) { day in
                     VStack(alignment: .leading, spacing: 8) {
-                        RecordingDayTitle(title: Self.heading(for: day.day))
+                        MeetingDayTitle(title: Self.heading(for: day.day))
                         RecordingEntryList(entries: day.files.map(RecordingEntry.file)) { opened in
                             if case .file(let id) = opened { onOpen(id) }
                         }

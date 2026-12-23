@@ -19,11 +19,13 @@ nonisolated enum MeetingCallDetector {
     }
 
     /// The call under way, if any. With several, the first app listed.
-    static func currentCall() -> Call? {
+    /// - Parameter ignored: Names of apps to leave out.
+    static func currentCall(ignoring ignored: Set<String> = []) -> Call? {
         let listening = listeningBundleIDs()
         guard !listening.isEmpty else { return nil }
-        for app in apps where listening.contains(where: { $0 == app.id || $0.hasPrefix(app.id + ".") }) {
-            return Call(appID: app.id, appName: name(of: app), isBrowser: app.isBrowser)
+        for app in apps where !ignored.contains(app.name)
+            && listening.contains(where: { $0 == app.id || $0.hasPrefix(app.id + ".") }) {
+            return Call(appID: app.id, appName: app.name, isBrowser: app.isBrowser)
         }
         return nil
     }
@@ -112,7 +114,14 @@ nonisolated enum MeetingCallDetector {
         App(id: "com.naver.Whale", name: "Whale", isBrowser: true),
     ]
 
-    private static func name(of app: App) -> String {
-        app.name
+    /// The name of every app, each once, in the order they are looked for.
+    static let appNames: [String] = apps.reduce(into: []) { names, app in
+        if !names.contains(app.name) { names.append(app.name) }
+    }
+
+    /// Every bundle identifier an app goes by. Some are of a helper, which
+    /// has no icon of its own.
+    static func bundleIDs(ofAppNamed name: String) -> [String] {
+        apps.filter { $0.name == name }.map(\.id)
     }
 }

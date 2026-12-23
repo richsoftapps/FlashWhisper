@@ -16,6 +16,7 @@ struct ContentView: View {
     @Environment(AppNavigation.self) private var navigation
     @Environment(SpeechModelManager.self) private var speechModels
     @Environment(MeetingController.self) private var meetings
+    @Environment(MeetingCalendar.self) private var calendar
     @Environment(VoiceRecordingController.self) private var voiceRecording
     @Environment(PermissionsModel.self) private var permissions
     @Environment(FileImportController.self) private var importer
@@ -101,6 +102,9 @@ struct ContentView: View {
             } else {
                 dictation.stopMonitoring()
             }
+        }
+        .onChange(of: permissions.status(of: .calendar)) {
+            Task { await calendar.refresh() }
         }
         .onReceive(NotificationCenter.default.publisher(for: NSApplication.didBecomeActiveNotification)) { _ in
             permissions.appDidBecomeActive()
