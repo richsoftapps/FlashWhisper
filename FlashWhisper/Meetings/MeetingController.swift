@@ -309,11 +309,13 @@ final class MeetingController {
     /// is made from the whole recording when the meeting ends.
     private func transcribeLive() async {
         let replacer = modelContainer.mainContext.vocabularyReplacer()
+        var pace = MeetingLivePace()
         while !Task.isCancelled, phase == .recording {
-            guard let chunk = live.next(flush: isPaused) else {
+            guard let chunk = live.next(previewInterval: pace.previewInterval, flush: isPaused) else {
                 try? await Task.sleep(for: .milliseconds(100))
                 continue
             }
+            let startedAt = ContinuousClock.now
             let transcript = try? await speechModels.transcribe(
                 .samples(chunk.samples, sampleRate: MeetingAudio.sampleRate),
                 options: TranscriptionOptions(
@@ -321,6 +323,7 @@ final class MeetingController {
                 )
             )
             guard !Task.isCancelled, phase == .recording else { return }
+            pace.note(ContinuousClock.now - startedAt)
             guard let transcript else {
                 // Recording continues, but nobody will consume more live audio.
                 live.reset()
@@ -556,7 +559,7 @@ private nonisolated final class LiveAudio: @unchecked Sendable {
         lock.withLock { segmenter?.append(samples, isMicrophone: isMicrophone) }
     }
 
-    func next(flush: Bool) -> MeetingLiveSegmenter.Chunk? {
-        lock.withLock { segmenter?.next(flush: flush) }
+    func next(previewInterval: TimeInterval, flush: Bool) -> MeetingLiveSegmenter.Chunk? {
+        lock.withLock { segmenter?.next(previewInterval: previewInterval, flush: flush) }
     }
 }
