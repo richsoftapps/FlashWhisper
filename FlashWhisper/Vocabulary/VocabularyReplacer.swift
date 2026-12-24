@@ -129,21 +129,6 @@ nonisolated struct VocabularyReplacer: Sendable {
         collapsingWhitespace(term).lowercased()
     }
 
-    /// Reads one replacement per line: `from -> to` (also `→`, a comma or a tab).
-    /// Skips lines without both sides.
-    static func parse(_ contents: String) -> [Rule] {
-        contents.split(whereSeparator: \.isNewline).compactMap { line in
-            var parts = [String(line)]
-            for separator in ["->", "→", "\t", ","] where line.contains(separator) {
-                parts = line.components(separatedBy: separator)
-                break
-            }
-            let term = collapsingWhitespace(parts[0])
-            let replacement = parts.dropFirst().joined(separator: " ").trimmingCharacters(in: .whitespaces)
-            return term.isEmpty || replacement.isEmpty ? nil : Rule(term: term, replacement: replacement)
-        }
-    }
-
     // MARK: Pattern
 
     /// Longer terms win. Count each term once and keep input order within a length.

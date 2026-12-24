@@ -14,27 +14,40 @@ struct VocabularyView: View {
     @Query(filter: #Predicate<VocabularyWord> { $0.replacement != "" }, sort: \VocabularyWord.createdAt, order: .reverse)
     private var words: [VocabularyWord]
 
-    @State private var search = ""
-    @State private var draft: DictionaryDraft?
+    @Environment(AppNavigation.self) private var navigation
+    @State private var draft: VocabularyDraft?
     @State private var showsImporter = false
+    @State private var showsExporter = false
     @State private var importError: String?
+    /// What the last import did.
+    @State private var importResult: String?
+    /// A file that was read, waiting for the user to agree to what it does.
+    @State private var importing: VocabularyImport?
     /// An entry waiting for the user to agree to delete it.
-    @State private var deleting: VocabularyWord?
+    @State private var deleting: VocabularyEntry?
 
     var body: some View {
+        @Bindable var navigation = navigation
+        let search = navigation.vocabularySearch
+        let all = VocabularyEntry.entries(in: words)
         VStack(spacing: 0) {
             PageHeader(title: "Dictionary") {
-                Text(words.count == 1 ? "1 entry" : "\(words.count) entries")
+                Text(all.count == 1 ? "1 entry" : "\(all.count) entries")
             } actions: {
                 BarGroup {
                     Button { showsImporter = true } label: {
                         Image(systemName: "square.and.arrow.down")
                     }
-                    .barTip("Import from a text file", detail: "One “heard as -> correct spelling” per line.")
+                    .barTip("Import words", detail: "A CSV or text file with a word, or “heard as, correct spelling”, per line.")
+                    Button { showsExporter = true } label: {
+                        Image(systemName: "square.and.arrow.up")
+                    }
+                    .disabled(words.isEmpty)
+                    .barTip("Export your dictionary", detail: "As a CSV file that can be imported again.")
                 }
-                SearchField(prompt: "Search dictionary", text: $search)
-                Button { draft = DictionaryDraft() } label: {
-                    Label("Add word", systemImage: "plus")
+                SearchField(prompt: "Search dictionary", text: $navigation.vocabularySearch)
+                Button { draft = VocabularyDraft() } label: {
+                    Label("Add Word", systemImage: "plus")
                 }
                 .buttonStyle(.borderedProminent)
                 .fixedSize()
@@ -43,20 +56,24 @@ struct VocabularyView: View {
             }
 
             if let importError {
-                Text(verbatim: importError)
-                    .font(.callout)
-                    .foregroundStyle(.red)
-                    .padding(.horizontal, 28)
-                    .padding(.vertical, 8)
+                Notice(text: "\(importError)", symbolName: "xmark.octagon.fill", tint: .red) { self.importError = nil }
+                    .padding(.horizontal, 20)
+                    .padding(.vertical, 5)
+            } else if let importResult {
+                Notice(text: "\(importResult)", symbolName: "checkmark.circle.fill", tint: .green) { self.importResult = nil }
+                    .padding(.horizontal, 20)
+                    .padding(.vertical, 5)
             }
 
-            let entries = VocabularyWord.entries(in: words, matching: search)
+            let entries = VocabularyEntry.entries(in: words, matching: search)
             if words.isEmpty {
                 ContentUnavailableView {
                     Label("Your dictionary is empty", systemImage: "book.closed")
                 } description: {
                     Text("Add names and phrases to keep their spelling consistent in every transcript.")
                         .frame(maxWidth: 320)
+                } actions: {
+                    Button("Import…") { showsImporter = true }
                 }
                 .frame(maxHeight: .infinity)
                 .padding(.bottom, WindowBar.height)
@@ -77,11 +94,11 @@ struct VocabularyView: View {
                         .padding(.bottom, 10)
                         .accessibilityAddTraits(.isHeader)
                         Divider()
-                        ForEach(entries) { word in
-                            DictionaryRow(word: word) {
-                                draft = DictionaryDraft(word)
+                        ForEach(entries) { entry in
+                            DictionaryRow(entry: entry) {
+                                draft = VocabularyDraft(entry)
                             } onDelete: {
-                                deleting = word
+                                deleting = entry
                             }
                         }
                     }
@@ -94,117 +111,77 @@ struct VocabularyView: View {
         }
         .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .top)
         .sheet(item: $draft) { draft in
-            DictionaryEditor(draft: draft, words: words) { rule in
-                save(term: rule.term, replacement: rule.replacement, existing: draft.word).matchesInsideWords = rule.matchesInsideWords
-                importError = nil
-                search = ""
+            DictionaryEditor(draft: draft, words: words) { draft in
+                draft.save(in: modelContext)
+                navigation.vocabularySearch = ""
             }
         }
+        .sheet(item: $importing) { file in
+            VocabularyImportSheet(file: file) { add(file, replacesConflicts: $0) }
+        }
         .confirmationDialog(
-            deleting.map { Text("Delete “\($0.replacement)”?") } ?? Text(verbatim: ""),
+            deleting.map { Text("Delete “\($0.spelling)”?") } ?? Text(verbatim: ""),
             isPresented: Binding { deleting != nil } set: { if !$0 { deleting = nil } },
             presenting: deleting
-        ) { word in
-            Button("Delete", role: .destructive) { modelContext.delete(word) }
+        ) { entry in
+            Button("Delete", role: .destructive) { entry.words.forEach(modelContext.delete) }
         } message: { _ in
             Text("New transcripts will no longer be corrected with it. This can't be undone.")
         }
         .fileImporter(isPresented: $showsImporter, allowedContentTypes: [.plainText, .commaSeparatedText]) { result in
-            importWords(from: result)
+            readWords(from: result)
+        }
+        .fileExporter(
+            isPresented: $showsExporter, document: VocabularyDocument(rules: all.flatMap(\.words).map(\.rule)),
+            contentType: .commaSeparatedText, defaultFilename: "FlashWhisper Dictionary"
+        ) { result in
+            if case .failure(let error) = result { importError = error.localizedDescription }
         }
     }
 
-    @discardableResult
-    private func save(term: String, replacement: String, existing: VocabularyWord?) -> VocabularyWord {
-        if let existing {
-            existing.term = term
-            existing.replacement = replacement
-            return existing
-        }
-        let word = VocabularyWord(term: term, replacement: replacement)
-        modelContext.insert(word)
-        return word
-    }
-
-    private func importWords(from result: Result<URL, Error>) {
+    private func readWords(from result: Result<URL, Error>) {
         importError = nil
+        importResult = nil
         do {
             let url = try result.get()
             let hasAccess = url.startAccessingSecurityScopedResource()
             defer { if hasAccess { url.stopAccessingSecurityScopedResource() } }
-            let rules = VocabularyReplacer.parse(try String(contentsOf: url, encoding: .utf8))
-            guard !rules.isEmpty else {
-                importError = String(localized: "No entries found. Write one “heard as -> correct spelling” per line.")
-                return
-            }
-            search = ""
-            // Match the first (newest) entry, including ones added earlier in this file.
-            var entries = Dictionary(
-                words.lazy.map { (VocabularyReplacer.key(for: $0.term), $0) },
-                uniquingKeysWith: { first, _ in first }
+            importing = VocabularyImport(
+                contents: try String(contentsOf: url, encoding: .utf8), existing: words.map(\.rule)
             )
-            for rule in rules {
-                let key = VocabularyReplacer.key(for: rule.term)
-                entries[key] = save(term: rule.term, replacement: rule.replacement, existing: entries[key])
-            }
         } catch let error as CocoaError where error.code == .userCancelled {
             return
         } catch {
             importError = error.localizedDescription
         }
     }
-}
 
-/// Without an alternate form, the same case-insensitive replacement rule
-/// restores the spelling of the word itself (for example "openai" → "OpenAI").
-private struct DictionaryDraft: Identifiable {
-    let id = UUID()
-    let word: VocabularyWord?
-    var spelling: String
-    var heardAs: String
-    var matchesInsideWords: Bool
-
-    init(_ word: VocabularyWord? = nil) {
-        self.word = word
-        matchesInsideWords = word?.matchesInsideWords ?? false
-        spelling = word?.replacement ?? ""
-        heardAs = word?.alternateSpelling ?? ""
-    }
-
-    var rule: VocabularyReplacer.Rule? {
-        let spelling = spelling.trimmingCharacters(in: .whitespacesAndNewlines)
-        guard !spelling.isEmpty else { return nil }
-        let term = heardAs.trimmingCharacters(in: .whitespacesAndNewlines)
-        return .init(term: term.isEmpty ? spelling : term, replacement: spelling, matchesInsideWords: matchesInsideWords)
-    }
-
-    func conflict(in words: [VocabularyWord]) -> VocabularyWord? {
-        guard let rule else { return nil }
-        let key = VocabularyReplacer.key(for: rule.term)
-        return words.first { $0 !== word && VocabularyReplacer.key(for: $0.term) == key }
-    }
-}
-
-private extension VocabularyWord {
-    var alternateSpelling: String? { term == replacement ? nil : term }
-
-    static func entries(in words: [VocabularyWord], matching search: String) -> [VocabularyWord] {
-        let query = search.trimmingCharacters(in: .whitespacesAndNewlines)
-        return words.filter {
-            query.isEmpty || $0.replacement.localizedStandardContains(query) || $0.term.localizedStandardContains(query)
-        }.sorted {
-            let order = $0.replacement.localizedStandardCompare($1.replacement)
-            return order == .orderedSame
-                ? $0.term.localizedStandardCompare($1.term) == .orderedAscending
-                : order == .orderedAscending
+    private func add(_ file: VocabularyImport, replacesConflicts: Bool) {
+        do {
+            try modelContext.add(file, replacesConflicts: replacesConflicts, to: words)
+            navigation.vocabularySearch = ""
+            let added = file.added.count, changed = replacesConflicts ? file.conflicts.count : 0
+            var parts: [String] = []
+            if added > 0 { parts.append(added == 1 ? String(localized: "1 word added.") : String(localized: "\(added) words added.")) }
+            if changed > 0 { parts.append(changed == 1 ? String(localized: "1 word changed.") : String(localized: "\(changed) words changed.")) }
+            importResult = parts.joined(separator: " ")
+        } catch {
+            modelContext.rollback()
+            importError = error.localizedDescription
         }
     }
 }
 
+private extension VocabularyWord {
+    var rule: VocabularyReplacer.Rule {
+        .init(term: term, replacement: replacement, matchesInsideWords: matchesInsideWords)
+    }
+}
+
 private struct DictionaryEditor: View {
-    @State var draft: DictionaryDraft
+    @State var draft: VocabularyDraft
     let words: [VocabularyWord]
-    var onSave: (VocabularyReplacer.Rule) -> Void
+    var onSave: (VocabularyDraft) -> Void
 
     @Environment(\.dismiss) private var dismiss
     @FocusState private var spellingFocused: Bool
@@ -212,7 +189,7 @@ private struct DictionaryEditor: View {
     var body: some View {
         let conflict = draft.conflict(in: words)
         VStack(alignment: .leading, spacing: 18) {
-            Text(draft.word == nil ? "Add word" : "Edit word")
+            Text(draft.entry == nil ? "Add Word" : "Edit Word")
                 .font(.title2.weight(.semibold))
             VStack(alignment: .leading, spacing: 6) {
                 Text("Word or phrase").font(.headline)
@@ -222,14 +199,14 @@ private struct DictionaryEditor: View {
             }
             VStack(alignment: .leading, spacing: 6) {
                 Text("Heard as (optional)").font(.headline)
-                TextField("flash whisper", text: $draft.heardAs)
+                TextField("flash whisper, flesh whisper", text: $draft.heardAs)
                     .accessibilityLabel("Heard as")
                 if let conflict {
                     Text("“\(conflict.term)” is already used for “\(conflict.replacement)”.")
                         .foregroundStyle(.red)
                         .font(.callout)
                 } else {
-                    Text("Enter the text to replace, or leave blank to correct capitalization only.")
+                    Text("Separate several with commas. Leave blank to correct capitalization only.")
                         .font(.callout)
                         .foregroundStyle(.secondary)
                 }
@@ -240,13 +217,13 @@ private struct DictionaryEditor: View {
                 Spacer()
                 Button("Cancel") { dismiss() }
                     .keyboardShortcut(.cancelAction)
-                Button(draft.word == nil ? "Add" : "Save") {
-                    guard let rule = draft.rule, conflict == nil else { return }
-                    onSave(rule)
+                Button(draft.entry == nil ? "Add" : "Save") {
+                    guard !draft.terms.isEmpty, conflict == nil else { return }
+                    onSave(draft)
                     dismiss()
                 }
                 .keyboardShortcut(.defaultAction)
-                .disabled(draft.rule == nil || conflict != nil)
+                .disabled(draft.terms.isEmpty || conflict != nil)
             }
         }
         .controlSize(.large)
@@ -258,7 +235,7 @@ private struct DictionaryEditor: View {
 }
 
 private struct DictionaryRow: View {
-    let word: VocabularyWord
+    let entry: VocabularyEntry
     var onEdit: () -> Void
     var onDelete: () -> Void
 
@@ -268,10 +245,10 @@ private struct DictionaryRow: View {
         HStack(spacing: 16) {
             Button(action: onEdit) {
                 HStack(spacing: 16) {
-                    Text(verbatim: word.replacement)
+                    Text(verbatim: entry.spelling)
                         .fontWeight(.medium)
                         .frame(maxWidth: .infinity, alignment: .leading)
-                    Text(verbatim: word.alternateSpelling ?? "—")
+                    Text(verbatim: entry.heardAs.isEmpty ? "—" : entry.heardAs.joined(separator: ", "))
                         .foregroundStyle(.secondary)
                         .frame(maxWidth: .infinity, alignment: .leading)
                 }
@@ -280,7 +257,7 @@ private struct DictionaryRow: View {
                 .contentShape(Rectangle())
             }
             .buttonStyle(.plain)
-            .accessibilityHint("Edit word")
+            .accessibilityHint("Edit Word")
             Menu {
                 actions
             } label: {
@@ -292,7 +269,7 @@ private struct DictionaryRow: View {
             .menuIndicator(.hidden)
             .buttonStyle(.plain)
             .foregroundStyle(.secondary)
-            .accessibilityLabel("Actions for \(word.replacement)")
+            .accessibilityLabel("Actions for \(entry.spelling)")
         }
         .padding(.horizontal, 14)
         .background(.primary.opacity(isHovered ? 0.05 : 0), in: RoundedRectangle(cornerRadius: 10))
