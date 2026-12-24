@@ -43,25 +43,13 @@ struct MeetingsView: View {
                 PageHeader(title: "Meetings") {
                     EmptyView()
                 } actions: {
-                    if navigation.meetings.showsSearch {
-                        SearchField(prompt: "Search meetings", text: $navigation.meetings.search) {
-                            navigation.meetings.showsSearch = false
-                        }
-                    } else {
-                        BarGroup {
-                            Button { navigation.meetings.showsSearch = true } label: {
-                                Image(systemName: "magnifyingglass")
-                            }
-                            .keyboardShortcut("f", modifiers: .command)
-                            .barTip("Search meetings", keys: "⌘F")
-                        }
-                    }
                     BarGroup {
                         Button { navigation.openSettings(.meetings) } label: {
                             Image(systemName: "gearshape")
                         }
                         .barTip("Meeting settings")
                     }
+                    SearchField(prompt: "Search meetings", text: $navigation.meetings.search)
                     if !meetings.isUnderWay {
                         StartMeetingButton()
                     }
@@ -163,7 +151,7 @@ private struct MeetingUnderWayBar: View {
                 Text(verbatim: meetings.title.isEmpty ? String(localized: "Untitled Meeting") : meetings.title)
                     .fontWeight(.semibold)
                     .lineLimit(1)
-                Text(meetings.phase == .saving ? "Saving the recording…" : meetings.isPaused ? "Paused" : "Happening now")
+                Text(meetings.phase == .saving ? "Saving the recording…" : meetings.isPaused ? "Paused" : "Recording")
                     .foregroundStyle(.secondary)
                 Spacer(minLength: 12)
                 if meetings.phase == .recording {

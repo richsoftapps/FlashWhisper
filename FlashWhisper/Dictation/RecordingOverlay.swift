@@ -118,7 +118,7 @@ private struct RecordingOverlayView: View {
                 }
             }
             .font(.system(size: 12, weight: .medium))
-            .foregroundStyle(.white.opacity(0.45))
+            .foregroundStyle(.white.opacity(0.6))
             .padding(.horizontal, 12)
             .frame(height: 34)
             .background(.white.opacity(0.04), in: RoundedRectangle(cornerRadius: 10))

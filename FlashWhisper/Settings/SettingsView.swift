@@ -114,6 +114,8 @@ struct SettingsView: View {
                         SoundSettingsView()
                     case .shortcuts:
                         ShortcutsSettingsView()
+                    case .storage:
+                        StorageSettingsView()
                     case .application:
                         ApplicationSettingsView()
                     case .permissions:

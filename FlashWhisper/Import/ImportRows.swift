@@ -95,6 +95,7 @@ struct ImportedFileRow: View {
 
     @Environment(\.recordingSearchTerm) private var searchTerm
     @Environment(\.listsOnlyMeetings) private var listsOnlyMeetings
+    @Environment(ImportedAudioPlayer.self) private var player
 
     var body: some View {
         let isNamedByDate = file.isNamedByDate
@@ -119,7 +120,7 @@ struct ImportedFileRow: View {
                     .lineLimit(2)
                     .multilineTextAlignment(.leading)
             }
-            meta(isNamedByDate: isNamedByDate)
+            meta
         } actions: { isHovered in
             RecordingPlayButton(
                 url: ImportedAudioStore.url(forFileNamed: file.audioFileName),
@@ -136,13 +137,13 @@ struct ImportedFileRow: View {
     }
 
     /// What kind of recording it is, how long, and how many spoke.
-    private func meta(isNamedByDate: Bool) -> some View {
+    private var meta: some View {
         HStack(spacing: 6) {
             if !listsOnlyMeetings {
-                Image(systemName: file.isMeeting ? "person.2.fill" : isNamedByDate ? "mic.fill" : "doc.fill")
+                Image(systemName: file.isMeeting ? "person.2.fill" : file.isRecording ? "mic.fill" : "doc.fill")
                     .font(.caption)
                     .accessibilityHidden(true)
-                Text(file.isMeeting ? "Meeting" : isNamedByDate ? "Recording" : "File")
+                Text(file.isMeeting ? "Meeting" : file.isRecording ? "Recording" : "File")
                 Text(verbatim: "·").foregroundStyle(.tertiary)
             } else {
                 Text(file.importedAt, format: .dateTime.hour().minute())
@@ -196,6 +197,7 @@ struct ImportedFileRow: View {
     @ViewBuilder
     private var menuItems: some View {
         Button("Open", action: onOpen)
+        PlayMenuItem(url: ImportedAudioStore.url(forFileNamed: file.audioFileName), duration: file.duration, player: player)
         if !file.transcript.isEmpty {
             Button("Copy") {
                 NSPasteboard.general.clearContents()
@@ -210,6 +212,24 @@ struct ImportedFileRow: View {
     /// The same text as Copy on the detail screen, speaker names included.
     private func copyText() -> String {
         file.textWithSpeakers
+    }
+}
+
+/// The same as the row's play button, for the keyboard and VoiceOver, which
+/// cannot point at the row to see it.
+struct PlayMenuItem: View {
+    let url: URL?
+    let duration: TimeInterval
+    /// Handed over: a menu is not sure to have the environment of its row.
+    let player: ImportedAudioPlayer
+
+    var body: some View {
+        if let url, FileManager.default.fileExists(atPath: url.path(percentEncoded: false)) {
+            Button(player.url == url && player.isPlaying ? "Pause" : "Play") {
+                player.load(url, duration: duration)
+                player.togglePlayback()
+            }
+        }
     }
 }
 
@@ -259,7 +279,6 @@ extension View {
     func shownOnHover(_ isHovered: Bool) -> some View {
         opacity(isHovered ? 1 : 0)
             .allowsHitTesting(isHovered)
-            .disabled(!isHovered)
     }
 }
 

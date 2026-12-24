@@ -34,6 +34,8 @@ struct FlashWhisperChecks {
         try navigation()
         heldShortcut()
         quitting()
+        try recordingKinds()
+        recordShortcut()
         try await cancelledRecordings(in: temp)
         speakerCorrections()
         try await notesAndExports(in: temp)
@@ -321,6 +323,64 @@ struct FlashWhisperChecks {
         time += 20
         check(send(.keyDown, escape, .maskSecondaryFn) || send(.keyDown, escape), "esc is taken")
         check(cancelled == 2 && !recording, "esc cancels however long it took")
+    }
+
+    static func recordingKinds() throws {
+        let fm = FileManager.default
+        let container = try ModelContainer.inMemory()
+        let context = container.mainContext
+        try fm.createDirectory(at: ImportedAudioStore.directory, withIntermediateDirectories: true)
+        func add(_ title: String, _ prefix: String) -> ImportedFile {
+            let name = prefix + UUID().uuidString + ".wav"
+            fm.createFile(atPath: ImportedAudioStore.directory.appending(path: name).path, contents: Data([1]))
+            let file = ImportedFile(title: title, importedAt: .now.addingTimeInterval(-60 * 86400), transcript: "Hi", audioFileName: name)
+            context.insert(file)
+            return file
+        }
+        let dated = "Recording, " + Date.now.formatted(date: .abbreviated, time: .shortened)
+        let recording = add(dated, ImportedAudioStore.recordingPrefix)
+        let older = add(dated, ""), imported = add("Interview", ""), meeting = add("Call", ImportedAudioStore.meetingPrefix)
+        let paused = add("Later", ImportedAudioStore.recordingPrefix)
+        paused.pausedAt = 0
+        recording.title = "Shopping list"
+        check(recording.isRecording && !recording.isMeeting, "a renamed recording is still a recording")
+        check(older.isRecording && !imported.isRecording && !meeting.isRecording, "other kinds as before")
+        try context.save()
+        let models = SpeechModelManager(engines: [])
+        let speakers = SpeakerAnalysisController()
+        let cleaner = RecordingCleaner(
+            modelContainer: container,
+            importer: FileImportController(speechModels: models, speakers: speakers, modelContainer: container),
+            speakers: speakers
+        )
+        check(cleaner.expiredCount(for: .month) == 2, "the setting counts recordings too")
+        cleaner.sweep(for: .month)
+        check(recording.existingAudioURL == nil && meeting.existingAudioURL == nil, "and deletes their audio")
+        check(older.existingAudioURL != nil && imported.existingAudioURL != nil && paused.existingAudioURL != nil,
+              "but not of older ones, imports or what is not transcribed yet")
+        check(recording.transcript == "Hi", "the text stays")
+        for file in [older, imported, paused] { ImportedAudioStore.delete(fileNamed: file.audioFileName) }
+    }
+
+    static func recordShortcut() {
+        func store(_ name: String, _ prepare: (UserDefaults) -> Void = { _ in }) -> (ShortcutStore, UserDefaults) {
+            let defaults = UserDefaults(suiteName: "FlashWhisperChecks.\(name)")!
+            defaults.removePersistentDomain(forName: "FlashWhisperChecks.\(name)")
+            prepare(defaults)
+            return (ShortcutStore(defaults: defaults), defaults)
+        }
+        let space = Shortcut.key(keyCode: 49, modifiers: .option)
+        let (new, defaults) = store("new")
+        check(new.shortcut(for: .toggleRecording) == nil && new.isDefault, "a new user gets no recording shortcut")
+        defaults.set(true, forKey: "hasCompletedOnboarding")
+        check(ShortcutStore(defaults: defaults).shortcut(for: .toggleRecording) == nil, "nor after the setup")
+        let (old, kept) = store("old") { $0.set(true, forKey: "hasCompletedOnboarding") }
+        check(old.shortcut(for: .toggleRecording) == space, "who has been using it keeps it")
+        check(ShortcutStore(defaults: kept).shortcut(for: .toggleRecording) == space, "for good")
+        check(old.shortcut(for: .pushToTalk) != nil && old.shortcut(for: .pasteLast) != nil, "with the others")
+        old.set(nil, for: .toggleRecording)
+        check(ShortcutStore(defaults: kept).shortcut(for: .toggleRecording) == nil, "removing it lasts")
+        for name in ["new", "old"] { UserDefaults.standard.removePersistentDomain(forName: "FlashWhisperChecks.\(name)") }
     }
 
     static func quitting() {

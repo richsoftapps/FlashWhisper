@@ -343,7 +343,7 @@ final class FileImportController {
         let name = if let speaking = job.meetingSpeaking {
             try await ImportedAudioStore.storeMeeting(job.url, speaking: speaking)
         } else {
-            try await ImportedAudioStore.store(job.url)
+            try await ImportedAudioStore.store(job.url, isRecording: job.isNewRecording)
         }
         let context = modelContainer.mainContext
         let audio = try? AVAudioFile(forReading: job.url)
@@ -407,7 +407,7 @@ final class FileImportController {
                 if let speaking = job.meetingSpeaking {
                     storedName = try await ImportedAudioStore.storeMeeting(job.url, speaking: speaking)
                 } else {
-                    storedName = try await ImportedAudioStore.store(job.url)
+                    storedName = try await ImportedAudioStore.store(job.url, isRecording: job.isNewRecording)
                 }
                 // A job removed while it was running is dropped at the next step.
                 guard queue[job.id] === job, let stored = ImportedAudioStore.url(forFileNamed: storedName) else {

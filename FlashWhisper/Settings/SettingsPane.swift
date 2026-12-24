@@ -12,6 +12,7 @@ enum SettingsPane: String, Identifiable {
     case appearance
     case sound
     case shortcuts
+    case storage
     case application
     case permissions
 
@@ -21,7 +22,7 @@ enum SettingsPane: String, Identifiable {
     static let groups: [[SettingsPane]] = [
         [.models, .dictation, .meetings],
         [.appearance, .sound, .shortcuts],
-        [.application, .permissions],
+        [.storage, .application, .permissions],
     ]
 
     var title: LocalizedStringKey {
@@ -31,6 +32,7 @@ enum SettingsPane: String, Identifiable {
         case .appearance: "Appearance"
         case .sound: "Sound"
         case .shortcuts: "Shortcuts"
+        case .storage: "Storage"
         case .application: "Application"
         case .permissions: "Permissions"
         case .models: "Models"
@@ -44,6 +46,7 @@ enum SettingsPane: String, Identifiable {
         case .appearance: "circle.lefthalf.filled"
         case .sound: "speaker.wave.2.fill"
         case .shortcuts: "keyboard.fill"
+        case .storage: "internaldrive.fill"
         case .application: "macwindow"
         case .permissions: "hand.raised.fill"
         case .models: "cpu"

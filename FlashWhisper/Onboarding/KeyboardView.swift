@@ -130,10 +130,7 @@ private struct KeyboardKeyView: View {
             shape.fill(isTarget ? Color(white: 0.07) : Color(white: 0.17))
             if isTarget {
                 shape
-                    .fill(RadialGradient(
-                        colors: [Color(red: 0.80, green: 0.66, blue: 0.93), OnboardingStyle.accent, Color(red: 0.36, green: 0.29, blue: 0.62)],
-                        center: .bottomLeading, startRadius: 0, endRadius: 110
-                    ))
+                    .fill(OnboardingStyle.accent)
                     .opacity(isPressed ? 1 : 0)
             }
             label.foregroundStyle(.white.opacity(isTarget ? 0.95 : 0.35))
@@ -143,7 +140,6 @@ private struct KeyboardKeyView: View {
             }
         }
         .scaleEffect(isPressed ? 0.95 : 1)
-        .shadow(color: isPressed ? OnboardingStyle.accent.opacity(0.7) : .clear, radius: 18)
         // Down at once, like the key itself, and up more softly.
         .animation(isPressed ? .snappy(duration: 0.1) : .spring(duration: 0.35, bounce: 0.35), value: isPressed)
     }

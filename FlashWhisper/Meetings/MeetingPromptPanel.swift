@@ -14,6 +14,8 @@ final class MeetingPromptPanel {
         var detail: String
         var primaryTitle: String
         var secondaryTitle: String
+        /// Red is only for the button that starts a recording.
+        var isPrimaryRecording = true
         var onPrimary: () -> Void
         var onSecondary: () -> Void
     }
@@ -52,7 +54,7 @@ final class MeetingPromptPanel {
     }
 }
 
-private struct MeetingPromptView: View {
+struct MeetingPromptView: View {
     let prompt: MeetingPromptPanel.Prompt
 
     var body: some View {
@@ -81,7 +83,8 @@ private struct MeetingPromptView: View {
                 Text(verbatim: prompt.primaryTitle)
                     .padding(.horizontal, 12)
                     .frame(height: 26)
-                    .background(.red, in: Capsule())
+                    .foregroundStyle(prompt.isPrimaryRecording ? .white : .black)
+                    .background(prompt.isPrimaryRecording ? .red : .white.opacity(0.92), in: Capsule())
             }
         }
         .buttonStyle(.plain)

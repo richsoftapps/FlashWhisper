@@ -16,12 +16,14 @@ struct OnboardingView: View {
     @State private var language = Locale.current.language.languageCode?.identifier ?? ""
     @State private var isGoingBack = false
     @Environment(AppNavigation.self) private var navigation
+    @Environment(SpeechModelManager.self) private var speechModels
 
     private func finish(openPicker: Bool = true) {
         UserDefaults.standard.set(goal.rawValue, forKey: SettingsKey.startGoal)
         navigation.selection = goal == .meetings ? .meetings : .home
         onFinish()
-        if goal == .files && openPicker { navigation.importFiles() }
+        // Without its model yet, a file would only fail.
+        if goal == .files && openPicker && speechModels.selectedModel != nil { navigation.importFiles() }
     }
     @Environment(\.accessibilityReduceMotion) private var reduceMotion
     #if DEBUG
@@ -62,6 +64,9 @@ struct OnboardingView: View {
                     .buttonStyle(.plain)
                     .padding(18)
             }
+        }
+        .overlay(alignment: .topTrailing) {
+            if step != .welcome, step != .model { ModelDownloadStatus().padding(18) }
         }
         .overlay(alignment: .bottom) {
             // The tests that follow have their own way past them.
@@ -130,6 +135,32 @@ private extension AnyTransition {
             insertion: .offset(x: back ? -60 : 60).combined(with: .opacity),
             removal: .offset(x: back ? 60 : -60).combined(with: .opacity)
         )
+    }
+}
+
+/// The model that is still downloading while the setup goes on.
+private struct ModelDownloadStatus: View {
+    @Environment(SpeechModelManager.self) private var models
+
+    var body: some View {
+        ForEach(models.models) { model in
+            switch models.installState(of: model) {
+            case .downloading(let progress):
+                Text("Model \(progress, format: .percent.precision(.fractionLength(0)))")
+                    .monospacedDigit()
+                    .help("\(model.name) is downloading")
+            case .preparing:
+                Text("Preparing model…")
+            case .failed:
+                Label("Download failed", systemImage: "exclamationmark.triangle.fill")
+                    .foregroundStyle(.orange)
+                    .help("Go back to try again, or do so later in Settings.")
+            default:
+                EmptyView()
+            }
+        }
+        .font(.callout)
+        .foregroundStyle(.secondary)
     }
 }
 
@@ -223,20 +254,13 @@ private struct WelcomeView: View {
 
 enum OnboardingStyle {
     /// Marks what has worked, and the key to press.
-    static let accent = Color(red: 0.58, green: 0.46, blue: 0.84)
+    static let accent = Color.accentColor
 }
 
 struct OnboardingBackground: View {
     var body: some View {
-        ZStack {
-            Color(red: 0.12, green: 0.12, blue: 0.13)
-            LinearGradient(
-                colors: [Color(red: 0.36, green: 0.30, blue: 0.40).opacity(0.55), .clear],
-                startPoint: .top,
-                endPoint: .center
-            )
-        }
-        .ignoresSafeArea()
+        Color(red: 0.12, green: 0.12, blue: 0.13)
+            .ignoresSafeArea()
     }
 }
 

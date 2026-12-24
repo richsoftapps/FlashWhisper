@@ -423,27 +423,13 @@ private struct TranscriptSegmentRow: View {
     private static let actionWidth: CGFloat = 24
 
     var body: some View {
-        Group {
-            if let onPlay {
-                Button(action: onPlay) { line }
-                    .buttonStyle(.plain)
-                    .help("Play from here")
-            } else {
-                // Keep the transcript readable after the audio expires.
-                line
-            }
-        }
-        // Over the button, not inside it, so that they keep their own clicks.
+        line
+        // Over the text, not beside it, so that it can use the whole width.
         .overlay(alignment: .topTrailing) { rowActions }
         .onHover {
             isHovered = $0
             if $0 { hasActions = true }
             onPoint($0)
-        }
-        .accessibilityAddTraits(isActive ? .isSelected : [])
-        .accessibilityActions {
-            Button(bookmarked ? "Remove Bookmark" : "Bookmark", action: toggleBookmark)
-            Button("Edit or Split…", action: edit)
         }
         .appPopover(isPresented: $isEditing) { editor }
         .contextMenu { menuItems }
@@ -546,18 +532,41 @@ private struct TranscriptSegmentRow: View {
 
     private var line: some View {
         HStack(alignment: .firstTextBaseline, spacing: 10) {
-            // The time stays quiet until the row is pointed at or played,
-            // so the text is what the eye lands on.
-            Text(verbatim: TranscriptPlayerBar.time(segment.start, showsHours: showsHours))
-                .font(.caption)
-                .monospacedDigit()
-                .foregroundStyle(timeStyle)
-                .frame(width: showsHours ? 52 : 38, alignment: .leading)
+            // It is what plays: the text is left to be selected.
+            Button { onPlay?() } label: {
+                HStack(spacing: 3) {
+                    if onPlay != nil {
+                        Image(systemName: "play.fill")
+                            .font(.system(size: 7))
+                            .opacity(isHovered || isActive ? 1 : 0)
+                    }
+                    Text(verbatim: TranscriptPlayerBar.time(segment.start, showsHours: showsHours))
+                        .font(.caption)
+                        .monospacedDigit()
+                }
+                .foregroundStyle(isActive ? AnyShapeStyle(Color.accentColor) : AnyShapeStyle(.secondary))
+                .frame(width: showsHours ? 62 : 48, alignment: .leading)
+                .contentShape(Rectangle())
+            }
+            .buttonStyle(.plain)
+            // Without audio there is nothing to play.
+            .allowsHitTesting(onPlay != nil)
+            .help(onPlay == nil ? "" : "Play from here")
+            .accessibilityLabel(onPlay == nil ? "Time" : "Play from here")
+            .accessibilityRemoveTraits(onPlay == nil ? .isButton : [])
+            .accessibilityValue(TranscriptPlayerBar.time(segment.start, showsHours: showsHours))
             VStack(alignment: .leading, spacing: 5) {
                 Text(displayText)
                     .font(.body)
                     .lineSpacing(4)
                     .multilineTextAlignment(.leading)
+                    .textSelection(.enabled)
+                    .accessibilityValue(bookmarked ? Text("Bookmark") : Text(verbatim: ""))
+                    .accessibilityAddTraits(isActive ? .isSelected : [])
+                    .accessibilityActions {
+                        Button(bookmarked ? "Remove Bookmark" : "Bookmark", action: toggleBookmark)
+                        Button("Edit or Split…", action: edit)
+                    }
                 if !markers.isEmpty { TranscriptNoteLabels(markers: markers) }
             }
             .frame(maxWidth: .infinity, alignment: .leading)
@@ -568,7 +577,6 @@ private struct TranscriptSegmentRow: View {
                 Color.clear.frame(width: Self.actionWidth - 10, height: 1)
             }
         }
-        .accessibilityValue(bookmarked ? Text("Bookmark") : Text(verbatim: ""))
         .padding(.horizontal, 8)
         .padding(.vertical, 3)
         .background(background, in: RoundedRectangle(cornerRadius: 6))
@@ -604,11 +612,6 @@ private struct TranscriptSegmentRow: View {
             }
         }
         .padding(14)
-    }
-
-    private var timeStyle: AnyShapeStyle {
-        if isActive { return AnyShapeStyle(Color.accentColor) }
-        return isHovered && onPlay != nil ? AnyShapeStyle(.secondary) : AnyShapeStyle(.tertiary)
     }
 
     private var background: Color {

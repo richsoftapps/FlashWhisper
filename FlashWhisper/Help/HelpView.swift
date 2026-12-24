@@ -61,7 +61,7 @@ struct HelpView: View {
                         Text("Text and audio stay on this Mac. You can keep the text only, keep no dictations at all, or have older audio deleted.")
                         Text("Dictations without speech are deleted after \(RecordingCleaner.daysWithoutText) days.")
                     } actions: {
-                        Button("Storage…") { navigation.openSettings(.application) }
+                        Button("Storage…") { navigation.openSettings(.storage) }
                     }
                 }
                 .frame(maxWidth: 620, alignment: .leading)

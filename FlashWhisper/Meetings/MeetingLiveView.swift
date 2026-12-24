@@ -53,7 +53,7 @@ struct MeetingLiveView: View {
                     .textFieldStyle(.plain)
                     .font(.title2.weight(.semibold))
                 HStack(spacing: 14) {
-                    Label(meetings.isPaused ? "Paused" : "Happening now", systemImage: "circle.fill")
+                    Label(meetings.isPaused ? "Paused" : "Recording", systemImage: "circle.fill")
                         .labelStyle(MeetingStatusLabelStyle())
                         .foregroundStyle(meetings.isPaused ? AnyShapeStyle(.secondary) : AnyShapeStyle(.red))
                     if meetings.recordsSystemAudio {

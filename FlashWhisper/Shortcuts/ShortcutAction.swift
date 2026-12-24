@@ -44,10 +44,11 @@ enum ShortcutAction: String, CaseIterable, Identifiable {
     var defaultShortcut: Shortcut? {
         switch self {
         case .pushToTalk: .modifier(keyCode: Shortcut.fnKeyCode)
-        case .toggleRecording: .key(keyCode: kVK_Space, modifiers: .option)
         case .cancelRecording: .key(keyCode: kVK_Escape, modifiers: [])
         case .pasteLast: .key(keyCode: kVK_ANSI_V, modifiers: [.control, .command])
-        case .send, .mouse: nil
+        // ⌥Space, which it once was, opens other apps on many Macs, and here
+        // it would start to record.
+        case .toggleRecording, .send, .mouse: nil
         }
     }
 

@@ -3,8 +3,10 @@
 //  FlashWhisper
 //
 
+import AppKit
 import AVFoundation
 import Observation
+import SwiftUI
 
 /// Records the microphone, for as long as the user likes, and hands the
 /// recording to the importer, which transcribes it and lists it on Home.
@@ -39,6 +41,7 @@ final class VoiceRecordingController {
     @ObservationIgnored private let panel = VoiceRecordingPanel()
     @ObservationIgnored private let peaks = Peaks()
     @ObservationIgnored private var meterTask: Task<Void, Never>?
+    @ObservationIgnored private var messageTask: Task<Void, Never>?
     @ObservationIgnored private var startedAt = Date.now
     /// Time spent paused, and when the pause under way began.
     @ObservationIgnored private var pausedSeconds: TimeInterval = 0
@@ -56,6 +59,28 @@ final class VoiceRecordingController {
     /// Takes the message about the last recording away.
     func dismissError() {
         errorMessage = nil
+        messageTask?.cancel()
+        if phase == .idle { panel.hide() }
+    }
+
+    /// Says what went wrong over the other apps, where a recording is mostly
+    /// started from. With the main window in front, its notice is enough.
+    private func fail(_ error: any Error) {
+        errorMessage = error.localizedDescription
+        phase = .idle
+        guard !NSApp.isActive || NSApp.keyWindow == nil else {
+            panel.hide()
+            return
+        }
+        panel.show(for: self)
+        AccessibilityNotification.Announcement(error.localizedDescription).post()
+        messageTask?.cancel()
+        messageTask = Task { [weak self] in
+            try? await Task.sleep(for: .seconds(10))
+            guard !Task.isCancelled, let self, phase == .idle else { return }
+            // The notice in the main window stays.
+            panel.hide()
+        }
     }
 
     func toggle() async {
@@ -110,8 +135,7 @@ final class VoiceRecordingController {
             panel.show(for: self)
         } catch {
             ErrorLog.record(error, in: "Recording")
-            errorMessage = error.localizedDescription
-            phase = .idle
+            fail(error)
         }
     }
 
@@ -159,7 +183,9 @@ final class VoiceRecordingController {
         } catch {
             // Too short to be worth keeping.
             MeetingRecorder.discard(recorder.folder)
-            errorMessage = error.localizedDescription
+            folder = nil
+            fail(error)
+            return
         }
         folder = nil
         panel.hide()
