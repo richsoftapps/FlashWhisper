@@ -41,22 +41,33 @@ struct FlashWhisperApp: App {
             _fileImporter = State(initialValue: importer)
             let calendar = MeetingCalendar()
             _calendar = State(initialValue: calendar)
-            _meetings = State(initialValue: MeetingController(
+            let meetings = MeetingController(
                 importer: importer, speechModels: models, calendar: calendar, modelContainer: container
-            ))
+            )
+            _meetings = State(initialValue: meetings)
             let voiceRecording = VoiceRecordingController(importer: importer)
             _voiceRecording = State(initialValue: voiceRecording)
             let cleaner = RecordingCleaner(modelContainer: container, importer: importer, speakers: speakers)
             cleaner.start()
             _recordingCleaner = State(initialValue: cleaner)
-            _dictation = State(initialValue: DictationController(
+            let dictation = DictationController(
                 speechModels: models, speakers: speakers, modelContainer: container,
                 onToggleRecording: { Task { await voiceRecording.toggle() } },
                 onChooseModel: {
                     navigation.openSettings(.models)
                     Self.showMainWindow()
                 }
-            ))
+            )
+            _dictation = State(initialValue: dictation)
+            AppDelegate.shouldQuit = {
+                let quit = QuitGuard(
+                    dictation: dictation, voiceRecording: voiceRecording, meetings: meetings, importer: importer
+                )
+                guard QuitGuard.isLoggingOut || quit.confirm() else { return false }
+                meetings.endForQuitting()
+                voiceRecording.endForQuitting()
+                return true
+            }
         } catch {
             // Nothing in the app works without its store.
             fatalError("Could not open the data store: \(error)")

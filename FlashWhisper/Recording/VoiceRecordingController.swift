@@ -140,6 +140,12 @@ final class VoiceRecordingController {
         }
     }
 
+    /// Ends the recording as the app quits. The next launch finishes it.
+    func endForQuitting() {
+        recorder?.stop()
+        recorder = nil
+    }
+
     /// Ends the recording and queues it for transcription.
     func stop() async {
         guard phase == .recording, let recorder else { return }

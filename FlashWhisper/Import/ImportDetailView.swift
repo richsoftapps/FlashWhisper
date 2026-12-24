@@ -142,7 +142,7 @@ struct TranscriptDetailView: View {
             Button("Try Again") { importer.retry(job.id) }
             BarDivider()
             Button("Dismiss") {
-                importer.remove(job.id)
+                importer.cancel(job.id)
                 // A file transcribed again is still there to go back to.
                 if recording == nil { onBack() }
             }
@@ -158,11 +158,12 @@ struct TranscriptDetailView: View {
                 BarDivider()
             }
             Button("Cancel") {
-                importer.remove(job.id)
+                importer.cancel(job.id)
                 if recording == nil { onBack() }
             }
             .disabled(job.state == .pausing)
-            .barTip("Cancel", detail: "Discards what is transcribed so far.")
+            .barTip("Cancel", detail: job.isNewRecording
+                ? "Keeps the recording, without a transcript." : "Discards what is transcribed so far.")
         }
     }
 

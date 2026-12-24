@@ -48,6 +48,8 @@ extension ImportedFile {
 }
 
 extension SavedTranscript {
+    /// Whether its transcription was cancelled before there was any text.
+    var isNotTranscribedYet: Bool { pausedAt == 0 && transcript.isEmpty }
 
     /// What goes between two pieces of this transcript: nothing in languages
     /// written without spaces, a space otherwise.

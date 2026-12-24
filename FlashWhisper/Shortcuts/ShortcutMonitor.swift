@@ -37,6 +37,9 @@ final class ShortcutMonitor {
     /// Holding the mouse button at least this long makes it push-to-talk.
     private static let holdThreshold: TimeInterval = 0.4
 
+    /// Seconds on a clock that only goes forward.
+    var now: () -> TimeInterval = { ProcessInfo.processInfo.systemUptime }
+
     private let store: ShortcutStore
     private var tap: CFMachPort?
     private var runLoopSource: CFRunLoopSource?
@@ -44,8 +47,18 @@ final class ShortcutMonitor {
 
     /// The key of a push-to-talk key shortcut that is being held.
     private var heldKey: Int?
-    /// A modifier key that went down on its own and is still the only one.
-    private var pendingModifier: (key: Int, action: ShortcutAction)?
+    /// Another key pressed this soon after a modifier means a key combination
+    /// (fn-arrow, ⌥E…). Later than that the user is talking, and brushing
+    /// against a key must not cost them what they said.
+    static let combinationTime: TimeInterval = 1
+
+    /// A modifier key that went down on its own, and when.
+    private var pendingModifier: (key: Int, action: ShortcutAction, time: TimeInterval)?
+    /// Whether the held modifier can only be meant for dictating.
+    private var isSurelyTalking: Bool {
+        guard let pendingModifier, pendingModifier.action == .pushToTalk, isRecording() else { return false }
+        return now() - pendingModifier.time >= Self.combinationTime
+    }
     /// When the mouse shortcut went down, and whether that started a recording.
     private var mousePress: (time: TimeInterval, startedRecording: Bool)?
 
@@ -152,7 +165,7 @@ final class ShortcutMonitor {
     // MARK: Events
 
     /// - Returns: `true` to keep the event from every other app.
-    private func handle(_ input: Input) -> Bool {
+    func handle(_ input: Input) -> Bool {
         switch input.type {
         case .tapDisabledByTimeout, .tapDisabledByUserInput:
             // macOS switches a tap off when it was slow to answer.
@@ -221,7 +234,7 @@ final class ShortcutMonitor {
         default:
             // Another key was used with the modifier, so it was a modifier
             // (fn-arrow, ⌥E…), not a request to dictate.
-            interruptPendingModifier()
+            if !isSurelyTalking { interruptPendingModifier() }
             return false
         }
     }
@@ -241,7 +254,7 @@ final class ShortcutMonitor {
         if pressed.contains(key) {
             // Went down. It only counts while it is the one modifier held.
             guard pressed == [key], heldKey == nil, let action = store.action(for: .modifier(keyCode: key)) else {
-                interruptPendingModifier()
+                if !isSurelyTalking { interruptPendingModifier() }
                 return
             }
             guard pendingModifier?.key != key else { return }
@@ -251,9 +264,9 @@ final class ShortcutMonitor {
                 onStart(.pushToTalk)
                 guard isRecording() else { return }
             }
-            pendingModifier = (key, action)
+            pendingModifier = (key, action, now())
         } else if let pending = pendingModifier, pending.key == key {
-            // Came back up with nothing else pressed meanwhile.
+            // Came back up, and was not part of a key combination.
             pendingModifier = nil
             switch pending.action {
             case .pushToTalk: if isRecording() { onFinish(false) }

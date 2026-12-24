@@ -3,6 +3,7 @@
 //  FlashWhisper
 //
 
+import AVFoundation
 import Foundation
 import Observation
 import SwiftData
@@ -62,6 +63,18 @@ final class FileImportController {
         fileprivate var recordingFolder: URL?
 
         var isMeeting: Bool { meetingSpeaking != nil }
+
+        /// Whether this is the first transcript of something recorded in the
+        /// app, whose audio is nowhere else.
+        var isNewRecording: Bool { recordingFolder != nil && replacement == nil }
+
+        /// Whether quitting now throws this away. A recording is found again
+        /// at the next launch, and so is a file in the watched folder. One
+        /// that failed has already said so.
+        var isLostOnQuit: Bool {
+            if case .failed = state { return false }
+            return recordingFolder == nil && watchID == nil
+        }
 
         var name: String { url.lastPathComponent }
 
@@ -170,6 +183,8 @@ final class FileImportController {
     }
 
     private var queue = JobQueue()
+    /// Recordings on their way from the queue to the list, without a transcript.
+    @ObservationIgnored private var foldersBeingKept: Set<URL> = []
 
     /// Files still being worked on, and files that failed, oldest first.
     var jobs: [Job] { queue.jobs }
@@ -244,7 +259,8 @@ final class FileImportController {
 
     /// Whether the recording in `folder` is already queued.
     func hasRecording(in folder: URL) -> Bool {
-        jobs.contains { $0.recordingFolder?.standardizedFileURL == folder.standardizedFileURL }
+        let folder = folder.standardizedFileURL
+        return foldersBeingKept.contains(folder) || jobs.contains { $0.recordingFolder?.standardizedFileURL == folder }
     }
 
     /// A replacement stays in the queue across navigation. Its original
@@ -256,18 +272,25 @@ final class FileImportController {
 
     func resume(_ recording: any SavedTranscript) {
         guard let pausedAt = recording.pausedAt else { return }
-        enqueueReplacement(recording, language: recording.pausedLanguage, startOffset: pausedAt)
+        if recording.isNotTranscribedYet {
+            // Nothing to be consistent with, and the language may be why it
+            // was cancelled: take the one chosen now.
+            enqueueReplacement(recording, language: UserDefaults.standard.spokenLanguage, startOffset: 0,
+                               requiresLanguage: false)
+        } else {
+            enqueueReplacement(recording, language: recording.pausedLanguage, startOffset: pausedAt)
+        }
     }
 
     private func enqueueReplacement(_ recording: any SavedTranscript, language: String?, startOffset: TimeInterval,
-                                    reviewWith modelID: SpeechModel.ID? = nil) {
+                                    requiresLanguage: Bool = true, reviewWith modelID: SpeechModel.ID? = nil) {
         guard job(for: recording) == nil, let url = recording.existingAudioURL else { return }
         let id = (recording as? ImportedFile)?.stableID ?? UUID()
         guard queue[id] == nil else { return }
         if modelID == nil { speakers.cancel(recording) }
         let job = Job(id: id, url: url, title: recording.title, replacement: recording)
         job.language = language
-        job.requiresLanguage = true
+        job.requiresLanguage = requiresLanguage
         job.pinnedModelID = modelID
         job.needsReview = modelID != nil
         job.startOffset = startOffset
@@ -284,7 +307,64 @@ final class FileImportController {
         transcription?.task.cancel()
     }
 
-    /// Cancels a waiting or running job, or dismisses a failed one.
+    /// Cancels a waiting or running job, or dismisses a failed one, as the
+    /// user asks for. That is about the transcript: something recorded in the
+    /// app stays, to be transcribed later or deleted from the list.
+    func cancel(_ id: Job.ID) {
+        guard let job = queue[id], job.isNewRecording, let folder = job.recordingFolder else {
+            remove(id)
+            return
+        }
+        foldersBeingKept.insert(folder.standardizedFileURL)
+        remove(id)
+        Task {
+            do {
+                try await keepWithoutTranscript(job)
+                MeetingRecorder.discard(folder)
+            } catch {
+                // Back where it was, rather than gone until the next launch.
+                ErrorLog.record(error, in: "Recording")
+                let failed = Job(id: job.id, url: job.url, title: job.title)
+                failed.language = job.language
+                failed.meetingSpeaking = job.meetingSpeaking
+                failed.bookmarks = job.bookmarks
+                failed.discardAudio = job.discardAudio
+                failed.recordingFolder = folder
+                failed.state = .failed(error.localizedDescription)
+                queue.append(failed)
+            }
+            foldersBeingKept.remove(folder.standardizedFileURL)
+        }
+    }
+
+    /// Lists a recording as one that is paused before its first word.
+    private func keepWithoutTranscript(_ job: Job) async throws {
+        // Its own copy: the cancelled run deletes the one it made.
+        let name = if let speaking = job.meetingSpeaking {
+            try await ImportedAudioStore.storeMeeting(job.url, speaking: speaking)
+        } else {
+            try await ImportedAudioStore.store(job.url)
+        }
+        let context = modelContainer.mainContext
+        let audio = try? AVAudioFile(forReading: job.url)
+        let file = ImportedFile(
+            importID: job.id, title: job.title,
+            duration: audio.map { Double($0.length) / $0.fileFormat.sampleRate } ?? 0, audioFileName: name
+        )
+        file.bookmarks = job.bookmarks
+        file.discardAudioAfterProcessing = job.discardAudio
+        file.pausedAt = 0
+        context.insert(file)
+        do {
+            try context.save()
+        } catch {
+            context.delete(file)
+            ImportedAudioStore.delete(fileNamed: name)
+            throw error
+        }
+    }
+
+    /// Takes a job out of the queue, and stops it if it is running.
     func remove(_ id: Job.ID) {
         guard let job = queue.remove(id) else { return }
         job.onFinish?()

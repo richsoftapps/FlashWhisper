@@ -35,6 +35,8 @@ final class DictationController {
     private(set) var unheard: UnheardDictation?
     /// Set for a moment after a dictation that failed.
     private(set) var failure: DictationFailure?
+    /// Set for a moment after a dictation was cancelled.
+    private(set) var cancelled: CancelledDictation?
     /// Set for a moment after a dictation whose text was not inserted.
     private(set) var waitingText: WaitingText?
     /// The microphone that sent no sound in the last dictation, until the next one starts.
@@ -116,6 +118,7 @@ final class DictationController {
         silentMicrophone = nil
         hideUnheard()
         waitingText = nil
+        cancelled = nil
         // Last, as it also takes the window with these messages away.
         dismissError()
 
@@ -163,11 +166,29 @@ final class DictationController {
 
     private func cancelRecording() {
         guard phase == .recording else { return }
-        _ = recorder.stop()
+        let recording = recorder.stop()
         endSound()
         setPhase(transcription == nil ? .idle : .transcribing)
-        // Of a dictation before this one.
+        keepCancelled(DictationAttempt(
+            recording: recording, heldTime: ContinuousClock.now - startTime, microphone: microphoneName,
+            storage: storage, targetApp: targetApp
+        ))
+    }
+
+    /// Offers to undo cancelling, if there is anything to bring back.
+    func keepCancelled(_ attempt: DictationAttempt) {
+        cancelled = CancelledDictation(attempt)
+        // Also those of a dictation before this one.
         showMessages()
+    }
+
+    /// Goes on with the cancelled dictation as if it had been finished, for
+    /// the app that is in front now.
+    func undoCancel() {
+        guard phase == .idle, var attempt = cancelled?.attempt else { return }
+        cancelled = nil
+        attempt.targetApp = output.frontApp()
+        transcribe(attempt)
     }
 
     /// Puts the Mac's sound back as it was, then plays the stop sound, so it
@@ -319,7 +340,7 @@ final class DictationController {
     private func showMessages() {
         messageTask?.cancel()
         overlay?.update(for: self)
-        guard phase == .idle, let time = failure?.visibleTime ?? waitingText.map({ _ in .seconds(6) }) else { return }
+        guard phase == .idle, let time = failure?.visibleTime ?? cancelled?.visibleTime ?? waitingText.map({ _ in .seconds(6) }) else { return }
         messageTask = Task { [weak self] in
             try? await Task.sleep(for: time)
             guard !Task.isCancelled else { return }
@@ -333,6 +354,8 @@ final class DictationController {
         if failure != nil {
             failure = nil
             failedAttempt = nil
+        } else if cancelled != nil {
+            cancelled = nil
         } else {
             waitingText = nil
         }

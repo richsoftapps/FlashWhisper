@@ -34,7 +34,7 @@ enum ShortcutAction: String, CaseIterable, Identifiable {
         switch self {
         case .pushToTalk: "Hold to dictate into any app, release when done"
         case .toggleRecording: "Tap to start a recording that is saved on Home, tap again to stop"
-        case .cancelRecording: "Discards the active dictation"
+        case .cancelRecording: "Ends the dictation without inserting text"
         case .send: "Press during a dictation to insert the text and press Return"
         case .pasteLast: "Inserts the text of your last dictation again"
         case .mouse: "Tap to start and stop dictating, or hold and release when done"
