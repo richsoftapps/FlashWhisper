@@ -14,7 +14,7 @@ struct FlashWhisperApp: App {
     @State private var speechModels: SpeechModelManager
     @State private var dictation: DictationController
     @State private var fileImporter: FileImportController
-    @State private var navigation = AppNavigation()
+    @State private var navigation: AppNavigation
     @State private var permissions = PermissionsModel()
     @State private var speakers: SpeakerAnalysisController
     @State private var meetings: MeetingController
@@ -30,6 +30,8 @@ struct FlashWhisperApp: App {
     init() {
         do {
             let container = try ModelContainer.app()
+            let navigation = AppNavigation()
+            _navigation = State(initialValue: navigation)
             let models = SpeechModelManager.live()
             modelContainer = container
             _speechModels = State(initialValue: models)
@@ -49,11 +51,26 @@ struct FlashWhisperApp: App {
             _recordingCleaner = State(initialValue: cleaner)
             _dictation = State(initialValue: DictationController(
                 speechModels: models, speakers: speakers, modelContainer: container,
-                onToggleRecording: { Task { await voiceRecording.toggle() } }
+                onToggleRecording: { Task { await voiceRecording.toggle() } },
+                onChooseModel: {
+                    navigation.openSettings(.models)
+                    Self.showMainWindow()
+                }
             ))
         } catch {
             // Nothing in the app works without its store.
             fatalError("Could not open the data store: \(error)")
+        }
+    }
+
+    /// Brings the main window forward from where there is no `openWindow`.
+    private static func showMainWindow() {
+        NSApp.activate()
+        if let window = NSApp.windows.first(where: { $0.identifier?.rawValue == mainWindowID }), window.isVisible || window.isMiniaturized {
+            window.makeKeyAndOrderFront(nil)
+        } else {
+            // As a click on the Dock icon does, which opens it again.
+            NSWorkspace.shared.open(Bundle.main.bundleURL)
         }
     }
 

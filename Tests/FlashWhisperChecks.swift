@@ -1,3 +1,4 @@
+import AppKit
 import AVFAudio
 import Foundation
 import SwiftData
@@ -28,6 +29,7 @@ struct FlashWhisperChecks {
         try await firstRun()
         listTitles()
         try await failedDictations()
+        try await dictationMessages()
         try await notesAndExports(in: temp)
         try await watcher(in: temp)
         try await pipeline(in: temp.appendingPathComponent("watch", isDirectory: true))
@@ -153,6 +155,102 @@ struct FlashWhisperChecks {
         kept.audioFileName = ""
         cleaner.deleteDictationsWithoutText(now: later)
         check(try context.fetch(FetchDescriptor<Dictation>()).isEmpty, "without audio there is nothing to spare")
+    }
+
+    /// Fails until told otherwise.
+    private actor FlakyEngine: TranscriptionEngine, Transcriber {
+        nonisolated let id = "flaky"
+        nonisolated let displayName = "Flaky"
+        nonisolated let models = [SpeechModel(id: "flaky/model", engineID: "flaky", name: "Model", summary: "",
+                                              downloadSize: 1, languages: [])]
+        nonisolated var model: SpeechModel { models[0] }
+        private var fails = true
+        func recover() { fails = false }
+        func isInstalled(_ model: SpeechModel) async -> Bool { true }
+        func download(_ model: SpeechModel, onProgress: @escaping @Sendable (Double) -> Void) async throws {}
+        func delete(_ model: SpeechModel) async throws {}
+        func loadTranscriber(for model: SpeechModel) async throws -> any Transcriber { self }
+        func transcribe(_ audio: AudioSource, options: TranscriptionOptions,
+                        onProgress: @escaping @Sendable (TranscriptionUpdate) -> Void) async throws -> Transcript {
+            if fails { throw CocoaError(.featureUnsupported) }
+            return Transcript(text: "Hello there.", segments: [.init(text: "Hello there.", start: 0, end: 1)])
+        }
+        func unload() async {}
+    }
+
+    static func dictationMessages() async throws {
+        let container = try ModelContainer.inMemory()
+        let suite = "FlashWhisperChecks.dictationMessages"
+        let defaults = UserDefaults(suiteName: suite)!
+        defer { defaults.removePersistentDomain(forName: suite) }
+        let engine = FlakyEngine()
+        let models = SpeechModelManager(engines: [engine], defaults: defaults)
+        await models.refresh()
+        models.selectedModelID = "flaky/model"
+        // Stands for the app in front. No target means the user has left it.
+        let front = NSRunningApplication.current
+        var inserted: [String] = []
+        var copied: [String] = []
+        let controller = DictationController(
+            speechModels: models, speakers: SpeakerAnalysisController(), modelContainer: container,
+            onToggleRecording: {},
+            output: DictationOutput(
+                frontApp: { front }, insert: { inserted.append($0); return true }, copy: { copied.append($0) }
+            ),
+            overlay: nil
+        )
+        func dictate(_ storage: DictationStorage, into app: NSRunningApplication?) {
+            let samples = (0..<16000).map { Float(sin(Double($0) / 20)) * 0.2 }
+            controller.transcribe(DictationAttempt(
+                recording: .init(samples: samples, sampleRate: 16000), heldTime: .seconds(1), microphone: "Test",
+                storage: storage, targetApp: app
+            ))
+        }
+        func finish() async throws {
+            for _ in 0..<250 where controller.phase != .idle { try await Task.sleep(for: .milliseconds(20)) }
+            check(controller.phase == .idle, "a dictation ends")
+        }
+        func saved() throws -> [Dictation] { try container.mainContext.fetch(FetchDescriptor<Dictation>()) }
+
+        dictate(.off, into: front)
+        try await finish()
+        check(controller.failure?.remedy == .retry(isKept: false), "a failure can be tried again without a history")
+        check(try saved().isEmpty && controller.lastError != nil, "and leaves nothing behind")
+        check(controller.failure!.visibleTime > DictationFailure.noModel.visibleTime, "the only copy stays longer")
+        controller.dismissMessage()
+        check(controller.failure == nil && controller.lastError != nil, "the main window still says so")
+        controller.retry()
+        check(controller.phase == .idle, "nothing to try again once dismissed")
+
+        dictate(.audioAndText, into: front)
+        try await finish()
+        check(controller.failure?.remedy == .retry(isKept: true), "a failure kept in the history")
+        check(try saved().map(\.transcriptionFailed) == [true], "is listed as failed")
+        controller.retry()
+        try await finish()
+        check(try saved().count == 1 && controller.failure != nil, "failing again does not list it twice")
+        await engine.recover()
+        controller.retry()
+        try await finish()
+        check(inserted == ["Hello there."] && controller.failure == nil, "trying again inserts the text")
+        check(controller.lastError == nil && controller.failedDictation == nil, "and settles the error")
+        check(try saved().map(\.text) == ["Hello there."], "in place of the failed entry")
+
+        dictate(.off, into: nil)
+        try await finish()
+        check(inserted.count == 1 && copied == ["Hello there."], "without a history, text for another app is copied")
+        check(try saved().count == 1 && controller.waitingText == .onClipboard, "but not saved")
+        dictate(.textOnly, into: nil)
+        try await finish()
+        check(copied.count == 1 && controller.waitingText == .inHistory, "with one, the clipboard is left alone")
+        controller.dismissMessage()
+        check(controller.waitingText == nil, "its message can go")
+
+        // The first one's news must survive the second one finishing.
+        dictate(.off, into: nil)
+        dictate(.off, into: front)
+        try await finish()
+        check(controller.waitingText == .onClipboard && inserted.count == 2, "a later dictation does not hide it")
     }
 
     static func failedDownload() async throws {

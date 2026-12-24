@@ -99,5 +99,8 @@ private struct MeetingPromptView: View {
         .shadow(color: .black.opacity(0.4), radius: 12, y: 6)
         // Room for the shadow, which the borderless panel does not draw itself.
         .padding(20)
+        .onAppear {
+            AccessibilityNotification.Announcement("\(prompt.title). \(prompt.detail)").post()
+        }
     }
 }

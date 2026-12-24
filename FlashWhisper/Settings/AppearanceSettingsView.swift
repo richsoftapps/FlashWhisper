@@ -22,7 +22,7 @@ struct AppearanceSettingsView: View {
             }
             SettingsRow(
                 title: "Recording window",
-                help: "The small window that floats over other apps while you dictate."
+                help: "The small window that floats over other apps while you dictate. With None it only appears when something goes wrong."
             ) {
                 ForEach(RecordingWindowStyle.allCases) { option in
                     OptionTile(title: option.title, isSelected: recordingWindowStyle == option) {
