@@ -60,6 +60,7 @@ struct HomeHistory: View {
                 LazyVStack(alignment: .leading, spacing: 0, pinnedViews: [.sectionHeaders]) {
                     ForEach(Self.days(of: shown), id: \.day) { day in
                         HomeDaySection(
+                            day: day.day,
                             title: HomeDayTitle.text(for: day.day, today: today),
                             entries: day.entries,
                             onOpen: onOpen
@@ -153,6 +154,7 @@ private enum HomeDayTitle {
 
 /// One day's recordings, under its title.
 private struct HomeDaySection: View {
+    let day: Date
     let title: String
     let entries: [RecordingEntry]
     var onOpen: (OpenedRecording) -> Void
@@ -160,6 +162,7 @@ private struct HomeDaySection: View {
     var body: some View {
         Section {
             RecordingEntryList(entries: entries, onOpen: onOpen)
+                .scrollDay(day)
                 .padding(.bottom, 22)
         } header: {
             RecordingDayTitle(title: title)

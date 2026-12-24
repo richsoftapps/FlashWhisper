@@ -24,6 +24,7 @@ Tests/run-checks.sh "$derived"
 | 받아쓰기 체험 | Dictate in any app을 선택하고 한국어 모델을 준비한다. 단축키를 누르고 말한 문장이 화면에 표시된다. 체험 문장은 Home과 다른 앱에 남지 않는다. |
 | 받아쓰기 실패 | 전사가 실패하면 다른 앱 위에 "Could not transcribe"가 뜬다. Try Again을 누르면 지금 커서가 있는 곳에 입력된다. 모델이 없을 때는 Choose Model이 창을 닫아 둔 상태에서도 Models 설정을 연다. Recording window가 None이어도 안내는 보인다. |
 | 앱 전환 | 전사 중에 다른 앱으로 옮긴다. 기록을 보관하면 Paste Here가, No history이면 클립보드에 복사했다는 안내가 뜬다. |
+| 화면 이동 | Home을 내려 기록을 열고 Meetings에 다녀오면 그 기록이 그대로 열려 있다. 사이드바의 Home을 다시 누르면 목록이 있던 위치로 돌아온다. 기록을 연 채 파일을 끌어다 놓으면 진행 상황이 보이는 목록 맨 위로 간다. 예전 회의를 연 채 메뉴 막대에서 Record Meeting을 고르면 새 회의 화면이 열린다. |
 | 회의 자동 녹음 | When a call starts를 자동으로 두고 통화를 시작한다. "Recording this meeting"이 뜨고, Don't Record를 누르면 녹음이 버려지고 그 통화는 다시 녹음되지 않는다. |
 | 앱별 문체 | Settings → Dictation → App preferences에서 두 앱에 Message와 Email을 지정한다. 같은 평서문을 번갈아 입력해 끝 마침표가 달라지는지 확인한다. Code 모드에서는 커서 앞 문장에 따라 식별자 대소문자를 바꾸지 않는다. |
 | 회의록 | 녹음 화면에서 ⌘B로 표시하고 메뉴에서 Decision 또는 Action item을 추가한다. 녹음 후 Notes의 항목을 누르면 원래 구간으로 이동하고 보관한 음성이 재생된다. |

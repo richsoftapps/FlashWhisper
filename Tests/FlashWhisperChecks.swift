@@ -30,6 +30,7 @@ struct FlashWhisperChecks {
         listTitles()
         try await failedDictations()
         try await dictationMessages()
+        try navigation()
         try await notesAndExports(in: temp)
         try await watcher(in: temp)
         try await pipeline(in: temp.appendingPathComponent("watch", isDirectory: true))
@@ -251,6 +252,50 @@ struct FlashWhisperChecks {
         dictate(.off, into: front)
         try await finish()
         check(controller.waitingText == .onClipboard && inserted.count == 2, "a later dictation does not hide it")
+    }
+
+    static func navigation() throws {
+        let container = try ModelContainer.inMemory()
+        let context = container.mainContext
+        let dictation = Dictation(text: "Hello")
+        context.insert(dictation)
+        try context.save()
+        let navigation = AppNavigation()
+        navigation.selection = .home
+        navigation.home.search = "hel"
+        navigation.home.filter = .dictations
+        navigation.home.opened = .dictation(dictation)
+        let meeting = UUID()
+        navigation.show(.meetings)
+        navigation.meetings.openID = meeting
+        navigation.show(.home)
+        check(navigation.home.opened != nil && navigation.home.search == "hel", "a page comes back as it was left")
+        navigation.show(.home)
+        check(navigation.home.opened == nil, "choosing the page again goes back to its list")
+        check(navigation.home.search == "hel" && navigation.home.filter == .dictations, "with its search and filter")
+        check(navigation.meetings.openID == meeting, "and leaves the other page alone")
+
+        navigation.home.opened = .file(UUID())
+        navigation.show(.vocabulary)
+        navigation.showImports()
+        check(navigation.selection == .home && navigation.home.opened == nil, "an import shows its progress")
+
+        navigation.meetingPhaseChanged(to: .recording, startedAutomatically: true)
+        check(navigation.meetings.openID == meeting, "a meeting nobody started takes nothing away")
+        navigation.meetingPhaseChanged(to: .recording, startedAutomatically: false)
+        check(navigation.meetings.openID == nil, "one the user started is shown")
+        navigation.meetings.leftLiveMeeting = true
+        navigation.meetingPhaseChanged(to: .saving, startedAutomatically: false)
+        check(navigation.meetings.leftLiveMeeting, "ending it does not bring it back")
+        navigation.meetingPhaseChanged(to: .idle, startedAutomatically: false)
+        check(!navigation.meetings.leftLiveMeeting, "the next one is shown again")
+
+        navigation.open(dictation)
+        check(navigation.home.search.isEmpty && navigation.home.opened?.exists == true, "open a dictation")
+        dictation.delete()
+        check(navigation.home.opened?.exists == false, "not one that is deleted")
+        try context.save()
+        check(navigation.home.opened?.exists == false, "nor once that is saved")
     }
 
     static func failedDownload() async throws {

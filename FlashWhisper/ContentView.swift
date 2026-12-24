@@ -113,6 +113,10 @@ struct ContentView: View {
                 dictation.stopMonitoring()
             }
         }
+        // Here, as it can start and end while another page is showing.
+        .onChange(of: meetings.phase, initial: true) { _, phase in
+            navigation.meetingPhaseChanged(to: phase, startedAutomatically: meetings.startedAutomatically)
+        }
         .onChange(of: permissions.status(of: .calendar)) {
             Task { await calendar.refresh() }
         }
@@ -135,7 +139,7 @@ struct ContentView: View {
     private func importFiles(_ urls: [URL]) {
         navigation.importPickerError = nil
         importer.enqueue(urls)
-        navigation.selection = .home
+        navigation.showImports()
     }
 
     @ViewBuilder

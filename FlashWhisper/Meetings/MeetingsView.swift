@@ -12,51 +12,44 @@ import SwiftUI
 struct MeetingsView: View {
     @Environment(MeetingController.self) private var meetings
 
-    /// The open meeting: the id of its import job, which its saved file keeps.
-    @State private var openID: UUID?
-    /// Whether the user went back to the list while a meeting is recorded.
-    @State private var leftLiveMeeting = false
-    @State private var search = ""
-    @State private var showsSearch = false
     @Environment(AppNavigation.self) private var navigation
     @State private var selection = RecordingSelection()
 
     var body: some View {
-        Group {
-            if let openID {
-                MeetingDetail(id: openID) {
-                    self.openID = nil
-                }
-                .environment(\.recordingSearchTerm, search)
-            } else if meetings.isUnderWay, !leftLiveMeeting {
-                MeetingLiveView {
-                    leftLiveMeeting = true
-                } onFinish: {
-                    openID = $0
-                }
-            } else {
-                list
+        if let openID = navigation.meetings.openID {
+            MeetingDetail(id: openID) {
+                navigation.meetings.openID = nil
             }
-        }
-        .onChange(of: meetings.phase) { _, phase in
-            // The next meeting opens by itself again.
-            if phase == .idle { leftLiveMeeting = false }
+            .id(openID)
+            .environment(\.recordingSearchTerm, navigation.meetings.search)
+        } else if meetings.isUnderWay, !navigation.meetings.leftLiveMeeting {
+            MeetingLiveView {
+                navigation.meetings.leftLiveMeeting = true
+            } onFinish: {
+                navigation.meetings.openID = $0
+            }
+        } else {
+            list
         }
     }
 
     private var list: some View {
-        VStack(spacing: 0) {
+        @Bindable var navigation = navigation
+        let search = navigation.meetings.search
+        return VStack(spacing: 0) {
             if selection.isActive {
                 SelectionHeader(selection: selection)
             } else {
                 PageHeader(title: "Meetings") {
                     EmptyView()
                 } actions: {
-                    if showsSearch {
-                        SearchField(prompt: "Search meetings", text: $search) { showsSearch = false }
+                    if navigation.meetings.showsSearch {
+                        SearchField(prompt: "Search meetings", text: $navigation.meetings.search) {
+                            navigation.meetings.showsSearch = false
+                        }
                     } else {
                         BarGroup {
-                            Button { showsSearch = true } label: {
+                            Button { navigation.meetings.showsSearch = true } label: {
                                 Image(systemName: "magnifyingglass")
                             }
                             .keyboardShortcut("f", modifiers: .command)
@@ -74,17 +67,17 @@ struct MeetingsView: View {
                     }
                 }
             }
-            ScrollView {
+            PageScrollView(scroll: navigation.meetings.scroll) {
                 VStack(alignment: .leading, spacing: 24) {
                     if meetings.isUnderWay {
-                        MeetingUnderWayBar { leftLiveMeeting = false }
+                        MeetingUnderWayBar { navigation.meetings.leftLiveMeeting = false }
                     } else if search.isEmpty, !selection.isActive {
                         // Out of the way of what is searched for or picked.
                         MeetingNotices()
                         MeetingsComingUp()
                     }
-                    MeetingJobs { openID = $0 }
-                    MeetingHistory(search: search, selection: selection) { openID = $0 }
+                    MeetingJobs { navigation.meetings.openID = $0 }
+                    MeetingHistory(search: search, selection: selection) { navigation.meetings.openID = $0 }
                 }
                 .padding(.horizontal, 28)
                 .padding(.top, 20)
@@ -310,6 +303,7 @@ private struct MeetingHistory: View {
                             if case .file(let id) = opened { onOpen(id) }
                         }
                     }
+                    .scrollDay(day.day)
                 }
             }
             .selectable(days.flatMap(\.files).map(RecordingEntry.file), with: selection)
