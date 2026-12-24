@@ -35,6 +35,7 @@ struct FlashWhisperChecks {
         heldShortcut()
         quitting()
         try await cancelledRecordings(in: temp)
+        try dictionary()
         speakerCorrections()
         try await notesAndExports(in: temp)
         try await watcher(in: temp)
@@ -400,6 +401,72 @@ struct FlashWhisperChecks {
         let info = try JSONDecoder().decode(MeetingRecorder.Info.self, from: Data(contentsOf: recorder.folder.appending(path: "info.json")))
         check(info.title == "Planning" && info.isMeeting == true, "a meeting keeps its name when the app quits")
         MeetingRecorder.discard(recorder.folder)
+    }
+
+    static func dictionary() throws {
+        // Held: a context does not keep its container.
+        let container = try ModelContainer.inMemory()
+        let context = container.mainContext
+        func words() throws -> [VocabularyWord] { try context.fetch(FetchDescriptor<VocabularyWord>()) }
+        func entries(_ search: String = "") throws -> [VocabularyEntry] { VocabularyEntry.entries(in: try words(), matching: search) }
+
+        var draft = VocabularyDraft()
+        check(draft.terms.isEmpty, "nothing to add yet")
+        draft.spelling = " OpenAI "
+        check(draft.terms == ["OpenAI"], "a word alone corrects its capitalization")
+        draft.heardAs = "open ai, opening eye , Open AI,"
+        check(draft.terms == ["open ai", "opening eye"], "several ways it is heard, each once")
+        draft.save(in: context)
+        check(try words().count == 2 && entries().count == 1, "are one entry")
+        check(context.vocabularyReplacer().apply(to: "Open AI and opening eye") == "OpenAI and OpenAI", "that corrects each")
+        check(try entries("eye").first?.heardAs.count == 2 && entries("none").isEmpty, "found whole by any of them")
+
+        draft = VocabularyDraft(try entries()[0])
+        draft.heardAs = "open ai, open a i"
+        check(draft.conflict(in: try words()) == nil, "an entry is not in its own way")
+        draft.save(in: context)
+        check(try Set(words().map(\.term)) == ["open ai", "open a i"], "editing adds and removes them")
+        draft = VocabularyDraft()
+        draft.spelling = "Other"
+        draft.heardAs = "x, OPEN AI"
+        check(draft.conflict(in: try words())?.replacement == "OpenAI", "one heard as belongs to one entry")
+        context.insert(VocabularyWord(term: "a, b", replacement: "AB"))
+        draft = VocabularyDraft(try entries("AB")[0])
+        draft.spelling = "A-B"
+        check(draft.terms == ["a, b"], "an older one with a comma stays whole")
+
+        let existing = [VocabularyReplacer.Rule(term: "open ai", replacement: "OpenAI"), .init(term: "notion", replacement: "Notion")]
+        let file = VocabularyImport(contents: """
+        \u{FEFF}Kubernetes
+        cube control,kubectl
+        Open  AI -> OpenAi
+        notion\tNotion
+
+        cube control,other
+        "Smith, J.","Smith, John"
+        a,b,c
+        x ->
+        "open
+        """, existing: existing)
+        check(file.added.map(\.replacement) == ["Kubernetes", "kubectl", "Smith, John"], "words, pairs and quoted fields")
+        check(file.added[2].term == "Smith, J." && file.added[0].term == "Kubernetes", "with what they are heard as")
+        check(file.conflicts.map(\.current.replacement) == ["OpenAI"], "another spelling is not taken silently")
+        check(file.duplicates == 2 && file.unreadable == 3, "the rest is counted")
+
+        // Held: a context does not keep its container.
+        let storeContainer = try ModelContainer.inMemory()
+        let store = storeContainer.mainContext
+        for rule in existing { store.insert(VocabularyWord(term: rule.term, replacement: rule.replacement)) }
+        func stored() throws -> [VocabularyWord] { try store.fetch(FetchDescriptor<VocabularyWord>()) }
+        try store.add(file, replacesConflicts: false, to: stored())
+        check(try stored().count == 5 && stored().contains { $0.replacement == "OpenAI" }, "mine is kept")
+        try store.add(VocabularyImport(contents: "open ai,OpenAi", existing: existing), replacesConflicts: true, to: stored())
+        check(try stored().count == 5 && stored().contains { $0.replacement == "OpenAi" }, "or replaced when asked to")
+
+        let rules = [VocabularyReplacer.Rule(term: "a -> \"b\", c", replacement: "x→y"),
+                     .init(term: "노션", replacement: "Notion", matchesInsideWords: true)]
+        let again = VocabularyImport(contents: VocabularyFile.csv(rules), existing: [])
+        check(again.added == rules && again.unreadable == 0, "an exported dictionary comes back the same")
     }
 
     static func speakerCorrections() {

@@ -26,6 +26,8 @@ final class AppNavigation {
 
     /// What Home and Meetings show, kept while another page is open.
     var home = HomePage()
+    /// What the Dictionary is searched for, kept in the same way.
+    var vocabularySearch = ""
     var meetings = MeetingsPage()
 
     struct HomePage {
