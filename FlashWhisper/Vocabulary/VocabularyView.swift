@@ -18,6 +18,8 @@ struct VocabularyView: View {
     @State private var draft: DictionaryDraft?
     @State private var showsImporter = false
     @State private var importError: String?
+    /// An entry waiting for the user to agree to delete it.
+    @State private var deleting: VocabularyWord?
 
     var body: some View {
         VStack(spacing: 0) {
@@ -79,7 +81,7 @@ struct VocabularyView: View {
                             DictionaryRow(word: word) {
                                 draft = DictionaryDraft(word)
                             } onDelete: {
-                                modelContext.delete(word)
+                                deleting = word
                             }
                         }
                     }
@@ -97,6 +99,15 @@ struct VocabularyView: View {
                 importError = nil
                 search = ""
             }
+        }
+        .confirmationDialog(
+            deleting.map { Text("Delete “\($0.replacement)”?") } ?? Text(verbatim: ""),
+            isPresented: Binding { deleting != nil } set: { if !$0 { deleting = nil } },
+            presenting: deleting
+        ) { word in
+            Button("Delete", role: .destructive) { modelContext.delete(word) }
+        } message: { _ in
+            Text("New transcripts will no longer be corrected with it. This can't be undone.")
         }
         .fileImporter(isPresented: $showsImporter, allowedContentTypes: [.plainText, .commaSeparatedText]) { result in
             importWords(from: result)
@@ -293,6 +304,6 @@ private struct DictionaryRow: View {
     private var actions: some View {
         Button("Edit…", action: onEdit)
         Divider()
-        Button("Delete", role: .destructive, action: onDelete)
+        Button("Delete…", role: .destructive, action: onDelete)
     }
 }

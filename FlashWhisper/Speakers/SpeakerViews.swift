@@ -51,6 +51,7 @@ struct SpeakerStatusCard: View {
     @Environment(SpeakerAnalysisController.self) private var speakers
     @AppStorage(SettingsKey.identifySpeakersOnImport) private var automaticallyIdentifiesSpeakers = false
     @State private var showsNames = false
+    @State private var confirmsAnalysis = false
 
     private var phase: SpeakerAnalysisController.Phase? { speakers.phase(for: recording) }
 
@@ -69,8 +70,12 @@ struct SpeakerStatusCard: View {
                 .foregroundStyle(.secondary)
             Button("Edit…") { showsNames = true }
                 .appPopover(isPresented: $showsNames) { nameEditor }
-            Button("Redo") { speakers.analyze(recording) }
-                .help("Identify the speakers again. Names and manual changes are lost.")
+            Button("Identify Again…") { confirmsAnalysis = true }
+                .confirmationDialog("Identify the speakers again?", isPresented: $confirmsAnalysis) {
+                    Button("Identify Again", role: .destructive) { speakers.analyze(recording) }
+                } message: {
+                    Text("Speaker names and the changes you made to who says what are lost. This can't be undone.")
+                }
         }
         .buttonStyle(.link)
         .font(.callout)

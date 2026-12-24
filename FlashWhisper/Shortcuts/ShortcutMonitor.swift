@@ -16,7 +16,7 @@ import AppKit
 final class ShortcutMonitor {
     /// Whether a dictation is running, which decides what a shortcut does.
     var isRecording: () -> Bool = { false }
-    var onStart: () -> Void = {}
+    var onStart: (_ action: ShortcutAction) -> Void = { _ in }
     /// `send` is true when the text should be followed by Return.
     var onFinish: (_ send: Bool) -> Void = { _ in }
     var onCancel: () -> Void = {}
@@ -215,7 +215,7 @@ final class ShortcutMonitor {
             if !input.isRepeat {
                 interruptPendingModifier()
                 heldKey = input.keyCode
-                onStart()
+                onStart(.pushToTalk)
             }
             return true
         default:
@@ -248,7 +248,7 @@ final class ShortcutMonitor {
             if action == .pushToTalk {
                 // Releasing this modifier may finish only the recording it started.
                 guard !isRecording() else { return }
-                onStart()
+                onStart(.pushToTalk)
                 guard isRecording() else { return }
             }
             pendingModifier = (key, action)
@@ -275,7 +275,7 @@ final class ShortcutMonitor {
     private func mouseDown(_ input: Input) -> Bool {
         guard store.action(for: .mouse(button: input.button)) == .mouse else { return false }
         let wasRecording = isRecording()
-        if !wasRecording { onStart() }
+        if !wasRecording { onStart(.mouse) }
         mousePress = (ProcessInfo.processInfo.systemUptime, !wasRecording)
         return true
     }

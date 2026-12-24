@@ -53,6 +53,11 @@ final class VoiceRecordingController {
     /// Between one state and the next, when it can be neither started nor stopped.
     var isBusy: Bool { phase == .starting || phase == .saving }
 
+    /// Takes the message about the last recording away.
+    func dismissError() {
+        errorMessage = nil
+    }
+
     func toggle() async {
         if isRecording {
             await stop()

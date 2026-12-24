@@ -16,10 +16,12 @@ struct WindowNotices: View {
             DictationNotices { navigation.openSettings(.models) }
             FnKeyNotice()
             if let error = voiceRecording.errorMessage {
-                Notice(text: "\(error)", symbolName: "xmark.octagon.fill", tint: .red)
+                Notice(text: "\(error)", symbolName: "xmark.octagon.fill", tint: .red, onDismiss: voiceRecording.dismissError)
             }
             if let error = navigation.importPickerError {
-                Notice(text: "\(error)", symbolName: "xmark.octagon.fill", tint: .red)
+                Notice(text: "\(error)", symbolName: "xmark.octagon.fill", tint: .red, onDismiss: {
+                    navigation.importPickerError = nil
+                })
             }
         }
         .padding(.horizontal, 20)

@@ -23,6 +23,8 @@ final class DictationController {
     /// Recent microphone levels from 0 to 1, oldest first, for the waveform.
     private(set) var levels: [Float] = Array(repeating: 0, count: DictationController.levelCount)
     private(set) var noMicrophoneSignal = false
+    /// The shortcut that started the current recording, which decides how it ends.
+    private(set) var startedBy = ShortcutAction.pushToTalk
     /// Why the last dictation produced no text, until the next one starts.
     private(set) var lastError: String?
     /// The last dictation, kept to try again, if it could not be transcribed.
@@ -69,7 +71,7 @@ final class DictationController {
         self.speakers = speakers
         self.modelContainer = modelContainer
         keyMonitor.isRecording = { [weak self] in self?.phase == .recording }
-        keyMonitor.onStart = { [weak self] in self?.startRecording() }
+        keyMonitor.onStart = { [weak self] in self?.startRecording(by: $0) }
         keyMonitor.onFinish = { [weak self] send in self?.finishRecording(send: send) }
         keyMonitor.onCancel = { [weak self] in self?.cancelRecording() }
         keyMonitor.onToggleRecording = onToggleRecording
@@ -95,8 +97,9 @@ final class DictationController {
         finishRecording()
     }
 
-    private func startRecording() {
+    private func startRecording(by action: ShortcutAction) {
         guard phase != .recording else { return }
+        startedBy = action
         dismissError()
         lastTextIsOnClipboard = false
         silentMicrophone = nil
@@ -387,6 +390,14 @@ final class DictationController {
         }
         phase = newPhase
         overlay.update(for: self)
+    }
+
+    func dismissSilentMicrophone() {
+        silentMicrophone = nil
+    }
+
+    func dismissClipboardNotice() {
+        lastTextIsOnClipboard = false
     }
 
     /// Takes the message about the last dictation away.
