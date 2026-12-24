@@ -215,7 +215,7 @@ final class CorrectionHistory {
             let words = try context.fetch(FetchDescriptor<VocabularyWord>())
             let key = VocabularyReplacer.key(for: pair.term)
             guard !words.contains(where: { VocabularyReplacer.key(for: $0.term) == key }) else {
-                error = String(localized: "This term already exists. Edit it in Vocabulary.")
+                error = String(localized: "This term already exists. Edit it in Dictionary.")
                 return
             }
             let word = VocabularyWord(term: pair.term, replacement: pair.replacement)

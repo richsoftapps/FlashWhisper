@@ -140,7 +140,7 @@ struct CorrectionBar: View {
                     HStack {
                         Text(verbatim: "\(pair.term) → \(pair.replacement)").lineLimit(2)
                         Spacer()
-                        Button("Add to Vocabulary") { history.addToVocabulary(pair, in: context) }
+                        Button("Add to Dictionary") { history.addToVocabulary(pair, in: context) }
                         Button("Dismiss") { history.suggestion = nil }
                     }
                 }

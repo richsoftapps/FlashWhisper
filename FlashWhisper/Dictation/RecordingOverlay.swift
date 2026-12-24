@@ -100,8 +100,8 @@ private struct RecordingOverlayView: View {
                 Text(controller.phase == .recording ? "Dictate" : "Transcribing…")
                 Spacer(minLength: 12)
                 if controller.phase == .recording {
-                    if let stop = ShortcutStore.shared.primary?.shortcut {
-                        shortcut("Stop", key: stop.label)
+                    if let started = ShortcutStore.shared.shortcut(for: controller.startedBy) {
+                        shortcut(controller.startedBy == .pushToTalk ? "Release to insert" : "Stop", key: started.label)
                     }
                     if let cancel = ShortcutStore.shared.shortcut(for: .cancelRecording) {
                         shortcut("Cancel", key: cancel.label)

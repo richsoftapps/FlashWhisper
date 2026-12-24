@@ -126,6 +126,7 @@ struct DictationNotices: View {
     @Environment(DictationController.self) private var dictation
     @Environment(SpeechModelManager.self) private var speechModels
     @Environment(AppNavigation.self) private var navigation
+    @AppStorage(SettingsKey.microphoneUID) private var microphoneUID = ""
 
     var body: some View {
         if speechModels.selectedModel == nil {
@@ -137,7 +138,7 @@ struct DictationNotices: View {
             }
         }
         if let error = dictation.lastError {
-            Notice(text: "\(error)", symbolName: "xmark.octagon.fill", tint: .red) {
+            Notice(text: "\(error)", symbolName: "xmark.octagon.fill", tint: .red, onDismiss: dictation.dismissError) {
                 if let failed = dictation.failedDictation, failed.modelContext != nil, !failed.isDeleted {
                     Button("Show Recording") {
                         navigation.open(failed)
@@ -146,10 +147,12 @@ struct DictationNotices: View {
                 }
             }
         }
-        if let microphone = dictation.silentMicrophone {
+        // Nothing left to say once another microphone is in use.
+        if let microphone = dictation.silentMicrophone,
+           microphone == ConnectedMicrophones.shared.nameInUse(for: microphoneUID) {
             Notice(
                 text: "No sound came from \(microphone). Check that it is not muted, or choose another microphone.",
-                symbolName: "mic.slash.fill", tint: .orange
+                symbolName: "mic.slash.fill", tint: .orange, onDismiss: dictation.dismissSilentMicrophone
             ) {
                 Menu("Change Microphone") {
                     MicrophoneOptions()
@@ -162,7 +165,7 @@ struct DictationNotices: View {
         if dictation.lastTextIsOnClipboard {
             Notice(
                 text: "The text was copied instead of inserted, because FlashWhisper does not have Accessibility access. Press ⌘V to paste it.",
-                symbolName: "doc.on.clipboard", tint: .orange
+                symbolName: "doc.on.clipboard", tint: .orange, onDismiss: dictation.dismissClipboardNotice
             )
         }
     }

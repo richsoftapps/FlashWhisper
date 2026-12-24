@@ -27,6 +27,8 @@ struct TranscriptDetailView: View {
     @State private var waveform: [UInt8] = []
     @State private var exportError: String?
     @State private var isRetranscribing = false
+    /// Waits for the user to confirm: a deleted recording cannot be brought back.
+    @State private var confirmsDeletion = false
     @State private var copies = 0
     @State private var isCopied = false
     @AppStorage(SettingsKey.showsMeetingPanel) private var showsMeetingPanel = false
@@ -65,6 +67,13 @@ struct TranscriptDetailView: View {
                 }
             }
         }
+        .confirmationDialog("Delete this recording?", isPresented: $confirmsDeletion) {
+            Button("Delete", role: .destructive) {
+                if let recording { delete(recording) }
+            }
+        } message: {
+            Text("Its text and audio are deleted. This can't be undone.")
+        }
         .alert(
             "Could Not Export",
             isPresented: Binding { exportError != nil } set: { if !$0 { exportError = nil } }
@@ -73,6 +82,13 @@ struct TranscriptDetailView: View {
         } message: {
             Text(verbatim: exportError ?? "")
         }
+    }
+
+    private func delete(_ recording: any SavedTranscript) {
+        player.unload()
+        speakers.cancel(recording)
+        recording.delete()
+        onBack()
     }
 
     private var toolbar: some View {
@@ -215,12 +231,9 @@ struct TranscriptDetailView: View {
                 Divider()
             }
             Button(role: .destructive) {
-                player.unload()
-                speakers.cancel(recording)
-                recording.delete()
-                onBack()
+                confirmsDeletion = true
             } label: {
-                Label("Delete", systemImage: "trash")
+                Label("Delete…", systemImage: "trash")
             }
         } label: {
             Image(systemName: "ellipsis")
