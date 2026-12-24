@@ -72,6 +72,8 @@ struct FirstModelView: View {
                     }
                     Button("Download Model") {
                         choice = model.id
+                        // Now, as setup can be left while it downloads.
+                        UserDefaults.standard.set(language, forKey: SettingsKey.dictationLanguage)
                         manager.download(model)
                     }
                     .buttonStyle(OnboardingButtonStyle(isPrimary: true, isLarge: true))

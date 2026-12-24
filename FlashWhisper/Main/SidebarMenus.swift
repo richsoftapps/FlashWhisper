@@ -100,24 +100,36 @@ private struct ModelMenu: View {
 
 private struct LanguageMenu: View {
     @Environment(SpeechModelManager.self) private var models
+    @Environment(AppNavigation.self) private var navigation
     @AppStorage(SettingsKey.dictationLanguage) private var language = ""
     @State private var editsFavorites = false
 
     var body: some View {
         let model = models.selectedModel
-        let value = LanguagePicker.title(of: LanguagePicker.resolved(language, for: model))
+        let mismatch = LanguageMismatch(language: language, models: models)
+        let value = LanguagePicker.title(of: language)
         SidebarMenu(value: value) {
-            LanguageOptions(model: model, selection: $language) { editsFavorites = true }
+            if let mismatch {
+                LanguageMismatchOptions(mismatch: mismatch) { navigation.openSettings(.models) }
+            }
+            LanguageOptions(model: model, selection: $language, showsMismatch: true) { editsFavorites = true }
         } icon: {
-            Image(systemName: "globe")
+            Image(systemName: mismatch == nil ? "globe" : "exclamationmark.triangle.fill")
                 .font(.system(size: 12, weight: .medium))
-                .foregroundStyle(.secondary)
+                .foregroundStyle(mismatch == nil ? AnyShapeStyle(.secondary) : AnyShapeStyle(.orange))
+        } status: {
+            if mismatch != nil {
+                Text("Not supported by this model")
+                    .fixedSize(horizontal: false, vertical: true)
+            }
         }
         .disabled(model == nil)
         .favoriteLanguagesEditor(isPresented: $editsFavorites, model: model)
-        .help("The language spoken in dictations, meetings and imported files")
+        .help(mismatch.map {
+            Text("\($0.model.name) does not support \($0.language.name). It goes by the language it detects instead.")
+        } ?? Text("The language spoken in dictations, meetings and imported files"))
         .accessibilityLabel("Language")
-        .accessibilityValue(value)
+        .accessibilityValue(mismatch == nil ? value : Text("\(value), not supported by this model"))
     }
 }
 

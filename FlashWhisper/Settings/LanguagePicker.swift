@@ -64,6 +64,43 @@ private struct FavoriteLanguagesEditor: ViewModifier {
     }
 }
 
+/// The chosen language when the model in use does not know it, so that it
+/// goes by what it detects instead.
+struct LanguageMismatch {
+    let language: SpokenLanguage
+    let model: SpeechModel
+    /// Models on this Mac that know the language, the likeliest first.
+    let alternatives: [SpeechModel]
+
+    /// - Returns: `nil` when all is well, or there is no model to go by.
+    init?(language code: String, models: SpeechModelManager) {
+        guard !code.isEmpty, let model = models.selectedModel, !model.selectableLanguages.contains(code) else { return nil }
+        language = SpokenLanguage(code: code)
+        self.model = model
+        alternatives = models.firstModels(for: code).filter { models.installState(of: $0) == .installed }
+    }
+}
+
+/// The ways out of a mismatch, on top of a menu of languages.
+struct LanguageMismatchOptions: View {
+    let mismatch: LanguageMismatch
+    /// Shows the models to download.
+    var onOpenModels: () -> Void
+
+    @Environment(SpeechModelManager.self) private var models
+
+    var body: some View {
+        Section("\(mismatch.model.name) does not support \(mismatch.language.name)") {
+            ForEach(mismatch.alternatives) { model in
+                Button("Use \(model.name)") { models.selectedModelID = model.id }
+            }
+            if mismatch.alternatives.isEmpty {
+                Button("Download a Model for \(mismatch.language.name)…", action: onOpenModels)
+            }
+        }
+    }
+}
+
 /// The languages of a model as the items of a menu, the one in use checked.
 ///
 /// Toggles rather than a `Picker`, which cannot have a button between its
@@ -72,6 +109,9 @@ struct LanguageOptions: View {
     let model: SpeechModel?
     /// A BCP-47 code, or empty for auto-detect.
     @Binding var selection: String
+    /// Leaves every item unchecked while the choice is not one of them,
+    /// instead of checking Auto-detect, which nobody chose.
+    var showsMismatch = false
     /// Opens the favorites editor. `nil` leaves the item out, where there is
     /// no window to show the editor in.
     var onEditFavorites: (() -> Void)?
@@ -117,7 +157,8 @@ struct LanguageOptions: View {
 
     private func option(_ code: String) -> some View {
         // Choosing the one in use again keeps it.
-        Toggle(isOn: Binding { LanguagePicker.resolved(selection, for: model) == code } set: { _ in selection = code }) {
+        let current = showsMismatch ? selection : LanguagePicker.resolved(selection, for: model)
+        return Toggle(isOn: Binding { current == code } set: { _ in selection = code }) {
             LanguagePicker.title(of: code)
         }
     }
