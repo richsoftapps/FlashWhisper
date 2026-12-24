@@ -181,7 +181,8 @@ struct SpeakerActions {
     /// Gives everything the first speaker says to the second.
     var merge: (Int, Int) -> Void
 
-    init(recording: some SpeakerRecording, player: ImportedAudioPlayer) {
+    init(recording: some SpeakerRecording, player: ImportedAudioPlayer, merge: @escaping (Int, Int) -> Void) {
+        self.merge = merge
         rename = { recording.renameSpeaker($0, to: $1) }
         playSample = player.isLoaded
             ? { speaker in
@@ -189,7 +190,6 @@ struct SpeakerActions {
                 player.play(from: sample.start, until: sample.end)
             }
             : nil
-        merge = { recording.mergeSpeaker($0, into: $1) }
     }
 }
 

@@ -106,15 +106,25 @@ final class CorrectionHistory {
         let id = UUID()
         let before: Transcript
         let after: Transcript
-        let pair: Pair?
-        let count: Int
+        var pair: Pair?
+        var count = 1
+        /// What to say about it, if it did not change the text.
+        var summary: String?
+        /// The names of the speakers before and after, if it renumbered them.
+        /// Otherwise names given since are left alone.
+        var names: (before: [Int: String], after: [Int: String])?
     }
+
+    /// How many changes can be undone. Correcting the speakers takes one for
+    /// every passage.
+    private static let limit = 30
 
     private var history: [Change] = []
     private var counts: [Pair: Int] = [:]
     var suggestion: Pair?
     var error: String?
     var lastCount: Int? { history.last?.count }
+    var lastSummary: String? { history.last?.summary }
 
     @discardableResult
     func apply(_ preview: TranscriptCorrection, excluding excluded: Set<Int>, to recording: any SavedTranscript,
@@ -131,21 +141,68 @@ final class CorrectionHistory {
     }
 
     func edit(_ recording: any SavedTranscript, index: Int, text: String, undoManager: UndoManager? = nil) {
-        let before = Transcript(text: recording.transcript, segments: recording.segments)
+        let before = Self.state(of: recording)
         guard before.segments.indices.contains(index) else { return }
         let original = recording.document.displaySegment(at: index).text
         recording.replaceSegment(at: index, with: text)
-        let after = Transcript(text: recording.transcript, segments: recording.segments)
+        let after = Self.state(of: recording)
         guard before != after else { return }
         let pair = before.text == after.text ? nil : Pair.change(from: original, to: text)
         remember(Change(before: before, after: after, pair: pair, count: 1), for: recording, undoManager: undoManager)
+    }
+
+    /// Moves the segment at an index to another speaker.
+    func assign(_ recording: any SavedTranscript, index: Int, to speaker: Int, undoManager: UndoManager? = nil) {
+        // A menu can outlive the line it was opened on.
+        guard recording.segments.indices.contains(index) else { return }
+        change(recording, undoManager: undoManager) {
+            recording.assignSegment(at: index, to: speaker)
+            // Their number can be another one now.
+            guard let speaker = recording.segments[index].speaker else { return nil }
+            return String(localized: "Moved one passage to \(SpeakerStyle.name(for: speaker, in: recording.speakerNames))")
+        }
+    }
+
+    /// Gives everything one speaker says to another.
+    func mergeSpeaker(_ recording: any SavedTranscript, _ source: Int, into target: Int, undoManager: UndoManager? = nil) {
+        let names = recording.speakerNames
+        change(recording, undoManager: undoManager) {
+            recording.mergeSpeaker(source, into: target)
+            return String(localized: "Merged \(SpeakerStyle.name(for: source, in: names)) into \(SpeakerStyle.name(for: target, in: names))")
+        }
+    }
+
+    /// Joins the segment at an index to the one before it.
+    func mergeUp(_ recording: any SavedTranscript, index: Int, undoManager: UndoManager? = nil) {
+        change(recording, undoManager: undoManager) {
+            recording.mergeSegmentWithPrevious(at: index)
+            return String(localized: "Merged two passages")
+        }
+    }
+
+    /// - Parameter body: Makes the change, and says what it was.
+    private func change(_ recording: any SavedTranscript, undoManager: UndoManager?, _ body: () -> String?) {
+        let before = Self.state(of: recording)
+        let names = recording.speakerNames
+        let summary = body()
+        let after = Self.state(of: recording)
+        guard before != after else { return }
+        let renamed = recording.speakerNames
+        remember(
+            Change(before: before, after: after, summary: summary, names: names == renamed ? nil : (names, renamed)),
+            for: recording, undoManager: undoManager
+        )
+    }
+
+    private static func state(of recording: any SavedTranscript) -> Transcript {
+        Transcript(text: recording.transcript, segments: recording.segments)
     }
 
     private var actionName: String { String(localized: "Transcript Edit") }
 
     private func remember(_ change: Change, for recording: any SavedTranscript, undoManager: UndoManager?) {
         history.append(change)
-        if history.count > 10 { history.removeFirst() }
+        if history.count > Self.limit { history.removeFirst() }
         // Keep the full snapshots in the bounded history, not in the window's undo stack.
         undoManager?.registerUndo(withTarget: self) { [weak recording, weak undoManager, id = change.id] target in
             guard let recording, !recording.isDeleted, target.history.last?.id == id else { return }
@@ -183,7 +240,7 @@ final class CorrectionHistory {
 
     func canUndo(_ recording: any SavedTranscript) -> Bool {
         guard let last = history.last else { return false }
-        return matches(last.after, recording)
+        return matches(last.after, recording) && (last.names == nil || last.names?.after == recording.speakerNames)
     }
 
     func undo(_ recording: any SavedTranscript, undoManager: UndoManager? = nil) {
@@ -199,12 +256,15 @@ final class CorrectionHistory {
         guard canUndo(recording), let last = history.popLast() else { return }
         recording.transcript = last.before.text
         recording.segments = last.before.segments
+        if let names = last.names { recording.speakerNames = names.before }
         if let pair = last.pair, pair.isNameCandidate { counts[pair, default: 0] -= last.count }
         suggestion = nil
         undoManager?.registerUndo(withTarget: self) { [weak recording, weak undoManager] target in
-            guard let recording, !recording.isDeleted, target.matches(last.before, recording) else { return }
+            guard let recording, !recording.isDeleted, target.matches(last.before, recording),
+                  last.names == nil || last.names?.before == recording.speakerNames else { return }
             recording.transcript = last.after.text
             recording.segments = last.after.segments
+            if let names = last.names { recording.speakerNames = names.after }
             target.remember(last, for: recording, undoManager: undoManager)
         }
         undoManager?.setActionName(actionName)

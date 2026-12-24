@@ -60,7 +60,9 @@ struct RecordingTranscript<Header: View>: View {
         let segments = recording.segments
         let speakerNames = recording.speakerNames
         let speakerCount = (segments.compactMap(\.speaker).max() ?? -1) + 1
-        let actions = SpeakerActions(recording: recording, player: player)
+        let actions = SpeakerActions(recording: recording, player: player) {
+            history.mergeSpeaker(recording, $0, into: $1, undoManager: undoManager)
+        }
         let showsHours = recording.duration >= 3600
         let search = TranscriptSearch(segments: segments, query: find.query, speaker: find.speaker, body: text)
         let current = find.current(in: search)
@@ -130,9 +132,9 @@ struct RecordingTranscript<Header: View>: View {
                                     showsHours: showsHours,
                                     player: player,
                                     actions: actions,
-                                    onAssign: recording.assignSegment(at:to:),
+                                    onAssign: { history.assign(recording, index: $0, to: $1, undoManager: undoManager) },
                                     onEdit: { history.edit(recording, index: $0, text: $1, undoManager: undoManager) },
-                                    onMergeUp: recording.mergeSegmentWithPrevious(at:)
+                                    onMergeUp: { history.mergeUp(recording, index: $0, undoManager: undoManager) }
                                 )
                             } else {
                                 Text(verbatim: recording.textWithSpeakers)
@@ -357,6 +359,9 @@ private struct TranscriptSegmentList: View {
             if speakerCount > 0 {
                 ForEach(0...min(speakerCount, 7), id: \.self) { speaker in
                     Button {
+                        // A number typed into a field is not meant for the line
+                        // the pointer happens to be over.
+                        guard (NSApp.keyWindow?.firstResponder as? NSTextView)?.isEditable != true else { return }
                         if let index = pointer.index, segments.indices.contains(index) {
                             onAssign(index, speaker)
                         }
