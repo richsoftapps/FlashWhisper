@@ -16,7 +16,9 @@ final class RecordingOverlay {
         let style = UserDefaults.standard.string(forKey: SettingsKey.recordingWindowStyle)
             .flatMap(RecordingWindowStyle.init(rawValue:)) ?? .classic
 
-        guard controller.phase != .idle || controller.unheard != nil || controller.isTextWaiting, style != .none else {
+        let hasMessage = controller.failure != nil || controller.waitingText != nil || controller.unheard != nil
+        // "None" leaves out the waveform, not what went wrong.
+        guard controller.phase == .idle ? hasMessage : style != .none else {
             panel?.orderOut(nil)
             return
         }
@@ -26,8 +28,10 @@ final class RecordingOverlay {
         let view = NSHostingView(rootView: RecordingOverlayView(controller: controller, style: style))
         panel.contentView = view
         // Only a message with a button takes clicks; the rest lets them through.
-        panel.ignoresMouseEvents = controller.phase != .idle
-            || (controller.unheard?.reason != .noSound && !controller.isTextWaiting)
+        panel.ignoresMouseEvents = controller.phase != .idle || !(
+            controller.failure != nil || controller.waitingText == .inHistory
+                || (controller.waitingText == nil && controller.unheard?.reason == .noSound)
+        )
         panel.setContentSize(view.fittingSize)
         position(panel)
         panel.orderFrontRegardless()
@@ -61,10 +65,12 @@ private struct RecordingOverlayView: View {
 
     var body: some View {
         Group {
-            if controller.phase == .idle, let unheard = controller.unheard {
-                UnheardMessage(controller: controller, unheard: unheard, isCompact: style == .mini)
-            } else if controller.phase == .idle, controller.isTextWaiting {
-                TextWaitingMessage(controller: controller, isCompact: style == .mini)
+            if controller.phase == .idle, let failure = controller.failure {
+                FailureMessage(controller: controller, failure: failure, isCompact: style != .classic)
+            } else if controller.phase == .idle, let text = controller.waitingText {
+                WaitingTextMessage(controller: controller, text: text, isCompact: style != .classic)
+            } else if controller.phase == .idle, let unheard = controller.unheard {
+                UnheardMessage(controller: controller, unheard: unheard, isCompact: style != .classic)
             } else if style == .mini {
                 mini
             } else {
@@ -234,53 +240,106 @@ private struct UnheardMessage: View {
     }
 }
 
-/// Shown when the text was not inserted, because the user had gone to another
-/// app before it was ready.
-private struct TextWaitingMessage: View {
+/// Shown when a dictation failed, with the way out if there is one.
+struct FailureMessage: View {
     let controller: DictationController
+    let failure: DictationFailure
     let isCompact: Bool
 
     var body: some View {
-        HStack(spacing: isCompact ? 8 : 12) {
-            Image(systemName: "text.badge.xmark")
-                .font(.system(size: isCompact ? 12 : 16, weight: .medium))
-                .foregroundStyle(.white.opacity(0.7))
-                .accessibilityHidden(true)
-            VStack(alignment: .leading, spacing: 2) {
-                Text("Text not inserted")
-                    .font(.system(size: isCompact ? 12 : 13, weight: .semibold))
-                    .foregroundStyle(.white)
-                if !isCompact {
-                    Text("You switched apps.")
-                        .font(.system(size: 12))
-                        .foregroundStyle(.white.opacity(0.55))
-                }
+        OverlayMessage(
+            symbolName: "exclamationmark.triangle.fill", tint: .orange,
+            title: failure.title, detail: failure.detail, isCompact: isCompact
+        ) {
+            switch failure.remedy {
+            case .chooseModel:
+                OverlayButton(title: "Choose Model", isCompact: isCompact, action: controller.chooseModel)
+            case .retry:
+                OverlayButton(title: "Try Again", isCompact: isCompact, action: controller.retry)
+            case nil:
+                EmptyView()
             }
-            .lineLimit(1)
-            if !isCompact { Spacer(minLength: 8) }
-            // The window does not take the focus, so this goes where the cursor is.
-            Button { controller.pasteLast() } label: {
-                HStack(spacing: 6) {
-                    Text("Paste Here")
-                    if !isCompact, let shortcut = ShortcutStore.shared.shortcut(for: .pasteLast) {
-                        Text(verbatim: shortcut.label)
-                            .foregroundStyle(.white.opacity(0.55))
-                    }
-                }
-                .font(.system(size: 12, weight: .medium))
-                .foregroundStyle(.white)
-                .padding(.horizontal, 10)
-                .frame(height: isCompact ? 20 : 26)
-                .background(.white.opacity(0.16), in: Capsule())
-                .contentShape(Capsule())
+            Button(action: controller.dismissMessage) {
+                Image(systemName: "xmark")
+                    .font(.system(size: isCompact ? 9 : 10, weight: .bold))
+                    .foregroundStyle(.white.opacity(0.7))
+                    .frame(width: 20, height: 20)
+                    .contentShape(Rectangle())
             }
             .buttonStyle(.plain)
-            .fixedSize()
+            .accessibilityLabel("Dismiss")
+        }
+    }
+}
+
+/// Shown when the text was not inserted, because the user had gone to another
+/// app before it was ready.
+struct WaitingTextMessage: View {
+    let controller: DictationController
+    let text: WaitingText
+    let isCompact: Bool
+
+    var body: some View {
+        switch text {
+        case .inHistory:
+            OverlayMessage(
+                symbolName: "text.badge.xmark", title: String(localized: "Text not inserted"),
+                detail: String(localized: "You switched apps."), isCompact: isCompact
+            ) {
+                // The window does not take the focus, so this goes where the cursor is.
+                OverlayButton(
+                    title: "Paste Here", shortcut: ShortcutStore.shared.shortcut(for: .pasteLast)?.label,
+                    isCompact: isCompact, action: controller.pasteLast
+                )
+            }
+        case .onClipboard:
+            OverlayMessage(
+                symbolName: "doc.on.clipboard",
+                title: isCompact ? String(localized: "Text copied. Press ⌘V to paste.") : String(localized: "Text copied, not inserted"),
+                detail: String(localized: "You switched apps. Press ⌘V to paste it."), isCompact: isCompact
+            ) { EmptyView() }
+        }
+    }
+}
+
+/// What takes the place of the waveform when there is something to say.
+private struct OverlayMessage<Actions: View>: View {
+    let symbolName: String
+    var tint = Color.white.opacity(0.7)
+    let title: String
+    /// Left out of the small window, except for VoiceOver.
+    let detail: String
+    let isCompact: Bool
+    @ViewBuilder var actions: Actions
+
+    var body: some View {
+        HStack(spacing: isCompact ? 8 : 12) {
+            Image(systemName: symbolName)
+                .font(.system(size: isCompact ? 12 : 16, weight: .medium))
+                .foregroundStyle(tint)
+                .accessibilityHidden(true)
+            VStack(alignment: .leading, spacing: 2) {
+                Text(verbatim: title)
+                    .font(.system(size: isCompact ? 12 : 13, weight: .semibold))
+                    .foregroundStyle(.white)
+                    .lineLimit(1)
+                if !isCompact {
+                    Text(verbatim: detail)
+                        .font(.system(size: 12))
+                        .foregroundStyle(.white.opacity(0.6))
+                        .lineLimit(3)
+                        .fixedSize(horizontal: false, vertical: true)
+                }
+            }
+            // Not a spacer, which would take its own spacing from the text.
+            .frame(maxWidth: isCompact ? nil : .infinity, alignment: .leading)
+            actions
         }
         .padding(.leading, isCompact ? 12 : 18)
-        .padding(.trailing, isCompact ? 5 : 14)
-        .frame(height: isCompact ? 30 : 60)
-        .frame(minWidth: isCompact ? nil : 340)
+        .padding(.trailing, isCompact ? (Actions.self == EmptyView.self ? 12 : 5) : 14)
+        .padding(.vertical, isCompact ? 0 : 12)
+        .frame(minHeight: isCompact ? 30 : 60)
+        .frame(width: isCompact ? nil : 380)
         .fixedSize()
         .background(Color(white: 0.07).opacity(0.97), in: RoundedRectangle(cornerRadius: isCompact ? 15 : 18))
         .overlay {
@@ -288,8 +347,35 @@ private struct TextWaitingMessage: View {
         }
         .shadow(color: .black.opacity(isCompact ? 0 : 0.45), radius: 12, y: 6)
         .onAppear {
-            AccessibilityNotification.Announcement(String(localized: "Text not inserted")).post()
+            AccessibilityNotification.Announcement("\(title). \(detail)").post()
         }
+    }
+}
+
+private struct OverlayButton: View {
+    let title: LocalizedStringKey
+    var shortcut: String?
+    let isCompact: Bool
+    let action: () -> Void
+
+    var body: some View {
+        Button(action: action) {
+            HStack(spacing: 6) {
+                Text(title)
+                if !isCompact, let shortcut {
+                    Text(verbatim: shortcut)
+                        .foregroundStyle(.white.opacity(0.55))
+                }
+            }
+            .font(.system(size: 12, weight: .medium))
+            .foregroundStyle(.white)
+            .padding(.horizontal, 10)
+            .frame(height: isCompact ? 20 : 26)
+            .background(.white.opacity(0.16), in: Capsule())
+            .contentShape(Capsule())
+        }
+        .buttonStyle(.plain)
+        .fixedSize()
     }
 }
 

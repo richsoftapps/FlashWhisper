@@ -1,0 +1,91 @@
+//
+//  DictationFailure.swift
+//  FlashWhisper
+//
+
+import AppKit
+
+/// Why a dictation came to nothing, and what can be done about it from the
+/// recording window, which is where the user is looking.
+struct DictationFailure: Equatable {
+    enum Remedy: Equatable {
+        case chooseModel
+        /// The recording is still there to be transcribed again.
+        /// - Parameter isKept: Whether it is in the history as well.
+        case retry(isKept: Bool)
+    }
+
+    let title: String
+    let detail: String
+    var remedy: Remedy?
+
+    /// How long it stays on screen. Longest when what was said goes with it.
+    var visibleTime: Duration {
+        remedy == .retry(isKept: false) ? .seconds(30) : .seconds(10)
+    }
+
+    static var noModel: Self {
+        Self(
+            title: String(localized: "No transcription model"),
+            detail: String(localized: "Choose one to start dictating."),
+            remedy: .chooseModel
+        )
+    }
+
+    static func notRecorded(_ error: any Error) -> Self {
+        Self(title: String(localized: "Could not start recording"), detail: error.localizedDescription)
+    }
+
+    static func notTranscribed(_ error: any Error, isKept: Bool) -> Self {
+        Self(
+            title: String(localized: "Could not transcribe"), detail: error.localizedDescription,
+            remedy: .retry(isKept: isKept)
+        )
+    }
+
+    static func notSaved(_ error: any Error) -> Self {
+        Self(title: String(localized: "Not saved in the history"), detail: error.localizedDescription)
+    }
+}
+
+/// Text that was not inserted, because another app had come to the front by
+/// the time it was ready.
+enum WaitingText {
+    /// It can be pasted from the history.
+    case inHistory
+    /// There is no history to find it in, so it was copied.
+    case onClipboard
+}
+
+/// What was said in one dictation, and what to do with it.
+struct DictationAttempt {
+    let recording: MicrophoneRecorder.Recording
+    let heldTime: Duration
+    let microphone: String
+    let storage: DictationStorage
+    /// The app the text is for.
+    var targetApp: NSRunningApplication?
+    /// Press Return after the text, to send it as a message.
+    var send = false
+    /// Its entry in the history from when it could not be transcribed.
+    var failed: Dictation?
+}
+
+/// Where the text of a dictation goes. The checks put in their own, to stay
+/// away from the clipboard and the app in front.
+struct DictationOutput {
+    var frontApp: () -> NSRunningApplication?
+    var insert: (String) -> Bool
+    var copy: (String) -> Void
+
+    static var live: Self {
+        Self(
+            frontApp: { NSWorkspace.shared.frontmostApplication },
+            insert: { TextInserter.insert($0) },
+            copy: { text in
+                NSPasteboard.general.clearContents()
+                NSPasteboard.general.setString(text, forType: .string)
+            }
+        )
+    }
+}

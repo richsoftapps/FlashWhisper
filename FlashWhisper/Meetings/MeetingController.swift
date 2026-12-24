@@ -131,7 +131,7 @@ final class MeetingController {
     func joinAndRecord(_ event: MeetingEvent) async {
         guard phase == .idle else { return }
         if let link = event.link { MeetingCalendar.join(link) }
-        await start(for: event)
+        await startFromPanel(for: event)
     }
 
     /// - Parameter event: The meeting in the calendar that is recorded. Without
@@ -402,8 +402,9 @@ final class MeetingController {
         guard declinedCall != call else { return }
         if mode == .automatic {
             Task {
-                await start()
+                await startFromPanel()
                 startedAutomatically = isRecording
+                if isRecording { announceAutomaticRecording(of: call) }
             }
             return
         }
@@ -417,12 +418,51 @@ final class MeetingController {
                 secondaryTitle: String(localized: "Dismiss"),
                 onPrimary: { [weak self] in
                     self?.hidePrompt()
-                    Task { await self?.start(for: event) }
+                    Task { await self?.startFromPanel(for: event) }
                 },
                 onSecondary: { [weak self] in
                     self?.declinedCall = call
                     self?.hidePrompt()
                 }
+            ),
+            for: .seconds(30)
+        )
+    }
+
+    /// Starts a recording while the user is in another app, and says so there
+    /// if it fails: the message on the Meetings page is out of sight.
+    private func startFromPanel(for event: MeetingEvent? = nil) async {
+        await start(for: event)
+        guard !isRecording, let errorMessage else { return }
+        showPrompt(
+            MeetingPromptPanel.Prompt(
+                title: String(localized: "The meeting is not being recorded"),
+                detail: errorMessage,
+                primaryTitle: String(localized: "Try Again"),
+                secondaryTitle: String(localized: "Dismiss"),
+                onPrimary: { [weak self] in
+                    self?.hidePrompt()
+                    Task { await self?.startFromPanel(for: event) }
+                },
+                onSecondary: { [weak self] in self?.hidePrompt() }
+            ),
+            for: .seconds(30)
+        )
+    }
+
+    /// A recording nobody asked for has to be seen, and easy to refuse.
+    private func announceAutomaticRecording(of call: MeetingCallDetector.Call) {
+        showPrompt(
+            MeetingPromptPanel.Prompt(
+                title: String(localized: "Recording this meeting"),
+                detail: String(localized: "\(call.appName) · Started automatically"),
+                primaryTitle: String(localized: "Don’t Record"),
+                secondaryTitle: String(localized: "Keep Recording"),
+                onPrimary: { [weak self] in
+                    self?.declinedCall = call
+                    self?.discard()
+                },
+                onSecondary: { [weak self] in self?.hidePrompt() }
             ),
             for: .seconds(30)
         )
