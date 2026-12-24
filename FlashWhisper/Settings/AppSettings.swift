@@ -10,6 +10,8 @@ import SwiftUI
 /// `UserDefaults` keys for user-facing settings.
 enum SettingsKey {
     static let startGoal = "startGoal"
+    /// Whether it is decided if this Mac keeps ⌥Space for recording.
+    static let recordShortcutSettled = "recordShortcutSettled"
     static let appDictationRules = "appDictationRules"
     nonisolated static let dictationStorage = "dictationStorage"
     static let discardMeetingAudio = "discardMeetingAudio"

@@ -19,7 +19,7 @@ extension ImportedFile {
     }
 }
 
-/// How long the audio of dictations and meetings is kept.
+/// How long the audio of what was recorded in the app is kept.
 enum RecordingRetention: String, CaseIterable, Identifiable {
     case forever
     case day
@@ -62,7 +62,7 @@ enum RecordingRetention: String, CaseIterable, Identifiable {
     }
 }
 
-/// Deletes the audio of dictations and meetings that are older than the
+/// Deletes the audio of dictations, recordings and meetings older than the
 /// "Keep recordings for" setting allows. Their text stays in the history.
 /// Dictations without any text go altogether after `daysWithoutText`.
 ///
@@ -113,22 +113,22 @@ final class RecordingCleaner {
     /// How many recordings would be deleted right away under `retention`.
     func expiredCount(for retention: RecordingRetention) -> Int {
         let expired = expired(for: retention)
-        return expired.dictations.count + expired.meetings.count
+        return expired.dictations.count + expired.files.count
     }
 
     /// Deletes the audio that `retention` no longer keeps.
     func sweep(for retention: RecordingRetention = .current) {
         let expired = expired(for: retention)
-        guard !expired.dictations.isEmpty || !expired.meetings.isEmpty else { return }
+        guard !expired.dictations.isEmpty || !expired.files.isEmpty else { return }
         for dictation in expired.dictations {
             DictationAudioStore.delete(fileNamed: dictation.audioFileName)
             // Empty is how a dictation without a recording is told.
             dictation.audioFileName = ""
         }
-        for meeting in expired.meetings {
+        for file in expired.files {
             // The name stays: its prefix is what makes this a meeting. Screens
             // check that the file is there before offering to play it.
-            ImportedAudioStore.delete(fileNamed: meeting.audioFileName)
+            ImportedAudioStore.delete(fileNamed: file.audioFileName)
         }
         do {
             try modelContainer.mainContext.save()
@@ -164,7 +164,7 @@ final class RecordingCleaner {
         Set(importer.jobs.compactMap { $0.replacement?.persistentModelID })
     }
 
-    private func expired(for retention: RecordingRetention) -> (dictations: [Dictation], meetings: [ImportedFile]) {
+    private func expired(for retention: RecordingRetention) -> (dictations: [Dictation], files: [ImportedFile]) {
         guard let cutoff = retention.cutoff() else { return ([], []) }
         let context = modelContainer.mainContext
 
@@ -172,20 +172,26 @@ final class RecordingCleaner {
             predicate: #Predicate { $0.createdAt < cutoff && $0.audioFileName != "" && $0.pausedAt == nil }
         ))) ?? []
 
-        let prefix = ImportedAudioStore.meetingPrefix
+        let meeting = ImportedAudioStore.meetingPrefix
+        // Recordings without the prefix are from when they were kept whatever
+        // was chosen, and still are.
+        let recording = ImportedAudioStore.recordingPrefix
         // A paused transcription needs its audio to carry on.
-        let meetings = (try? context.fetch(FetchDescriptor<ImportedFile>(
-            predicate: #Predicate { $0.importedAt < cutoff && $0.pausedAt == nil && $0.audioFileName.starts(with: prefix) }
+        let files = (try? context.fetch(FetchDescriptor<ImportedFile>(
+            predicate: #Predicate {
+                $0.importedAt < cutoff && $0.pausedAt == nil
+                    && ($0.audioFileName.starts(with: meeting) || $0.audioFileName.starts(with: recording))
+            }
         ))) ?? []
 
         let busy = busyRecordings
         return (
             dictations.filter { !busy.contains($0.persistentModelID) && speakers.phase(for: $0)?.isRunning != true },
-            meetings.filter { meeting in
-                ImportedAudioStore.existingURL(forFileNamed: meeting.audioFileName) != nil
+            files.filter { file in
+                ImportedAudioStore.existingURL(forFileNamed: file.audioFileName) != nil
                     // Not while it is being transcribed again or its speakers worked out.
-                    && !busy.contains(meeting.persistentModelID)
-                    && speakers.phase(for: meeting)?.isRunning != true
+                    && !busy.contains(file.persistentModelID)
+                    && speakers.phase(for: file)?.isRunning != true
             }
         )
     }

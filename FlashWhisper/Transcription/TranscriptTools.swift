@@ -295,7 +295,7 @@ struct TranscriptNotesPanel: View {
                                     group(notes.actions + notes.decisions)
                                 }
                                 if !notes.summary.isEmpty {
-                                    Text("Summary").font(.headline)
+                                    Text("Key lines").font(.headline)
                                     group(notes.summary)
                                 }
                                 if !notes.excluded.isEmpty {

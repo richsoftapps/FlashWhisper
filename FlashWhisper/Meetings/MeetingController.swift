@@ -445,7 +445,7 @@ final class MeetingController {
 
     /// Starts a recording while the user is in another app, and says so there
     /// if it fails: the message on the Meetings page is out of sight.
-    private func startFromPanel(for event: MeetingEvent? = nil) async {
+    func startFromPanel(for event: MeetingEvent? = nil) async {
         await start(for: event)
         guard !isRecording, let errorMessage else { return }
         showPrompt(
@@ -470,13 +470,14 @@ final class MeetingController {
             MeetingPromptPanel.Prompt(
                 title: String(localized: "Recording this meeting"),
                 detail: String(localized: "\(call.appName) · Started automatically"),
-                primaryTitle: String(localized: "Don’t Record"),
-                secondaryTitle: String(localized: "Keep Recording"),
-                onPrimary: { [weak self] in
+                primaryTitle: String(localized: "Keep Recording"),
+                secondaryTitle: String(localized: "Don’t Record"),
+                isPrimaryRecording: false,
+                onPrimary: { [weak self] in self?.hidePrompt() },
+                onSecondary: { [weak self] in
                     self?.declinedCall = call
                     self?.discard()
-                },
-                onSecondary: { [weak self] in self?.hidePrompt() }
+                }
             ),
             for: .seconds(30)
         )
@@ -498,6 +499,7 @@ final class MeetingController {
                     : String(localized: "Still recording."),
                 primaryTitle: String(localized: "End Meeting"),
                 secondaryTitle: String(localized: "Keep Recording"),
+                isPrimaryRecording: false,
                 onPrimary: { [weak self] in
                     self?.hidePrompt()
                     Task { await self?.stop() }

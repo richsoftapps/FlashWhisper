@@ -119,7 +119,7 @@ private struct PermissionRow: View {
         case .granted:
             HStack(spacing: 5) {
                 Image(systemName: "checkmark.circle.fill")
-                    .foregroundStyle(.mint)
+                    .foregroundStyle(.green)
                     .accessibilityHidden(true)
                 Text("Allowed")
                     .foregroundStyle(.white.opacity(0.78))

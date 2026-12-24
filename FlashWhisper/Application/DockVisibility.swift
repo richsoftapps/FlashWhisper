@@ -87,7 +87,7 @@ struct MenuBarContent: View {
                     if meetings.phase == .recording {
                         await meetings.stop()
                     } else {
-                        await meetings.start()
+                        await meetings.startFromPanel()
                     }
                 }
             }

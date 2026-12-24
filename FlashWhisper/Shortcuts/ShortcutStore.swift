@@ -3,6 +3,7 @@
 //  FlashWhisper
 //
 
+import Carbon.HIToolbox
 import Foundation
 import Observation
 
@@ -33,6 +34,18 @@ final class ShortcutStore {
                 shortcuts[action] = shortcut
             }
         }
+        keepFormerDefault(changed: saved[ShortcutAction.toggleRecording.rawValue] != nil)
+    }
+
+    /// ⌥Space used to record from the start. Whoever has been using the app
+    /// keeps it; it is only not given to new users any more.
+    private func keepFormerDefault(changed: Bool) {
+        guard !defaults.bool(forKey: SettingsKey.recordShortcutSettled) else { return }
+        defaults.set(true, forKey: SettingsKey.recordShortcutSettled)
+        let former = Shortcut.key(keyCode: kVK_Space, modifiers: .option)
+        guard defaults.bool(forKey: "hasCompletedOnboarding"), !changed, action(for: former) == nil else { return }
+        shortcuts[.toggleRecording] = former
+        save()
     }
 
     func shortcut(for action: ShortcutAction) -> Shortcut? {

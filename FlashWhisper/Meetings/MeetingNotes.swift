@@ -140,7 +140,8 @@ nonisolated struct MeetingNotes: Sendable {
             let name = passage.speaker.map { SpeakerStyle.name(for: $0, in: names) }
             for (number, text) in statements.enumerated() {
                 let item = Item(index: passage.index, time: passage.time, speaker: name, text: text, sentence: number)
-                var includeInSummary = true
+                // What is listed as an action or a decision is not said twice.
+                let includeInSummary = assigned[number] == nil && kinds[number] == nil
                 func add(_ kind: TranscriptBookmark.Kind, mark: TranscriptBookmark? = nil) {
                     var key = MeetingReview.Key(time: passage.time, quote: text, speaker: passage.speaker, kind: kind)
                     let legacy = key
@@ -160,7 +161,6 @@ nonisolated struct MeetingNotes: Sendable {
                     if let review = reviewMap[key] {
                         guard let edited = review.text else {
                             excluded.append(suggestion)
-                            includeInSummary = false
                             return
                         }
                         suggestion.text = edited
@@ -184,13 +184,12 @@ nonisolated struct MeetingNotes: Sendable {
         }
 
         // Pick representative quotes from successive sections, weighted by repeated topic words.
-        let highValue = Set((decisions + actions).map(\.index))
         let sections = min(5, max(1, Int(ceil(sqrt(Double(items.count))))))
         var best: [Int: (item: Item, score: Double)] = [:]
         for (i, item) in items.enumerated() {
             let topic = terms[i].reduce(0.0) { $0 + log(Double(counts[$1, default: 1])) }
             let length = min(1.0, Double(item.text.count) / 28)
-            let score = length + topic / Double(max(1, terms[i].count)) + (highValue.contains(item.index) ? 1 : 0)
+            let score = length + topic / Double(max(1, terms[i].count))
             let section = i * sections / items.count
             if score > (best[section]?.score ?? -1) { best[section] = (item, score) }
         }
@@ -219,7 +218,7 @@ nonisolated struct MeetingNotes: Sendable {
                 "- " + (checkboxes ? "[ ] " : "") + "\($0.text)  (\($0.source))"
             }.joined(separator: "\n") + "\n\n"
         }
-        return group(String(localized: "Summary"), summary)
+        return group(String(localized: "Key lines"), summary)
             + group(String(localized: "Decisions"), decisions)
             + group(String(localized: "Action items"), actions, checkboxes: true)
     }

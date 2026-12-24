@@ -15,11 +15,19 @@ struct FirstModelView: View {
             .sorted { $0.name.localizedStandardCompare($1.name) == .orderedAscending }
     }
 
+    /// The rest of the setup does not need the model, which is put in use by
+    /// itself once it is there.
+    private var continueButton: some View {
+        Button("Continue While It Downloads", action: onContinue)
+            .buttonStyle(OnboardingButtonStyle(isPrimary: true, isLarge: true))
+            .keyboardShortcut(.defaultAction)
+    }
+
     var body: some View {
         VStack(spacing: 18) {
-            Image(systemName: "cpu").font(.system(size: 42)).foregroundStyle(OnboardingStyle.accent)
-            Text("Choose a local model").font(.title.bold())
-            Text("Download once to transcribe offline. You can switch models in Settings.")
+            Image(systemName: "waveform").font(.system(size: 42)).foregroundStyle(OnboardingStyle.accent)
+            Text("What language do you speak?").font(.title.bold())
+            Text("FlashWhisper downloads a model for it once. After that, transcription works offline.")
                 .foregroundStyle(.secondary).multilineTextAlignment(.center)
             if ready, let first = candidates.first {
                 let model = candidates.first { $0.id == choice } ?? first
@@ -36,7 +44,7 @@ struct FirstModelView: View {
                         }
                     }
                     if model.id == first.id {
-                        Label("Recommended", systemImage: "checkmark.circle.fill").foregroundStyle(.mint)
+                        Label("Recommended", systemImage: "checkmark.circle.fill").foregroundStyle(.green)
                     }
                     Text(verbatim: "\(model.summary) · \(model.downloadSize.formatted(.byteCount(style: .file)))")
                         .font(.callout).foregroundStyle(.secondary)
@@ -61,11 +69,15 @@ struct FirstModelView: View {
                     .keyboardShortcut(.defaultAction)
                 case .preparing:
                     ProgressView("Preparing the model…")
+                    continueButton
                 case .downloading(let progress):
                     ProgressView(value: progress) { Text("Downloading…") } currentValueLabel: {
                         Text(progress, format: .percent)
                     }
+                    continueButton
                     Button("Cancel Download") { manager.cancelDownload(of: model) }
+                        .buttonStyle(.plain)
+                        .foregroundStyle(.secondary)
                 case .notInstalled, .failed:
                     if case .failed(let message) = state {
                         Text(verbatim: message).foregroundStyle(.orange).lineLimit(4).textSelection(.enabled)
@@ -84,6 +96,8 @@ struct FirstModelView: View {
             }
         }
         .frame(width: 396)
+        // Clear of the button at the bottom of the window.
+        .padding(.bottom, 24)
         .task {
             await manager.refresh()
             if !languages.contains(where: { $0.code == language }) { language = "" }

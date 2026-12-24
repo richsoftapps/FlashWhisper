@@ -67,6 +67,8 @@ private struct VoiceRecordingPanelView: View {
                 Text("Saving the recording…")
                     .foregroundStyle(.white.opacity(0.6))
                 Spacer(minLength: 0)
+            } else if recording.phase == .idle, let error = recording.errorMessage {
+                VoiceRecordingFailure(message: error, onDismiss: recording.dismissError)
             } else {
                 Circle()
                     .fill(recording.isPaused ? .white.opacity(0.35) : .red)
@@ -120,6 +122,33 @@ private struct VoiceRecordingPanelView: View {
         .shadow(color: .black.opacity(0.4), radius: 12, y: 6)
         // Room for the shadow, which the borderless panel does not draw itself.
         .padding(20)
+    }
+}
+
+/// Why there is no recording, in place of its controls.
+struct VoiceRecordingFailure: View {
+    let message: String
+    var onDismiss: () -> Void
+
+    var body: some View {
+        HStack(spacing: 12) {
+            Image(systemName: "exclamationmark.triangle.fill")
+                .foregroundStyle(.orange)
+                .accessibilityHidden(true)
+            Text(verbatim: message)
+                .font(.system(size: 12, weight: .medium))
+                .lineLimit(2)
+                .minimumScaleFactor(0.85)
+                .frame(maxWidth: .infinity, alignment: .leading)
+            Button(action: onDismiss) {
+                Image(systemName: "xmark")
+                    .font(.system(size: 10, weight: .bold))
+                    .foregroundStyle(.white.opacity(0.7))
+                    .frame(width: 28, height: 28)
+                    .contentShape(Rectangle())
+            }
+            .accessibilityLabel("Dismiss")
+        }
     }
 }
 

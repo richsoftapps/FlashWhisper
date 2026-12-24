@@ -17,16 +17,17 @@ struct LanguagePicker: View {
     @State private var editsFavorites = false
 
     var body: some View {
-        let resolved = Self.resolved(selection, for: model)
+        // The choice as it was made, even if the model does not know it: what
+        // that means is said beside the menu.
         Menu {
-            LanguageOptions(model: model, selection: $selection) { editsFavorites = true }
+            LanguageOptions(model: model, selection: $selection, showsMismatch: true) { editsFavorites = true }
         } label: {
-            Self.title(of: resolved)
+            Self.title(of: selection)
         }
         .fixedSize()
         .disabled(model == nil)
         .accessibilityLabel("Language")
-        .accessibilityValue(Self.title(of: resolved))
+        .accessibilityValue(Self.title(of: selection))
         .favoriteLanguagesEditor(isPresented: $editsFavorites, model: model)
     }
 

@@ -45,7 +45,6 @@ final class AppNavigation {
         /// Whether the user went back to the list while a meeting is recorded.
         var leftLiveMeeting = false
         var search = ""
-        var showsSearch = false
         let scroll = PageScroll()
     }
 

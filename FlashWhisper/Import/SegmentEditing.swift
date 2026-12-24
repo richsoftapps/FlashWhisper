@@ -45,6 +45,12 @@ nonisolated enum SegmentEditing {
 extension ImportedFile {
     /// Whether this was recorded as a meeting, and not imported as a file.
     var isMeeting: Bool { audioFileName.hasPrefix(ImportedAudioStore.meetingPrefix) }
+
+    /// Whether this was recorded in the app outside Meetings. Older ones are
+    /// told by the title they got, for as long as they have it.
+    var isRecording: Bool {
+        audioFileName.hasPrefix(ImportedAudioStore.recordingPrefix) || (!isMeeting && isNamedByDate)
+    }
 }
 
 extension SavedTranscript {

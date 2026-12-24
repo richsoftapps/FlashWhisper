@@ -109,7 +109,7 @@ struct ShortcutTestView: View {
 
     private var progress: some View {
         Text(verbatim: problem ?? sample)
-            .foregroundStyle(problem == nil ? Color.mint : .orange)
+            .foregroundStyle(problem == nil ? Color.green : .orange)
             .lineLimit(2).frame(height: 36)
     }
 

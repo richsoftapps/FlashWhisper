@@ -124,6 +124,8 @@ struct RetranscribeSheet: View {
     private var languageNote: Text {
         if let only = selectedModel?.selectableLanguages, only.count == 1, let code = only.first {
             Text("This model only knows \(Locale.current.localizedString(forLanguageCode: code) ?? code).")
+        } else if let selectedModel, !draftLanguage.isEmpty, language.isEmpty {
+            Text("\(selectedModel.name) does not support \(SpokenLanguage(code: draftLanguage).name). It goes by the language it detects instead.")
         } else if language.isEmpty {
             Text("The model works out the language. Name it if the transcript came out in the wrong one.")
         } else if let count = selectedModel?.selectableLanguages.count {

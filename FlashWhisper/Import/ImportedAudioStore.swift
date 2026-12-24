@@ -32,9 +32,9 @@ nonisolated enum ImportedAudioStore {
     /// an audio file is copied unchanged.
     /// - Returns: The stored file's name inside `directory`.
     @concurrent
-    static func store(_ source: URL) async throws -> String {
+    static func store(_ source: URL, isRecording: Bool = false) async throws -> String {
         try FileManager.default.createDirectory(at: directory, withIntermediateDirectories: true)
-        let id = UUID().uuidString
+        let id = (isRecording ? recordingPrefix : "") + UUID().uuidString
         if VideoAudioExtractor.isVideo(source) {
             let name = id + ".m4a"
             try await VideoAudioExtractor.extractAudio(from: source, to: directory.appending(path: name))
@@ -143,6 +143,10 @@ nonisolated enum ImportedAudioStore {
     /// What the name of a recorded meeting's audio starts with. It is how a
     /// meeting is told from a file that was imported.
     static let meetingPrefix = "meeting-"
+
+    /// The same for anything else recorded in the app. Recordings from before
+    /// there was this prefix do not have it.
+    static let recordingPrefix = "recording-"
 
     /// Keeps the audio of a recorded meeting, and beside it the note of when
     /// the microphone was the one talking.

@@ -23,17 +23,12 @@ struct DictationBanner: View {
         case .idle where !showsHint:
             EmptyView()
         case .idle where models.selectedModel == nil:
-            Button { navigation.openSettings(.models) } label: {
-                banner(symbol: "arrow.down.circle") {
-                    Text("Download a transcription model").font(.headline)
-                    Spacer()
-                    Image(systemName: "chevron.right")
-                }
-            }.buttonStyle(.plain)
+            // The notice above the page says so, with a button.
+            EmptyView()
         case .idle where !permissions.requiredPermissionsGranted:
             Button { navigation.openSettings(.permissions) } label: {
                 banner(symbol: "mic") {
-                    Text("Set up dictation").font(.headline)
+                    Text("Set up dictation").fontWeight(.medium)
                     Spacer()
                     Image(systemName: "chevron.right")
                 }
@@ -41,14 +36,14 @@ struct DictationBanner: View {
         case .idle:
             Button { navigation.openSettings(.shortcuts) } label: {
                 banner(symbol: "mic.fill") {
-                    VStack(alignment: .leading, spacing: 4) {
+                    HStack(spacing: 10) {
                         if let primary = shortcuts.primary {
                             HStack(spacing: 6) {
                                 Text(primary.isHeld ? "Hold" : "Press")
                                 ShortcutKeycaps(shortcut: primary.shortcut)
                                 Text("to dictate")
                             }
-                            .font(.headline)
+                            .font(.body.weight(.medium))
                             .accessibilityElement()
                             .accessibilityLabel(primary.isHeld
                                 ? Text("Hold \(primary.shortcut.label) to dictate")
@@ -59,7 +54,7 @@ struct DictationBanner: View {
                                 .font(.subheadline)
                                 .foregroundStyle(.secondary)
                         } else {
-                            Text("Set a shortcut to dictate").font(.headline)
+                            Text("Set a shortcut to dictate").fontWeight(.medium)
                             Text("Choose a shortcut to use in any app.")
                                 .font(.subheadline)
                                 .foregroundStyle(.secondary)
@@ -97,21 +92,20 @@ struct DictationBanner: View {
     }
 
     private func banner(symbol: String, @ViewBuilder content: () -> some View) -> some View {
-        HStack(spacing: 14) {
+        HStack(spacing: 10) {
             Image(systemName: symbol)
-                .font(.system(size: 20, weight: .medium))
+                .font(.system(size: 14, weight: .medium))
                 .foregroundStyle(Color.accentColor)
-                .frame(width: 42, height: 42)
-                .background(Color.accentColor.opacity(0.12), in: RoundedRectangle(cornerRadius: 11))
+                .frame(width: 20)
                 .accessibilityHidden(true)
             content()
         }
-        .padding(.horizontal, 16)
-        .padding(.vertical, 12)
-        .frame(maxWidth: .infinity, minHeight: 74)
+        .padding(.horizontal, 14)
+        .frame(maxWidth: .infinity, minHeight: 44)
+        // Tinted only while something is going on.
         .background(
-            Color.accentColor.opacity(isHovered && dictation.phase == .idle ? 0.13 : 0.08),
-            in: RoundedRectangle(cornerRadius: 14)
+            dictation.phase == .idle ? Color.primary.opacity(isHovered ? 0.08 : 0.05) : Color.accentColor.opacity(0.1),
+            in: RoundedRectangle(cornerRadius: 12)
         )
         .contentShape(Rectangle())
     }
@@ -128,8 +122,26 @@ struct DictationNotices: View {
     @Environment(AppNavigation.self) private var navigation
     @AppStorage(SettingsKey.microphoneUID) private var microphoneUID = ""
 
+    /// Of the model on its way, if there is one.
+    private var downloadProgress: Double? {
+        for model in speechModels.models {
+            switch speechModels.installState(of: model) {
+            case .downloading(let progress): return progress
+            case .preparing: return 1
+            default: continue
+            }
+        }
+        return nil
+    }
+
     var body: some View {
-        if speechModels.selectedModel == nil {
+        if speechModels.selectedModel == nil, let progress = downloadProgress {
+            // It is put in use by itself, so there is nothing to choose.
+            Notice(
+                text: "The model is downloading (\(progress, format: .percent.precision(.fractionLength(0)))). You can dictate and import once it is ready.",
+                symbolName: "arrow.down.circle.fill", tint: .secondary
+            )
+        } else if speechModels.selectedModel == nil {
             Notice(
                 text: "Choose a transcription model before dictating or importing.",
                 symbolName: "exclamationmark.triangle.fill", tint: .orange
@@ -179,6 +191,7 @@ struct DictationRow: View {
     var onDelete: () -> Void
 
     @Environment(\.recordingSearchTerm) private var searchTerm
+    @Environment(ImportedAudioPlayer.self) private var player
 
     var body: some View {
         RecordingRow(id: dictation.persistentModelID, date: dictation.createdAt, onOpen: onOpen) {
@@ -217,6 +230,7 @@ struct DictationRow: View {
     @ViewBuilder
     private var menuItems: some View {
         Button("Open", action: onOpen)
+        PlayMenuItem(url: DictationAudioStore.url(forFileNamed: dictation.audioFileName), duration: dictation.duration, player: player)
         if !dictation.text.isEmpty {
             Button("Copy") {
                 NSPasteboard.general.clearContents()
