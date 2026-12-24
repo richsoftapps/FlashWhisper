@@ -64,7 +64,8 @@ struct OnboardingView: View {
             }
         }
         .overlay(alignment: .bottom) {
-            if step == .model {
+            // The tests that follow have their own way past them.
+            if step == .model || step == .permissions {
                 Button("Set Up Later") { finish(openPicker: false) }
                     .buttonStyle(.plain)
                     .foregroundStyle(.secondary)

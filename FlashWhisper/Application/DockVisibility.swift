@@ -104,7 +104,13 @@ struct MenuBarContent: View {
                     ModelPickerOptions(models: installed)
                 }
                 Menu("Language") {
-                    LanguageOptions(model: speechModels.selectedModel, selection: $language)
+                    if let mismatch = LanguageMismatch(language: language, models: speechModels) {
+                        LanguageMismatchOptions(mismatch: mismatch) {
+                            showMainWindow()
+                            navigation.openSettings(.models)
+                        }
+                    }
+                    LanguageOptions(model: speechModels.selectedModel, selection: $language, showsMismatch: true)
                 }
                 .disabled(speechModels.selectedModel == nil)
             }

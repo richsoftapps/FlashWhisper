@@ -27,7 +27,10 @@ struct DictationSettingsView: View {
                 }
                 SettingsRow(
                     title: "Language",
-                    help: "The language spoken in dictations, meetings and imported files. With Auto-detect the model works it out, which can go wrong in a short dictation."
+                    help: "The language spoken in dictations, meetings and imported files. With Auto-detect the model works it out, which can go wrong in a short dictation.",
+                    error: LanguageMismatch(language: language, models: models).map {
+                        String(localized: "\($0.model.name) does not support \($0.language.name). It goes by the language it detects instead.")
+                    }
                 ) {
                     LanguagePicker(model: selectedModel, selection: $language)
                 }

@@ -411,6 +411,20 @@ struct FlashWhisperChecks {
         let trial = try await models.transcribe(.samples(Array(repeating: 0, count: 16_000), sampleRate: 16_000),
             options: .init(language: "ko"))
         check(trial.text.contains("Large") && trial.language == "ko", "try the selected model")
+        // "preview/small" is not on this Mac yet, and only knows English.
+        check(LanguageMismatch(language: "ko", models: models) == nil, "a multilingual model knows Korean")
+        models.download(models.models[0])
+        for _ in 0..<100 where models.installState(of: models.models[0]) != .installed {
+            try await Task.sleep(for: .milliseconds(50))
+        }
+        models.selectedModelID = "preview/small"
+        let mismatch = LanguageMismatch(language: "ko", models: models)
+        check(mismatch?.model.id == "preview/small", "an English model does not")
+        check(mismatch?.alternatives.map(\.id) == ["preview/large"], "offer the installed model that does")
+        check(LanguageMismatch(language: "en", models: models) == nil, "nothing to say about its own language")
+        check(LanguageMismatch(language: "", models: models) == nil, "nor about Auto-detect")
+        try await models.delete(korean[0])
+        check(LanguageMismatch(language: "ko", models: models)?.alternatives.isEmpty == true, "or one to download")
         for goal in StartGoal.allCases {
             var step = OnboardingStep.welcome
             var seen = [step]

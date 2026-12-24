@@ -104,7 +104,7 @@ struct DictationProfilesView: View {
                         ForEach(SpokenLanguage.all(of: models.selectedModel)) { Text(verbatim: $0.name).tag($0.code) }
                         if rule.language != "default", !rule.language.isEmpty,
                            models.selectedModel?.selectableLanguages.contains(rule.language) != true {
-                            Text("Auto (\(rule.language) unavailable)").tag(rule.language)
+                            Text("Auto (\(SpokenLanguage(code: rule.language).name) unavailable)").tag(rule.language)
                         }
                     }.labelsHidden().frame(maxWidth: 150)
                     Button {
