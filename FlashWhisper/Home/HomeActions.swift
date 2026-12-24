@@ -5,22 +5,37 @@
 
 import SwiftUI
 
-/// The end of Home's header: transcribing files, and while a recording runs, started
-/// from the File menu or with its shortcut, the button that stops it.
+/// The end of Home's header: recording the microphone, transcribing files, and
+/// while a recording runs, the button that stops it.
+///
+/// Starting one is only an icon among the others: dictating is what the app is
+/// mostly for.
 struct HomeActions<Options: View>: View {
-    /// Goes on the same glass as transcribing files.
+    /// Goes on the same glass as the buttons.
     @ViewBuilder var options: Options
 
     @Environment(AppNavigation.self) private var navigation
     @Environment(VoiceRecordingController.self) private var recording
+    @State private var shortcuts = ShortcutStore.shared
 
     var body: some View {
+        let isUnderWay = recording.phase == .recording || recording.phase == .saving
         HStack(spacing: 8) {
-            if recording.phase != .idle {
-                RecordButton()
+            if isUnderWay {
+                StopRecordingButton()
                     .controlSize(.large)
             }
             BarGroup {
+                if !isUnderWay {
+                    Button { Task { await recording.start() } } label: {
+                        Image(systemName: "record.circle")
+                    }
+                    .disabled(recording.isBusy)
+                    .barTip(
+                        "Start Recording", detail: "Records the microphone, and transcribes it when you stop.",
+                        keys: shortcuts.shortcut(for: .toggleRecording)?.label
+                    )
+                }
                 Button { navigation.importFiles() } label: {
                     Image(systemName: "square.and.arrow.down")
                 }
@@ -35,41 +50,27 @@ struct HomeActions<Options: View>: View {
     }
 }
 
-/// Starts recording the microphone, and while it records shows for how long
-/// and stops it.
-private struct RecordButton: View {
+/// Shows for how long the microphone has been recorded, and stops it.
+private struct StopRecordingButton: View {
     @Environment(VoiceRecordingController.self) private var recording
-    @State private var shortcuts = ShortcutStore.shared
 
     var body: some View {
         Button {
-            Task { await recording.toggle() }
+            Task { await recording.stop() }
         } label: {
-            switch recording.phase {
-            case .idle, .starting:
-                Label("Record", systemImage: "record.circle")
-            case .recording:
+            if recording.isRecording {
                 HStack(spacing: 6) {
                     Image(systemName: "stop.fill")
                     RecordingTime(recording: recording)
                 }
-            case .saving:
+            } else {
                 Text("Saving…")
             }
         }
-        // The one thing to start from here stands out from the rest.
         .buttonStyle(.borderedProminent)
         .tint(.red)
         .disabled(recording.isBusy)
-        .help(help)
-        .accessibilityLabel(recording.isRecording ? "Stop Recording" : "Record")
-    }
-
-    private var help: LocalizedStringKey {
-        if recording.isRecording { return "Stop and transcribe the recording" }
-        guard let shortcut = shortcuts.shortcut(for: .toggleRecording) else {
-            return "Record the microphone, and transcribe it when you stop"
-        }
-        return "Record the microphone, and transcribe it when you stop (\(shortcut.label))"
+        .help("Stop and transcribe the recording")
+        .accessibilityLabel(recording.isRecording ? "Stop Recording" : "Saving…")
     }
 }

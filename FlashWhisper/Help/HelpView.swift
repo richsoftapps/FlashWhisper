@@ -28,6 +28,13 @@ struct HelpView: View {
                         Button("Permissions…") { navigation.openSettings(.permissions) }
                     }
                     Divider()
+                    HelpTopic("Recordings") {
+                        Text("Press the record button on Home to record your microphone. When you stop, the recording is transcribed and listed there.")
+                        shortcutRow(.toggleRecording)
+                    } actions: {
+                        Button("Open Home") { navigation.selection = .home }
+                    }
+                    Divider()
                     HelpTopic("Files") {
                         Text("Drop audio or video files anywhere on the window, or choose them with ⌘O. A long transcription can be paused and picked up later.")
                     } actions: {

@@ -17,6 +17,7 @@ struct HomeHistory: View {
     let selection: RecordingSelection
     var onOpen: (OpenedRecording) -> Void
 
+    @Environment(VoiceRecordingController.self) private var recording
     @AppStorage(SettingsKey.showsSilentRecordings) private var showsSilent = false
     /// All rows share one player. Scrolling a row away doesn't stop the audio.
     @State private var player = ImportedAudioPlayer()
@@ -134,7 +135,10 @@ struct HomeHistory: View {
             ContentUnavailableView {
                 Label("No Recordings Yet", systemImage: "waveform")
             } description: {
-                Text("Dictate in any app, or drop an audio or video file on the window.")
+                Text("Dictate in any app, record here, or drop an audio or video file on the window.")
+            } actions: {
+                Button("Start Recording") { Task { await recording.start() } }
+                    .disabled(recording.phase != .idle)
             }
         }
     }
