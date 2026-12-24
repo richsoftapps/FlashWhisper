@@ -28,6 +28,7 @@ Tests/run-checks.sh "$derived"
 | 회의 자동 녹음 | When a call starts를 자동으로 두고 통화를 시작한다. "Recording this meeting"이 뜨고, Don't Record를 누르면 녹음이 버려지고 그 통화는 다시 녹음되지 않는다. |
 | 언어 불일치 | Language를 Korean으로 두고 영어 전용 모델로 바꾼다. 사이드바의 Korean이 주황색 경고로 바뀌고, 메뉴 맨 위에서 한국어를 아는 모델로 바꾸거나 모델 설정을 열 수 있다. 메뉴 막대의 Language에도 같은 항목이 있다. |
 | 온보딩 건너뛰기 | 권한 단계에서 권한 없이 Set Up Later를 누르면 메인 창이 열리고 빠진 권한이 위에 표시된다. 모델을 내려받는 중에 건너뛰어도 고른 언어가 유지되고 내려받기가 이어진다. |
+| 화자 되돌리기 | 전사 줄 위에 포인터를 두고 숫자키로 화자를 바꾼다. 위쪽에 "Moved one passage to …"가 뜨고 Undo와 ⌘Z가 화자와 이름을 되돌린다. 화자 합치기와 Merge with Previous도 같다. 찾기 창에 숫자를 입력할 때는 화자가 바뀌지 않는다. |
 | 앱별 문체 | Settings → Dictation → App preferences에서 두 앱에 Message와 Email을 지정한다. 같은 평서문을 번갈아 입력해 끝 마침표가 달라지는지 확인한다. Code 모드에서는 커서 앞 문장에 따라 식별자 대소문자를 바꾸지 않는다. |
 | 회의록 | 녹음 화면에서 ⌘B로 표시하고 메뉴에서 Decision 또는 Action item을 추가한다. 녹음 후 Notes의 항목을 누르면 원래 구간으로 이동하고 보관한 음성이 재생된다. |
 | 검색 | Home에서 검색한 기록을 열면 검색어가 이어진다. ⌘F로 검색하고 화자를 필터링한 뒤 ⌘G와 ⇧⌘G로 일치하는 구간을 이동한다. |

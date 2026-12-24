@@ -31,6 +31,7 @@ struct FlashWhisperChecks {
         try await failedDictations()
         try await dictationMessages()
         try navigation()
+        speakerCorrections()
         try await notesAndExports(in: temp)
         try await watcher(in: temp)
         try await pipeline(in: temp.appendingPathComponent("watch", isDirectory: true))
@@ -252,6 +253,65 @@ struct FlashWhisperChecks {
         dictate(.off, into: front)
         try await finish()
         check(controller.waitingText == .onClipboard && inserted.count == 2, "a later dictation does not hide it")
+    }
+
+    static func speakerCorrections() {
+        func meeting() -> ImportedFile {
+            let file = ImportedFile(title: "Call", transcript: "One two three", segments: [
+                .init(text: "One", start: 0, end: 1, speaker: 0), .init(text: "two", start: 1, end: 2, speaker: 1),
+                .init(text: "three", start: 2, end: 3, speaker: 2),
+            ])
+            file.speakerNames = [0: "Ann", 1: "Bo", 2: "Cy"]
+            return file
+        }
+        func speakers(_ file: ImportedFile) -> [Int?] { file.segments.map(\.speaker) }
+        let history = CorrectionHistory()
+        let undo = UndoManager()
+        undo.groupsByEvent = false
+        func step(_ body: () -> Void) { undo.beginUndoGrouping(); body(); undo.endUndoGrouping() }
+
+        // Taking Bo's only passage takes Bo off the list and moves Cy up.
+        let file = meeting()
+        step { history.assign(file, index: 1, to: 0, undoManager: undo) }
+        check(speakers(file) == [0, 0, 1] && file.speakerNames == [0: "Ann", 1: "Cy"], "move a passage")
+        check(history.lastSummary?.contains("Ann") == true, "and say to whom")
+        undo.undo()
+        check(speakers(file) == [0, 1, 2] && file.speakerNames == [0: "Ann", 1: "Bo", 2: "Cy"], "undo brings the name back")
+        undo.redo()
+        check(speakers(file) == [0, 0, 1] && file.speakerNames == [0: "Ann", 1: "Cy"], "redo")
+        history.undo(file, undoManager: undo)
+        check(speakers(file) == [0, 1, 2] && file.speakerNames[1] == "Bo", "undo from the bar after a redo")
+
+        step { history.mergeSpeaker(file, 2, into: 0, undoManager: undo) }
+        check(speakers(file) == [0, 1, 0] && history.lastSummary?.contains("Cy") == true, "merge speakers")
+        undo.undo()
+        check(speakers(file) == [0, 1, 2] && file.speakerNames[2] == "Cy", "undo merging speakers")
+        step { history.mergeUp(file, index: 1, undoManager: undo) }
+        check(file.segments.count == 2, "merge passages")
+        undo.undo()
+        check(file.segments.count == 3 && speakers(file) == [0, 1, 2], "undo merging passages")
+
+        let same = meeting()
+        let quiet = CorrectionHistory()
+        quiet.assign(same, index: 0, to: 0)
+        quiet.assign(same, index: 9, to: 1)
+        check(!quiet.canUndo(same), "nothing to undo if nothing changed")
+        // Nobody is left without a passage, so the numbers stay as they are.
+        same.segments[2].speaker = 1
+        same.speakerNames = [0: "Ann", 1: "Bo"]
+        quiet.assign(same, index: 1, to: 0)
+        same.renameSpeaker(0, to: "Anna")
+        quiet.undo(same)
+        check(speakers(same) == [0, 1, 1] && same.speakerNames == [0: "Anna", 1: "Bo"], "a name given since stays")
+        let renumbered = meeting()
+        quiet.mergeSpeaker(renumbered, 1, into: 0)
+        renumbered.renameSpeaker(1, to: "Cyd")
+        check(!quiet.canUndo(renumbered), "nor is one overwritten after the speakers were renumbered")
+        let many = meeting()
+        for turn in 0..<20 { quiet.assign(many, index: 0, to: turn.isMultiple(of: 2) ? 1 : 2) }
+        var undone = 0
+        while quiet.canUndo(many) { quiet.undo(many); undone += 1 }
+        check(undone == 20 && speakers(many) == [0, 1, 2], "undo a run of number keys")
     }
 
     static func navigation() throws {

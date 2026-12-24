@@ -128,7 +128,9 @@ struct CorrectionBar: View {
         if let count = history.lastCount, history.canUndo(recording) {
             VStack(alignment: .leading, spacing: 6) {
                 HStack {
-                    if count == 1 {
+                    if let summary = history.lastSummary {
+                        Text(verbatim: summary).foregroundStyle(.secondary).lineLimit(1)
+                    } else if count == 1 {
                         Text("Changed one passage").foregroundStyle(.secondary)
                     } else {
                         Text("Changed \(count) passages").foregroundStyle(.secondary)
