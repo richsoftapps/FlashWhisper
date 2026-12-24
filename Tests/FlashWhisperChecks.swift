@@ -411,6 +411,16 @@ struct FlashWhisperChecks {
         let trial = try await models.transcribe(.samples(Array(repeating: 0, count: 16_000), sampleRate: 16_000),
             options: .init(language: "ko"))
         check(trial.text.contains("Large") && trial.language == "ko", "try the selected model")
+        for goal in StartGoal.allCases {
+            var step = OnboardingStep.welcome
+            var seen = [step]
+            while let next = step.next(for: goal) {
+                check(next.previous(for: goal) == step, "Back goes to the step before")
+                step = next
+                seen.append(step)
+            }
+            check(seen == [.welcome] + OnboardingStep.steps(for: goal), "every step is reached")
+        }
     }
 
     static func profiles() throws {

@@ -10,8 +10,11 @@ struct OnboardingView: View {
     /// Called when the user finishes the last step.
     var onFinish: () -> Void
 
-    @State private var step: Step = .welcome
+    @State private var step: OnboardingStep = .welcome
     @State private var goal: StartGoal = .dictation
+    /// Kept here so it is still chosen after going back and forth.
+    @State private var language = Locale.current.language.languageCode?.identifier ?? ""
+    @State private var isGoingBack = false
     @Environment(AppNavigation.self) private var navigation
 
     private func finish(openPicker: Bool = true) {
@@ -25,14 +28,6 @@ struct OnboardingView: View {
     @Environment(PermissionsModel.self) private var permissions
     #endif
 
-    private enum Step: Int, CaseIterable {
-        case welcome
-        case model
-        case permissions
-        case microphone
-        case shortcut
-    }
-
     var body: some View {
         ZStack {
             OnboardingBackground()
@@ -40,33 +35,30 @@ struct OnboardingView: View {
             Group {
                 switch step {
                 case .welcome:
-                    WelcomeView(goal: $goal) { go(to: .model) }
+                    WelcomeView(goal: $goal) { advance() }
                 case .model:
-                    FirstModelView {
-                        if goal == .files { finish() } else { go(to: .permissions) }
-                    }
+                    FirstModelView(language: $language) { advance() }
                 case .permissions:
-                    PermissionsView(forMeeting: goal == .meetings) {
-                        if goal == .meetings { finish() } else { go(to: .microphone) }
-                    }
+                    PermissionsView(forMeeting: goal == .meetings) { advance() }
                 case .microphone:
-                    MicrophoneTestView { go(to: .shortcut) }
+                    MicrophoneTestView { advance() }
                 case .shortcut:
-                    ShortcutTestView { finish() }
+                    ShortcutTestView { advance() }
                 }
             }
-            .transition(reduceMotion ? .opacity : .onboardingStep)
+            .transition(reduceMotion ? .opacity : .onboardingStep(back: isGoingBack))
         }
         .overlay(alignment: .top) {
             if step != .welcome {
-                StepDots(count: goal == .dictation ? 4 : (goal == .files ? 1 : 2), current: step.rawValue - 1)
+                let steps = OnboardingStep.steps(for: goal)
+                StepDots(count: steps.count, current: steps.firstIndex(of: step) ?? 0)
                     .padding(.top, 20)
                     .transition(.opacity)
             }
         }
         .overlay(alignment: .topLeading) {
             if step != .welcome {
-                Button { go(to: .welcome) } label: { Label("Back", systemImage: "chevron.left") }
+                Button { go(to: step.previous(for: goal), back: true) } label: { Label("Back", systemImage: "chevron.left") }
                     .buttonStyle(.plain)
                     .padding(18)
             }
@@ -90,17 +82,52 @@ struct OnboardingView: View {
         #endif
     }
 
-    private func go(to next: Step) {
-        withAnimation(reduceMotion ? .easeInOut(duration: 0.25) : .smooth(duration: 0.45)) { step = next }
+    private func advance() {
+        if let next = step.next(for: goal) { go(to: next) } else { finish() }
+    }
+
+    private func go(to next: OnboardingStep, back: Bool = false) {
+        isGoingBack = back
+        // The step on screen has to know which way it leaves before it does.
+        Task {
+            withAnimation(reduceMotion ? .easeInOut(duration: 0.25) : .smooth(duration: 0.45)) { step = next }
+        }
+    }
+}
+
+/// A page of the first-run setup.
+enum OnboardingStep {
+    case welcome, model, permissions, microphone, shortcut
+
+    /// What comes after the welcome page, by what the user wants to do first.
+    static func steps(for goal: StartGoal) -> [OnboardingStep] {
+        switch goal {
+        case .dictation: [.model, .permissions, .microphone, .shortcut]
+        case .files: [.model]
+        case .meetings: [.model, .permissions]
+        }
+    }
+
+    /// `nil` after the last one.
+    func next(for goal: StartGoal) -> OnboardingStep? {
+        let steps = Self.steps(for: goal)
+        if self == .welcome { return steps.first }
+        return steps.firstIndex(of: self).flatMap { $0 + 1 < steps.count ? steps[$0 + 1] : nil }
+    }
+
+    func previous(for goal: StartGoal) -> OnboardingStep {
+        let steps = Self.steps(for: goal)
+        return steps.firstIndex(of: self).flatMap { $0 > 0 ? steps[$0 - 1] : nil } ?? .welcome
     }
 }
 
 private extension AnyTransition {
-    /// The next step comes in from the right as the last one leaves to the left.
-    static var onboardingStep: AnyTransition {
+    /// The next step comes in from the right as the last one leaves to the
+    /// left, and the other way round when going back.
+    static func onboardingStep(back: Bool) -> AnyTransition {
         .asymmetric(
-            insertion: .offset(x: 60).combined(with: .opacity),
-            removal: .offset(x: -60).combined(with: .opacity)
+            insertion: .offset(x: back ? -60 : 60).combined(with: .opacity),
+            removal: .offset(x: back ? 60 : -60).combined(with: .opacity)
         )
     }
 }

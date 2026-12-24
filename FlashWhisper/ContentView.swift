@@ -153,24 +153,8 @@ struct ContentView: View {
             VocabularyView()
         case .whatsNew:
             WhatsNewView()
-        default:
-            VStack(spacing: 0) {
-                PageBar { Spacer() }
-                placeholder
-                    .frame(maxHeight: .infinity)
-            }
-        }
-    }
-
-    /// Placeholder until each destination gets its own screen.
-    private var placeholder: some View {
-        VStack(spacing: 10) {
-            Image(systemName: navigation.selection.symbolName)
-                .font(.system(size: 34))
-                .foregroundStyle(.tertiary)
-            Text(navigation.selection.title)
-                .font(.title2.weight(.semibold))
-                .foregroundStyle(.primary.opacity(0.85))
+        case .help:
+            HelpView()
         }
     }
 }
