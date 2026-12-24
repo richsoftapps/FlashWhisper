@@ -32,6 +32,13 @@ enum DockVisibility {
 
 /// Applies the Dock setting before the icon has a chance to show.
 final class AppDelegate: NSObject, NSApplicationDelegate {
+    /// Whether to go ahead with quitting. Set once there is something to lose.
+    static var shouldQuit: () -> Bool = { true }
+
+    func applicationShouldTerminate(_ sender: NSApplication) -> NSApplication.TerminateReply {
+        Self.shouldQuit() ? .terminateNow : .terminateCancel
+    }
+
     func applicationWillFinishLaunching(_ notification: Notification) {
         DockVisibility.apply()
     }

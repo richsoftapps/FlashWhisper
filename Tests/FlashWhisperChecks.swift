@@ -1,6 +1,7 @@
 import AppKit
 import AVFAudio
 import Foundation
+import AVFoundation
 import SwiftData
 @testable import FlashWhisper
 
@@ -31,6 +32,9 @@ struct FlashWhisperChecks {
         try await failedDictations()
         try await dictationMessages()
         try navigation()
+        heldShortcut()
+        quitting()
+        try await cancelledRecordings(in: temp)
         speakerCorrections()
         try await notesAndExports(in: temp)
         try await watcher(in: temp)
@@ -253,6 +257,149 @@ struct FlashWhisperChecks {
         dictate(.off, into: front)
         try await finish()
         check(controller.waitingText == .onClipboard && inserted.count == 2, "a later dictation does not hide it")
+        controller.dismissMessage()
+
+        func cancel(seconds: Int) {
+            controller.keepCancelled(DictationAttempt(
+                recording: .init(samples: Array(repeating: 0.1, count: 16000 * seconds), sampleRate: 16000),
+                heldTime: .seconds(seconds), microphone: "Test", storage: .audioAndText, targetApp: nil
+            ))
+        }
+        let before = try saved().count
+        cancel(seconds: 0)
+        check(controller.cancelled == nil, "a slip of the finger is not worth a message")
+        cancel(seconds: 40)
+        let long = controller.cancelled?.visibleTime
+        cancel(seconds: 5)
+        check(controller.cancelled != nil && long! > controller.cancelled!.visibleTime, "longer ones can be undone for longer")
+        check(try saved().count == before, "what is cancelled is not in the history")
+        controller.undoCancel()
+        check(controller.cancelled == nil && controller.phase == .transcribing, "undo carries on")
+        try await finish()
+        check(inserted.count == 3, "and inserts the text")
+        check(try saved().count == before + 1, "and lists it")
+        cancel(seconds: 5)
+        controller.dismissMessage()
+        controller.undoCancel()
+        check(controller.cancelled == nil && controller.phase == .idle, "nothing to undo once dismissed")
+    }
+
+    /// The real monitor, given events by hand: no event tap is made.
+    static func heldShortcut() {
+        let suite = "FlashWhisperChecks.heldShortcut"
+        let defaults = UserDefaults(suiteName: suite)!
+        defer { defaults.removePersistentDomain(forName: suite) }
+        let monitor = ShortcutMonitor(store: ShortcutStore(defaults: defaults))
+        var time: TimeInterval = 100
+        var recording = false
+        var finished = 0, cancelled = 0
+        monitor.now = { time }
+        monitor.isRecording = { recording }
+        monitor.onStart = { _ in recording = true }
+        monitor.onFinish = { _ in recording = false; finished += 1 }
+        monitor.onCancel = { recording = false; cancelled += 1 }
+        func send(_ type: CGEventType, _ key: Int, _ flags: CGEventFlags = []) -> Bool {
+            monitor.handle(.init(type: type, keyCode: key, flags: flags.rawValue, button: 0, isRepeat: false))
+        }
+        let fn = Shortcut.fnKeyCode, arrow = 123, escape = 53
+        _ = send(.flagsChanged, fn, .maskSecondaryFn)
+        check(recording, "holding fn dictates")
+        time += 0.3
+        check(!send(.keyDown, arrow, .maskSecondaryFn) && cancelled == 1 && !recording, "fn-arrow is not a dictation")
+        _ = send(.flagsChanged, fn)
+        check(finished == 0, "and letting go of fn inserts nothing")
+
+        _ = send(.flagsChanged, fn, .maskSecondaryFn)
+        time += 20
+        check(!send(.keyDown, arrow, .maskSecondaryFn) && cancelled == 1 && recording, "a key brushed while talking changes nothing")
+        _ = send(.flagsChanged, 56, [.maskSecondaryFn, .maskShift])
+        check(cancelled == 1 && recording, "nor does another modifier")
+        _ = send(.flagsChanged, fn)
+        check(finished == 1 && !recording, "letting go still inserts the text")
+
+        _ = send(.flagsChanged, fn, .maskSecondaryFn)
+        time += 20
+        check(send(.keyDown, escape, .maskSecondaryFn) || send(.keyDown, escape), "esc is taken")
+        check(cancelled == 2 && !recording, "esc cancels however long it took")
+    }
+
+    static func quitting() {
+        check(!QuitGuard().needsConfirmation, "quits at once with nothing under way")
+        check(QuitGuard(isRecording: true).needsConfirmation && QuitGuard(isDictating: true).needsConfirmation
+              && QuitGuard(files: 1).needsConfirmation && QuitGuard(transcripts: 1).needsConfirmation, "asks otherwise")
+        let all = QuitGuard(isRecording: true, isDictating: true, files: 2, transcripts: 1)
+        check(all.detail.split(separator: "\n").count == 4 && all.detail.contains("2 files"), "says all that is lost")
+    }
+
+    static func cancelledRecordings(in temp: URL) async throws {
+        let fm = FileManager.default
+        let container = try ModelContainer.inMemory()
+        let suite = "FlashWhisperChecks.cancelledRecordings"
+        let defaults = UserDefaults(suiteName: suite)!
+        defer { defaults.removePersistentDomain(forName: suite) }
+        let engine = FlakyEngine()
+        let models = SpeechModelManager(engines: [engine], defaults: defaults)
+        await models.refresh()
+        models.selectedModelID = "flaky/model"
+        let importer = FileImportController(speechModels: models, speakers: SpeakerAnalysisController(), modelContainer: container)
+        defer { importer.watcher.stop() }
+        func files() throws -> [ImportedFile] { try container.mainContext.fetch(FetchDescriptor<ImportedFile>()) }
+        func until(_ done: () throws -> Bool) async throws {
+            for _ in 0..<250 { if try done() { return }; try await Task.sleep(for: .milliseconds(20)) }
+        }
+        func recording(_ name: String) throws -> URL {
+            let folder = temp.appendingPathComponent(name, isDirectory: true)
+            try fm.createDirectory(at: folder, withIntermediateDirectories: true)
+            let format = AVAudioFormat(standardFormatWithSampleRate: 16000, channels: 1)!
+            let audio = folder.appendingPathComponent("audio.wav")
+            let buffer = AVAudioPCMBuffer(pcmFormat: format, frameCapacity: 32000)!
+            buffer.frameLength = 32000
+            for i in 0..<32000 { buffer.floatChannelData![0][i] = Float(sin(Double(i) / 20)) * 0.2 }
+            try AVAudioFile(forWriting: audio, settings: format.settings).write(from: buffer)
+            return audio
+        }
+
+        // Cancelled at once, and dismissed after it failed.
+        let first = try recording("cancel-now")
+        let mark = TranscriptBookmark(time: 1)
+        var id = importer.enqueueMeeting(audio: first, title: "Weekly", speaking: Data([1]), bookmarks: [mark])
+        check(!importer.job(withID: id)!.isLostOnQuit, "a recording survives quitting")
+        importer.cancel(id)
+        check(importer.job(withID: id) == nil && importer.hasRecording(in: first.deletingLastPathComponent()),
+              "not found a second time while it is moved to the list")
+        try await until { try files().count == 1 && !fm.fileExists(atPath: first.path) }
+        let kept = try files()[0]
+        check(kept.isNotTranscribedYet && kept.isMeeting && kept.title == "Weekly" && kept.stableID == id, "cancelling keeps a meeting")
+        check(kept.existingAudioURL != nil && kept.bookmarks == [mark] && abs(kept.duration - 2) < 0.01, "with its audio and bookmarks")
+        check(RecordingEntry.file(kept).hasSpeech && !fm.fileExists(atPath: first.path), "listed once")
+
+        let second = try recording("dismiss")
+        id = importer.enqueueMeeting(audio: second, title: "Failed", speaking: Data())
+        try await until { if case .failed = importer.job(withID: id)?.state { true } else { false } }
+        importer.cancel(id)
+        try await until { try files().count == 2 }
+        check(try files().contains { $0.title == "Failed" && $0.isNotTranscribedYet }, "dismissing a failure keeps it too")
+
+        await engine.recover()
+        importer.resume(kept)
+        try await until { importer.jobs.isEmpty }
+        check(kept.transcript == "Hello there." && kept.pausedAt == nil && kept.bookmarks == [mark], "and it can be transcribed later")
+        check(try files().count == 2, "in place")
+
+        // An imported file is still the user's own.
+        let third = try recording("import")
+        importer.enqueue([third])
+        check(importer.jobs[0].isLostOnQuit, "quitting forgets an imported file")
+        importer.cancel(importer.jobs[0].id)
+        try await Task.sleep(for: .milliseconds(300))
+        check(try files().count == 2 && importer.jobs.isEmpty && fm.fileExists(atPath: third.path), "cancelling an import adds nothing")
+
+        // The title is in the folder for the next launch.
+        let recorder = try MeetingRecorder()
+        MeetingRecorder.setTitle("Planning", in: recorder.folder)
+        let info = try JSONDecoder().decode(MeetingRecorder.Info.self, from: Data(contentsOf: recorder.folder.appending(path: "info.json")))
+        check(info.title == "Planning" && info.isMeeting == true, "a meeting keeps its name when the app quits")
+        MeetingRecorder.discard(recorder.folder)
     }
 
     static func speakerCorrections() {

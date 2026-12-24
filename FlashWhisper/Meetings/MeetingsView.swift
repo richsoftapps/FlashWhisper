@@ -202,7 +202,7 @@ private struct MeetingJobs: View {
                     } onRetry: {
                         importer.retry(job.id)
                     } onRemove: {
-                        importer.remove(job.id)
+                        importer.cancel(job.id)
                     }
                 }
             }

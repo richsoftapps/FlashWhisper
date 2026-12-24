@@ -236,7 +236,11 @@ final class MeetingController {
         recorder.stop()
         defer { reset() }
         do {
-            return enqueue(try await MeetingRecorder.finish(recorder.folder))
+            let finished = try await MeetingRecorder.finish(recorder.folder)
+            let title = recordingTitle(startedAt: finished.info.startedAt)
+            // The app can be quit before it is transcribed.
+            MeetingRecorder.setTitle(title, in: recorder.folder)
+            return enqueue(finished, title: title)
         } catch {
             // Too short to be a meeting, or silent throughout.
             MeetingRecorder.discard(recorder.folder)
@@ -266,7 +270,8 @@ final class MeetingController {
                 if finished.info.isMeeting == false {
                     importer.enqueueRecording(finished)
                 } else {
-                    enqueue(finished)
+                    let date = finished.info.startedAt.formatted(date: .abbreviated, time: .shortened)
+                    enqueue(finished, title: finished.info.title ?? String(localized: "Meeting, \(date)"))
                 }
             } else {
                 // Nothing in it that can be played.
@@ -275,20 +280,27 @@ final class MeetingController {
         }
     }
 
-    @discardableResult
-    private func enqueue(_ finished: MeetingRecorder.Finished) -> FileImportController.Job.ID {
+    /// Ends the recording as the app quits. The next launch finishes it.
+    func endForQuitting() {
+        guard let recorder else { return }
+        self.recorder = nil
+        recorder.stop()
+        MeetingRecorder.setTitle(recordingTitle(startedAt: startedAt), in: recorder.folder)
+    }
+
+    /// What the meeting being recorded is called: by the user or the calendar,
+    /// or else by its app, like "Zoom, Dec 19, 2026 at 10:57 AM".
+    private func recordingTitle(startedAt: Date) -> String {
         let named = title.trimmingCharacters(in: .whitespacesAndNewlines)
-        let date = finished.info.startedAt.formatted(date: .abbreviated, time: .shortened)
-        let title: String
-        if !named.isEmpty {
-            title = named
-        } else if let recordedCall, !recordedCall.isBrowser {
-            // Like "Zoom, Dec 19, 2026 at 10:57 AM".
-            title = "\(recordedCall.appName), \(date)"
-        } else {
-            title = String(localized: "Meeting, \(date)")
-        }
-        return importer.enqueueMeeting(
+        if !named.isEmpty { return named }
+        let date = startedAt.formatted(date: .abbreviated, time: .shortened)
+        if let recordedCall, !recordedCall.isBrowser { return "\(recordedCall.appName), \(date)" }
+        return String(localized: "Meeting, \(date)")
+    }
+
+    @discardableResult
+    private func enqueue(_ finished: MeetingRecorder.Finished, title: String) -> FileImportController.Job.ID {
+        importer.enqueueMeeting(
             audio: finished.audio, title: title, speaking: finished.mix.speaking,
             bookmarks: finished.info.bookmarks ?? [], discardAudio: finished.info.discardAudio == true
         )

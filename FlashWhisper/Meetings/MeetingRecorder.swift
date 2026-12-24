@@ -24,6 +24,8 @@ nonisolated final class MeetingRecorder: @unchecked Sendable {
         var isMeeting: Bool?
         var bookmarks: [TranscriptBookmark]?
         var discardAudio: Bool?
+        /// What the recording is called, once it has ended.
+        var title: String?
     }
 
     struct Finished: Sendable {
@@ -299,6 +301,15 @@ nonisolated extension MeetingRecorder {
         // Last: its presence says that the audio beside it is whole.
         try mix.speaking.write(to: speakingURL, options: .atomic)
         return Finished(audio: audio, info: info, mix: mix)
+    }
+
+    /// Notes what the recording in `folder` is called, for the case that it is
+    /// only transcribed at the next launch.
+    static func setTitle(_ title: String, in folder: URL) {
+        let url = folder.appending(path: infoFile)
+        guard var info = try? JSONDecoder().decode(Info.self, from: Data(contentsOf: url)) else { return }
+        info.title = title
+        try? JSONEncoder().encode(info).write(to: url, options: .atomic)
     }
 
     static func discard(_ folder: URL) {

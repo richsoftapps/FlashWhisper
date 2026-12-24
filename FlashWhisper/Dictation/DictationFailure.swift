@@ -71,6 +71,25 @@ struct DictationAttempt {
     var failed: Dictation?
 }
 
+/// A dictation that was cancelled, for as long as that can be undone. It is
+/// nowhere else: what the user cancels does not go into the history.
+struct CancelledDictation {
+    /// Anything shorter is a slip of the finger, with nothing said in it.
+    static let shortestDuration: TimeInterval = 1
+
+    let attempt: DictationAttempt
+
+    init?(_ attempt: DictationAttempt) {
+        guard attempt.recording.duration >= Self.shortestDuration else { return nil }
+        self.attempt = attempt
+    }
+
+    /// The more was said, the longer there is to notice.
+    var visibleTime: Duration {
+        attempt.recording.duration >= 30 ? .seconds(30) : .seconds(10)
+    }
+}
+
 /// Where the text of a dictation goes. The checks put in their own, to stay
 /// away from the clipboard and the app in front.
 struct DictationOutput {

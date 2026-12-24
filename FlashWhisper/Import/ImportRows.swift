@@ -108,7 +108,8 @@ struct ImportedFileRow: View {
                     .truncationMode(.middle)
             }
             if file.transcript.isEmpty {
-                Text(file.pausedAt == nil ? "No voice found in recording" : "Transcription paused")
+                Text(file.pausedAt == nil ? "No voice found in recording"
+                    : file.isNotTranscribedYet ? "Not transcribed yet" : "Transcription paused")
                     .italic()
                     .foregroundStyle(.secondary)
             } else {
@@ -162,7 +163,7 @@ struct ImportedFileRow: View {
                     }
                 }
             }
-            if file.pausedAt != nil {
+            if file.pausedAt != nil, !file.isNotTranscribedYet {
                 Text(verbatim: "·").foregroundStyle(.tertiary)
                 Label("Paused", systemImage: "pause.circle.fill")
                     .foregroundStyle(.orange)
@@ -367,7 +368,7 @@ struct TranscriptMeta: View {
                 separator
                 Text(verbatim: size)
             }
-            if let pausedAt = recording.pausedAt {
+            if let pausedAt = recording.pausedAt, !recording.isNotTranscribedYet {
                 separator
                 Label("Paused at \(Self.position(pausedAt, in: recording.duration))", systemImage: "pause.circle.fill")
                     .foregroundStyle(.orange)
@@ -434,20 +435,22 @@ struct PausedTranscriptionCard: View {
     var onStartOver: () -> Void
 
     var body: some View {
+        // Cancelled before the first word: there is nothing to carry on from.
+        let isNew = recording.isNotTranscribedYet
         HStack(spacing: 10) {
-            Image(systemName: "pause.circle.fill")
-                .foregroundStyle(.orange)
+            Image(systemName: isNew ? "waveform" : "pause.circle.fill")
+                .foregroundStyle(isNew ? AnyShapeStyle(.secondary) : AnyShapeStyle(.orange))
             VStack(alignment: .leading, spacing: 1) {
-                Text("Transcription paused")
+                Text(isNew ? "Not transcribed yet" : "Transcription paused")
                     .font(.callout.weight(.medium))
-                Text("Transcribed up to \(TranscriptMeta.position(recording.pausedAt ?? 0, in: recording.duration)) of \(TranscriptMeta.position(recording.duration, in: recording.duration))")
+                Text(isNew ? "The recording is saved." : "Transcribed up to \(TranscriptMeta.position(recording.pausedAt ?? 0, in: recording.duration)) of \(TranscriptMeta.position(recording.duration, in: recording.duration))")
                     .font(.caption)
                     .foregroundStyle(.secondary)
                     .monospacedDigit()
             }
             Spacer(minLength: 8)
-            Button("Start Over…", action: onStartOver)
-            Button("Resume", action: onResume)
+            if !isNew { Button("Start Over…", action: onStartOver) }
+            Button(isNew ? "Transcribe" : "Resume", action: onResume)
                 .buttonStyle(.borderedProminent)
         }
         .padding(.horizontal, 14)

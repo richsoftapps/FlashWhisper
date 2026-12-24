@@ -134,7 +134,7 @@ private struct HomeImportJobs: View {
                     } onRetry: {
                         importer.retry(job.id)
                     } onRemove: {
-                        importer.remove(job.id)
+                        importer.cancel(job.id)
                     }
                 }
             }

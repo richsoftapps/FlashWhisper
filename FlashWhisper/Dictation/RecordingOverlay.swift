@@ -16,7 +16,7 @@ final class RecordingOverlay {
         let style = UserDefaults.standard.string(forKey: SettingsKey.recordingWindowStyle)
             .flatMap(RecordingWindowStyle.init(rawValue:)) ?? .classic
 
-        let hasMessage = controller.failure != nil || controller.waitingText != nil || controller.unheard != nil
+        let hasMessage = controller.failure != nil || controller.cancelled != nil || controller.waitingText != nil || controller.unheard != nil
         // "None" leaves out the waveform, not what went wrong.
         guard controller.phase == .idle ? hasMessage : style != .none else {
             panel?.orderOut(nil)
@@ -29,7 +29,7 @@ final class RecordingOverlay {
         panel.contentView = view
         // Only a message with a button takes clicks; the rest lets them through.
         panel.ignoresMouseEvents = controller.phase != .idle || !(
-            controller.failure != nil || controller.waitingText == .inHistory
+            controller.failure != nil || controller.cancelled != nil || controller.waitingText == .inHistory
                 || (controller.waitingText == nil && controller.unheard?.reason == .noSound)
         )
         panel.setContentSize(view.fittingSize)
@@ -67,6 +67,8 @@ private struct RecordingOverlayView: View {
         Group {
             if controller.phase == .idle, let failure = controller.failure {
                 FailureMessage(controller: controller, failure: failure, isCompact: style != .classic)
+            } else if controller.phase == .idle, controller.cancelled != nil {
+                CancelledMessage(controller: controller, isCompact: style != .classic)
             } else if controller.phase == .idle, let text = controller.waitingText {
                 WaitingTextMessage(controller: controller, text: text, isCompact: style != .classic)
             } else if controller.phase == .idle, let unheard = controller.unheard {
@@ -259,15 +261,23 @@ struct FailureMessage: View {
             case nil:
                 EmptyView()
             }
-            Button(action: controller.dismissMessage) {
-                Image(systemName: "xmark")
-                    .font(.system(size: isCompact ? 9 : 10, weight: .bold))
-                    .foregroundStyle(.white.opacity(0.7))
-                    .frame(width: 20, height: 20)
-                    .contentShape(Rectangle())
-            }
-            .buttonStyle(.plain)
-            .accessibilityLabel("Dismiss")
+            OverlayDismissButton(isCompact: isCompact, action: controller.dismissMessage)
+        }
+    }
+}
+
+/// Shown when a dictation was cancelled, which a key pressed by mistake does too.
+struct CancelledMessage: View {
+    let controller: DictationController
+    let isCompact: Bool
+
+    var body: some View {
+        OverlayMessage(
+            symbolName: "xmark.circle", title: String(localized: "Dictation canceled"),
+            detail: String(localized: "Undo to insert the text."), isCompact: isCompact
+        ) {
+            OverlayButton(title: "Undo", isCompact: isCompact, action: controller.undoCancel)
+            OverlayDismissButton(isCompact: isCompact, action: controller.dismissMessage)
         }
     }
 }
@@ -376,6 +386,23 @@ private struct OverlayButton: View {
         }
         .buttonStyle(.plain)
         .fixedSize()
+    }
+}
+
+private struct OverlayDismissButton: View {
+    let isCompact: Bool
+    let action: () -> Void
+
+    var body: some View {
+        Button(action: action) {
+            Image(systemName: "xmark")
+                .font(.system(size: isCompact ? 9 : 10, weight: .bold))
+                .foregroundStyle(.white.opacity(0.7))
+                .frame(width: 20, height: 20)
+                .contentShape(Rectangle())
+        }
+        .buttonStyle(.plain)
+        .accessibilityLabel("Dismiss")
     }
 }
 
