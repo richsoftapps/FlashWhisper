@@ -24,12 +24,35 @@ final class AppNavigation {
         isSidebarVisible ? String(localized: "Hide Sidebar") : String(localized: "Show Sidebar")
     }
 
+    /// What Home and Meetings show, kept while another page is open.
+    var home = HomePage()
+    var meetings = MeetingsPage()
+
+    struct HomePage {
+        /// The recording whose detail screen takes the place of the list.
+        var opened: OpenedRecording?
+        var search = ""
+        var filter = RecordingFilter.all
+        var selectedDay: Date?
+        let scroll = PageScroll()
+        /// Counts the times something at the top of the list had to be seen.
+        fileprivate(set) var topRequests = 0
+    }
+
+    struct MeetingsPage {
+        /// The open meeting: the id of its import job, which its saved file keeps.
+        var openID: UUID?
+        /// Whether the user went back to the list while a meeting is recorded.
+        var leftLiveMeeting = false
+        var search = ""
+        var showsSearch = false
+        let scroll = PageScroll()
+    }
+
     /// The settings pane showing in the sheet, or `nil` while it is closed.
     var settingsPane: SettingsPane?
     /// Whether the file picker for imports is open.
     var isImportPickerPresented = false
-    /// A dictation to show on Home, until Home has opened it.
-    var requestedDictation: Dictation?
     /// Why the files picked last could not be opened.
     var importPickerError: String?
 
@@ -42,8 +65,44 @@ final class AppNavigation {
     /// Shows a dictation, whichever page the window is on.
     func open(_ dictation: Dictation) {
         settingsPane = nil
-        requestedDictation = dictation
+        home.search = ""
+        home.opened = .dictation(dictation)
         selection = .home
+    }
+
+    /// Goes to a page as it was left. Choosing the one that is showing goes
+    /// back from a detail screen to its list.
+    func show(_ item: SidebarItem) {
+        if selection == item {
+            switch item {
+            case .home: home.opened = nil
+            case .meetings: meetings.openID = nil
+            case .vocabulary, .help, .whatsNew: break
+            }
+        }
+        selection = item
+    }
+
+    /// Shows the running imports, which are at the top of Home.
+    func showImports() {
+        home.opened = nil
+        home.scroll.reset()
+        home.topRequests += 1
+        selection = .home
+    }
+
+    /// Opens the page of a meeting that starts, in place of an older one.
+    /// Not if nobody asked for it: the user may be in the middle of something.
+    func meetingPhaseChanged(to phase: MeetingController.Phase, startedAutomatically: Bool) {
+        switch phase {
+        case .idle:
+            // The next meeting opens by itself again.
+            meetings.leftLiveMeeting = false
+        case .recording where !startedAutomatically:
+            meetings.openID = nil
+        case .starting, .recording, .saving:
+            break
+        }
     }
 
     /// Opens Settings at `pane`, or where the user last was.

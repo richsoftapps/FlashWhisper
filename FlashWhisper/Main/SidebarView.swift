@@ -90,7 +90,7 @@ struct SidebarView: View {
             // Seen from any page: a recording goes on in the background.
             showsRecording: item == .meetings && isMeetingRecording
         ) {
-            navigation.selection = item
+            navigation.show(item)
         }
     }
 }

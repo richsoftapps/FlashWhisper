@@ -71,7 +71,7 @@ struct AppCommands: Commands {
     private func go(to item: SidebarItem) {
         showMainWindow()
         navigation.settingsPane = nil
-        navigation.selection = item
+        navigation.show(item)
     }
 
     /// The window can be closed while the app keeps running for dictation.

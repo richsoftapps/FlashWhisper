@@ -77,6 +77,22 @@ enum OpenedRecording {
     /// the detail screen survives the job finishing.
     case file(UUID)
     case dictation(Dictation)
+
+    var id: AnyHashable {
+        switch self {
+        case .file(let id): id
+        case .dictation(let dictation): dictation.persistentModelID
+        }
+    }
+
+    /// `false` for a dictation deleted since, which must not be shown. The
+    /// detail screen of a file finds out by itself.
+    var exists: Bool {
+        switch self {
+        case .file: true
+        case .dictation(let dictation): dictation.modelContext != nil && !dictation.isDeleted
+        }
+    }
 }
 
 /// The detail screen of a dictation or an imported file.

@@ -94,7 +94,7 @@ final class MeetingController {
     @ObservationIgnored private var declinedCall: MeetingCallDetector.Call?
     /// The call the recording under way is of, and whether it was started for it unasked.
     @ObservationIgnored private var recordedCall: MeetingCallDetector.Call?
-    @ObservationIgnored private var startedAutomatically = false
+    @ObservationIgnored private(set) var startedAutomatically = false
     @ObservationIgnored private var promptTask: Task<Void, Never>?
 
     init(
@@ -402,8 +402,10 @@ final class MeetingController {
         guard declinedCall != call else { return }
         if mode == .automatic {
             Task {
+                guard phase == .idle else { return }
+                // Known from the start. Taken back if it fails.
+                startedAutomatically = true
                 await startFromPanel()
-                startedAutomatically = isRecording
                 if isRecording { announceAutomaticRecording(of: call) }
             }
             return
