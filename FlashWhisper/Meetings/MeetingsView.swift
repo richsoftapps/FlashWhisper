@@ -59,7 +59,18 @@ struct MeetingsView: View {
                 VStack(alignment: .leading, spacing: 24) {
                     if meetings.isUnderWay {
                         MeetingUnderWayBar { navigation.meetings.leftLiveMeeting = false }
-                    } else if search.isEmpty, !selection.isActive {
+                    } else if let message = meetings.errorMessage {
+                        Notice(
+                            text: "\(message)", symbolName: "exclamationmark.triangle.fill", tint: .orange,
+                            onDismiss: meetings.dismissError
+                        ) {
+                            if meetings.failedToStart {
+                                Button("Try Again") { Task { await meetings.start() } }
+                                    .disabled(meetings.phase != .idle)
+                            }
+                        }
+                    }
+                    if !meetings.isUnderWay, search.isEmpty, !selection.isActive {
                         // Out of the way of what is searched for or picked.
                         MeetingNotices()
                         MeetingsComingUp()
@@ -86,51 +97,53 @@ private struct StartMeetingButton: View {
         Button {
             Task { await meetings.start() }
         } label: {
-            Label("Record", systemImage: "record.circle")
+            Label("Record Meeting", systemImage: "record.circle")
         }
         .buttonStyle(.borderedProminent)
         .tint(.red)
         .fixedSize()
-        .keyboardShortcut("r", modifiers: .command)
         .disabled(meetings.phase != .idle)
         .help("Record a meeting (⌘R)")
     }
 }
 
-/// What to know before recording: a call that is going on, that only half of
-/// it would be heard, and why the last recording failed. Nothing otherwise.
+/// What to know before recording: a call that is going on, and that only half
+/// of it would be heard. Nothing otherwise.
 private struct MeetingNotices: View {
     @Environment(MeetingController.self) private var meetings
     @Environment(MeetingCalendar.self) private var calendar
     @Environment(PermissionsModel.self) private var permissions
+    @AppStorage(SettingsKey.hidesCalendarOffer) private var hidesOffer = false
 
     var body: some View {
+        let offersCalendar = permissions.status(of: .calendar) == .notDetermined && !hidesOffer
         let needsSystemAudio = permissions.status(of: .systemAudio) != .granted
         // One in the calendar has its own row below, with the same button.
         let call = meetings.activeCall.flatMap { calendar.event(for: $0) == nil ? $0 : nil }
-        if call != nil || needsSystemAudio || meetings.errorMessage != nil {
-            VStack(alignment: .leading, spacing: 14) {
+        if call != nil || needsSystemAudio || offersCalendar {
+            VStack(alignment: .leading, spacing: 0) {
                 if let call {
                     HStack(spacing: 12) {
                         Text("\(call.appName) call in progress")
                         Spacer(minLength: 12)
-                        Button("Record") {
+                        Button("Record Meeting") {
                             Task { await meetings.start() }
                         }
                         .disabled(meetings.phase != .idle)
                     }
                     .padding(.horizontal, MeetingCardMetrics.inset)
                     .padding(.vertical, 12)
-                    .meetingCard()
+                    if needsSystemAudio || offersCalendar { Divider().padding(.leading, MeetingCardMetrics.inset) }
                 }
-                SystemAudioNote()
-                if let message = meetings.errorMessage {
-                    Label(message, systemImage: "exclamationmark.triangle.fill")
-                        .font(.callout)
-                        .foregroundStyle(.orange)
-                        .fixedSize(horizontal: false, vertical: true)
+                if needsSystemAudio {
+                    SystemAudioNote()
+                        .padding(.horizontal, MeetingCardMetrics.inset)
+                        .padding(.vertical, 12)
+                    if offersCalendar { Divider().padding(.leading, MeetingCardMetrics.inset) }
                 }
+                if offersCalendar { CalendarOffer { hidesOffer = true } }
             }
+            .meetingCard()
         }
     }
 }
@@ -211,7 +224,7 @@ private struct MeetingsIntroduction: View {
                 .foregroundStyle(.secondary)
                 .multilineTextAlignment(.center)
                 .frame(maxWidth: 290)
-            Button("Record") { Task { await meetings.start() } }
+            Button("Record Meeting") { Task { await meetings.start() } }
                 .disabled(meetings.phase != .idle)
                 .padding(.top, 12)
         }

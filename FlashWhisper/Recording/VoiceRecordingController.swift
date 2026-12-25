@@ -48,6 +48,9 @@ final class VoiceRecordingController {
     @ObservationIgnored private var pausedSince: Date?
     @ObservationIgnored private let importer: FileImportController
 
+    /// Called once the microphone is being recorded.
+    @ObservationIgnored var onStart: () -> Void = {}
+
     init(importer: FileImportController) {
         self.importer = importer
     }
@@ -133,6 +136,7 @@ final class VoiceRecordingController {
             phase = .recording
             startMeter()
             panel.show(for: self)
+            onStart()
         } catch {
             ErrorLog.record(error, in: "Recording")
             fail(error)

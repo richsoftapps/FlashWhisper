@@ -30,7 +30,7 @@ nonisolated final class MeetingRecorder: @unchecked Sendable {
 
     struct Finished: Sendable {
         let audio: URL
-        let info: Info
+        var info: Info
         let mix: MeetingMixer.Mix
     }
 

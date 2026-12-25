@@ -15,6 +15,7 @@ struct MeetingLiveView: View {
 
     @Environment(MeetingController.self) private var meetings
     @State private var confirmsDiscard = false
+    @FocusState private var isWritingNote: Bool
 
     var body: some View {
         @Bindable var meetings = meetings
@@ -56,10 +57,6 @@ struct MeetingLiveView: View {
                     Label(meetings.isPaused ? "Paused" : "Recording", systemImage: "circle.fill")
                         .labelStyle(MeetingStatusLabelStyle())
                         .foregroundStyle(meetings.isPaused ? AnyShapeStyle(.secondary) : AnyShapeStyle(.red))
-                    if meetings.recordsSystemAudio {
-                        MeetingLegend(title: "You", color: .accentColor)
-                        MeetingLegend(title: "Others", color: .green)
-                    }
                 }
                 .font(.callout)
                 if meetings.isRecording, !meetings.recordsSystemAudio {
@@ -71,15 +68,12 @@ struct MeetingLiveView: View {
             .padding(.bottom, 12)
             .meetingColumn()
 
-            if meetings.isLiveTranscriptOn {
-                MeetingLiveTranscript()
-            } else {
-                Text("The transcript is written when the meeting ends.")
-                    .foregroundStyle(.secondary)
-                    .frame(maxWidth: .infinity, maxHeight: .infinity)
-            }
+            MeetingLiveTranscript()
 
             Divider()
+            noteField
+                .padding(.top, 14)
+                .meetingColumn()
             recorder
                 .padding(.vertical, 14)
                 .meetingColumn()
@@ -90,6 +84,32 @@ struct MeetingLiveView: View {
         } message: {
             Text("What has been recorded is deleted. This cannot be undone.")
         }
+    }
+
+    private var noteField: some View {
+        @Bindable var meetings = meetings
+        return HStack(spacing: 8) {
+            TextField("Write a note", text: $meetings.noteDraft)
+                .textFieldStyle(.plain)
+                .focused($isWritingNote)
+                .onSubmit(meetings.addNote)
+            if !meetings.noteDraft.isEmpty {
+                Button("Add", action: meetings.addNote)
+                    .controlSize(.small)
+            }
+        }
+        .padding(.horizontal, 12)
+        .frame(height: 36)
+        .background(.primary.opacity(0.05), in: RoundedRectangle(cornerRadius: 10))
+        .contentShape(Rectangle())
+        .onTapGesture { isWritingNote = true }
+        .help("Write a note (⌘N)")
+        .background {
+            Button("Write a note") { isWritingNote = true }
+                .keyboardShortcut("n", modifiers: .command)
+                .hidden()
+        }
+        .disabled(!meetings.isRecording)
     }
 
     @ViewBuilder
@@ -125,7 +145,6 @@ struct MeetingLiveView: View {
                 .buttonStyle(.borderedProminent)
                 .tint(.red)
                 .fixedSize()
-                .keyboardShortcut("r", modifiers: .command)
                 .help("End Meeting (⌘R)")
             }
             .controlSize(.large)
@@ -202,44 +221,66 @@ private struct MeetingStatusLabelStyle: LabelStyle {
     }
 }
 
-private struct MeetingLegend: View {
-    let title: LocalizedStringKey
-    let color: Color
-
-    var body: some View {
-        HStack(spacing: 5) {
-            Circle().fill(color).frame(width: 7, height: 7)
-            Text(title)
-        }
-        .font(.callout)
-        .foregroundStyle(.secondary)
-    }
-}
-
 /// What has been said so far, newest at the bottom. Follows it until the user
 /// scrolls up to read, and again once they are back at the end.
 private struct MeetingLiveTranscript: View {
     @Environment(MeetingController.self) private var meetings
     @State private var followsNewest = true
 
+    /// What was said and what the user noted, in the order it happened.
+    private enum Entry: Identifiable {
+        /// Named when it is someone else than in the entry before.
+        case line(MeetingController.LiveLine, isNamed: Bool)
+        case mark(TranscriptBookmark)
+
+        var id: String {
+            switch self {
+            case .line(let line, _): "\(line.id)"
+            case .mark(let mark): mark.id.uuidString
+            }
+        }
+
+        static func inOrder(_ lines: [MeetingController.LiveLine], _ marks: [TranscriptBookmark]) -> [Entry] {
+            var marks = marks[...]
+            var entries: [Entry] = []
+            var speaker: Bool?
+            for line in lines {
+                while let mark = marks.first, mark.time < line.start {
+                    entries.append(.mark(mark))
+                    marks.removeFirst()
+                    speaker = nil
+                }
+                entries.append(.line(line, isNamed: line.isUser != speaker))
+                speaker = line.isUser
+            }
+            return entries + marks.map(Entry.mark)
+        }
+    }
+
     var body: some View {
         let lines = meetings.liveLines
         let draft = meetings.liveDraft
+        let marks = meetings.bookmarks
         ScrollViewReader { proxy in
             ScrollView {
                 LazyVStack(alignment: .leading, spacing: 16) {
                     if lines.isEmpty, draft == nil {
                         VStack(alignment: .leading, spacing: 4) {
-                            Text("Listening…")
+                            Text(meetings.isLiveTranscriptOn ? "Listening…" : "The transcript is written when the meeting ends.")
                             Text("Let the others know that you are recording.")
                                 .font(.callout)
                         }
                         .foregroundStyle(.secondary)
                     }
-                    ForEach(lines) { line in row(line) }
+                    ForEach(Entry.inOrder(lines, marks)) { entry in
+                        switch entry {
+                        case .line(let line, let isNamed): row(line, isNamed: isNamed)
+                        case .mark(let mark): MeetingLiveMark(mark: mark)
+                        }
+                    }
                     if let draft {
                         // Can still change.
-                        row(draft).opacity(0.6)
+                        row(draft, isNamed: marks.last.map { $0.time >= draft.start } == true || lines.last?.isUser != draft.isUser).opacity(0.6)
                     }
                     Color.clear.frame(height: 1).id(Self.bottom)
                 }
@@ -261,6 +302,12 @@ private struct MeetingLiveTranscript: View {
                 withAnimation(.easeOut(duration: 0.2)) {
                     proxy.scrollTo(Self.bottom, anchor: .bottom)
                 }
+            }
+            .onChange(of: marks.count) { old, new in
+                // The user is writing now, so they want to see it.
+                guard new > old else { return }
+                followsNewest = true
+                withAnimation(.easeOut(duration: 0.2)) { proxy.scrollTo(Self.bottom, anchor: .bottom) }
             }
             .overlay(alignment: .bottom) {
                 if !followsNewest {
@@ -285,17 +332,12 @@ private struct MeetingLiveTranscript: View {
         }
     }
 
-    private func row(_ line: MeetingController.LiveLine) -> some View {
-        VStack(alignment: .leading, spacing: 3) {
-            HStack(spacing: 6) {
+    private func row(_ line: MeetingController.LiveLine, isNamed: Bool) -> some View {
+        MeetingLiveRow(time: line.start) {
+            if isNamed {
                 Text(line.isUser ? "You" : "Others")
-                    .fontWeight(.semibold)
-                    .foregroundStyle(line.isUser ? Color.accentColor : .green)
-                Text(verbatim: MeetingClock.time(line.start))
-                    .monospacedDigit()
-                    .foregroundStyle(.secondary)
+                    .font(.callout.weight(.semibold))
             }
-            .font(.callout)
             Text(verbatim: line.text)
                 .lineSpacing(3)
                 .textSelection(.enabled)
@@ -306,8 +348,55 @@ private struct MeetingLiveTranscript: View {
     private static let bottom = "bottom"
 }
 
-/// The last few seconds as bars, newest on the right, in the colour of the
-/// side that was the louder: the user or the others.
+/// Something in the live transcript, with its time in the margin.
+private struct MeetingLiveRow<Content: View>: View {
+    let time: TimeInterval
+    @ViewBuilder var content: Content
+
+    var body: some View {
+        HStack(alignment: .firstTextBaseline, spacing: 0) {
+            Text(verbatim: MeetingClock.time(time))
+                .font(.callout)
+                .monospacedDigit()
+                .foregroundStyle(.secondary)
+                .frame(width: 58, alignment: .leading)
+            VStack(alignment: .leading, spacing: 3) { content }
+                .frame(maxWidth: .infinity, alignment: .leading)
+        }
+    }
+}
+
+/// A note or bookmark among the lines. What it says can still be changed.
+private struct MeetingLiveMark: View {
+    let mark: TranscriptBookmark
+
+    @Environment(MeetingController.self) private var meetings
+    @State private var isHovered = false
+
+    /// Laid out like what was said around it.
+    var body: some View {
+        MeetingLiveRow(time: mark.time) {
+            HStack(spacing: 6) {
+                Text(verbatim: mark.kind == .bookmark ? String(localized: "Note") : mark.kind.title)
+                    .fontWeight(.semibold)
+                Spacer()
+                Button("Remove") { meetings.removeBookmark(mark.id) }
+                    .buttonStyle(.plain)
+                    .foregroundStyle(.secondary)
+                    .opacity(isHovered ? 1 : 0)
+            }
+            .font(.callout)
+            TextField(
+                "Add a note", text: Binding { mark.note } set: { meetings.setNote($0, of: mark.id) }, axis: .vertical
+            )
+            .textFieldStyle(.plain)
+        }
+        .contentShape(Rectangle())
+        .onHover { isHovered = $0 }
+    }
+}
+
+/// The last few seconds as bars, newest on the right.
 ///
 /// Reads the levels itself: they change ten times a second, and the card
 /// around it should not be redrawn with them.
@@ -330,11 +419,7 @@ private struct MeetingWaveform: View {
                 let rect = CGRect(
                     x: CGFloat(index) * step + (step - width) / 2, y: (size.height - height) / 2, width: width, height: height
                 )
-                let color: Color = if let moment, level > 0.05, !isPaused {
-                    moment.microphone >= moment.system ? .accentColor : .green
-                } else {
-                    .primary.opacity(0.18)
-                }
+                let color = Color.primary.opacity(level > 0.05 && !isPaused ? 0.6 : 0.18)
                 context.fill(Path(roundedRect: rect, cornerRadius: width / 2), with: .color(color))
             }
         }

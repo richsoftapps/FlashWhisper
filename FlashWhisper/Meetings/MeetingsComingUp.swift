@@ -6,29 +6,24 @@
 import SwiftUI
 
 /// The next meetings in the user's calendar, each with the button that joins
-/// and records it. Before the calendar is connected, the offer to.
+/// and records it.
 struct MeetingsComingUp: View {
     @Environment(MeetingCalendar.self) private var calendar
     @Environment(PermissionsModel.self) private var permissions
-    @AppStorage(SettingsKey.hidesCalendarOffer) private var hidesOffer = false
     @State private var showsAll = false
 
     private static let shortCount = 3
 
     var body: some View {
         switch permissions.status(of: .calendar) {
-        case .notDetermined:
-            if !hidesOffer {
-                CalendarOffer { hidesOffer = true }
-            }
         case .granted:
             if calendar.isLoaded {
                 TimelineView(.everyMinute) { context in
                     list(at: max(context.date, .now))
                 }
             }
-        case .denied, .restricted:
-            // The user has said no. The way back is in Settings.
+        case .notDetermined, .denied, .restricted:
+            // It is offered above the list, and can be allowed in Settings.
             EmptyView()
         }
     }
@@ -62,7 +57,8 @@ struct MeetingsComingUp: View {
     }
 }
 
-private struct CalendarOffer: View {
+/// Offers to connect the calendar.
+struct CalendarOffer: View {
     var onDismiss: () -> Void
 
     var body: some View {
@@ -81,7 +77,6 @@ private struct CalendarOffer: View {
         }
         .padding(.horizontal, MeetingCardMetrics.inset)
         .padding(.vertical, 12)
-        .meetingCard()
     }
 }
 

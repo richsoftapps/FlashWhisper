@@ -287,6 +287,19 @@ extension FlashWhisperChecks {
     }
 
     private static func meetingStatementChecks() {
+        for text in ["Decided: we ship on Thursday.", "Agreed: no release on Friday.", "We're going with the blue one.",
+                     "그럼 목요일에 배포하는 걸로 하죠.", "결론: 목요일에 배포합니다.", "다음 주에 만나기로 해요."] {
+            check(MeetingNoteClassifier.classify(text) == .decision, "decision: \(text)")
+        }
+        for text in ["I can do that tomorrow morning.", "Sure, I can test the upgrade.", "Let me check with the team.",
+                     "Ann will write the release notes.", "Next step: book the room.", "I'm going to send the draft."] {
+            check(MeetingNoteClassifier.classify(text) == .action, "action: \(text)")
+        }
+        for text in ["I can see your screen.", "Let me share my screen?", "It will take an hour.", "I can't do that.",
+                     "The build passed last night, so we can ship on Thursday.", "Who tests the upgrade?",
+                     "I agreed with most of it.", "Action movies are fun."] {
+            check(MeetingNoteClassifier.classify(text) == nil, "neither: \(text)")
+        }
         func classify(_ text: String, marks: [TranscriptBookmark] = [], reviews: [MeetingReview] = []) -> MeetingNotes {
             MeetingNotes(segments: [.init(text: text, start: 0, end: 20, speaker: 1)], names: [1: "Alex"],
                          marks: marks, reviews: reviews, transcript: text)

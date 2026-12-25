@@ -47,6 +47,9 @@ struct FlashWhisperApp: App {
             _meetings = State(initialValue: meetings)
             let voiceRecording = VoiceRecordingController(importer: importer)
             _voiceRecording = State(initialValue: voiceRecording)
+            voiceRecording.onStart = { [weak voiceRecording] in
+                meetings.offerInsteadOfMicrophone { await voiceRecording?.stop() }
+            }
             let cleaner = RecordingCleaner(modelContainer: container, importer: importer, speakers: speakers)
             cleaner.start()
             _recordingCleaner = State(initialValue: cleaner)
@@ -115,7 +118,10 @@ struct FlashWhisperApp: App {
         .windowResizability(.contentSize)
         .modelContainer(modelContainer)
         .commands {
-            AppCommands(navigation: navigation, voiceRecording: voiceRecording, isEnabled: hasCompletedOnboarding)
+            AppCommands(
+                navigation: navigation, voiceRecording: voiceRecording, meetings: meetings,
+                isEnabled: hasCompletedOnboarding
+            )
             #if DEBUG
             DebugCommands(
                 navigation: navigation, permissions: permissions, hasCompletedOnboarding: $hasCompletedOnboarding

@@ -881,6 +881,30 @@ struct FlashWhisperChecks {
         check(notes.actions.map(\.index) == [1] && notes.actions[0].speaker == "Alex", "action grounding")
         check(notes.markdown.contains("0:02") && notes.markdown.contains("- [ ]"), "timestamp and task")
         let hits = TranscriptSearch(segments: lines, query: "다음 주", speaker: 1)
+        file.bookmarks = [.init(time: 7, note: "Ask Ann"), .init(time: 1, note: "Budget"), .init(time: 3)]
+        let own = MeetingNotes(segments: lines, names: [:], marks: file.bookmarks)
+        check(own.own.map(\.text) == ["Budget", "Ask Ann"] && own.own.map(\.index) == [0, 2], "the user's notes")
+        check(own.markdown.contains("## Your notes\n\n- Budget  (0:01)"), "are copied first")
+        file.bookmarks = [.init(time: 7)]
+
+        // Ten moments a second.
+        var silence = MeetingSilence(), time = 0.0
+        func hear(_ level: Float, for seconds: Double) {
+            for _ in 0..<Int(seconds * 10) { time += 0.1; silence.note(level, at: time) }
+        }
+        hear(0.4, for: 5)
+        hear(0.02, for: 590)
+        check(!silence.isOver(at: time), "a quiet stretch is not the end")
+        silence.note(0.9, at: time)
+        hear(0.02, for: 11)
+        check(silence.isOver(at: time), "a door does not count as talk")
+        silence.restart(at: time)
+        check(!silence.isOver(at: time), "keeping on starts anew")
+        hear(0.02, for: 590)
+        hear(0.15, for: 1)
+        hear(0.02, for: 590)
+        check(!silence.isOver(at: time), "quiet speech counts")
+
         check(hits.matches == [2] && hits.rows == [1, 2], "speaker filter keeps original indices")
         check(file.bookmarks[0].index(in: lines) == 2, "bookmark lookup")
         check(TranscriptExport.markdown(of: file).contains("0:07"), "bookmarks in Markdown")

@@ -5,7 +5,7 @@
 
 import SwiftUI
 
-/// A tinted line in the main window for something that needs the user's
+/// A line in the main window for something that needs the user's
 /// attention, with the button that deals with it on the trailing edge.
 struct Notice<Action: View>: View {
     let text: LocalizedStringKey
@@ -38,7 +38,7 @@ struct Notice<Action: View>: View {
         }
         .padding(.horizontal, 14)
         .padding(.vertical, 10)
-        .background(tint.opacity(0.1), in: RoundedRectangle(cornerRadius: 12))
+        .background(.primary.opacity(0.05), in: RoundedRectangle(cornerRadius: 12))
     }
 }
 

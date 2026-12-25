@@ -91,23 +91,16 @@ struct SystemAudioNote: View {
     var body: some View {
         let status = model.status(of: .systemAudio)
         if status != .granted {
-            HStack(alignment: .top, spacing: 10) {
-                Image(systemName: status == .notDetermined ? "speaker.wave.2.fill" : "speaker.slash.fill")
-                    .font(.callout)
-                    .foregroundStyle(status == .notDetermined ? AnyShapeStyle(.secondary) : AnyShapeStyle(.orange))
-                    .frame(width: 20)
-                    .accessibilityHidden(true)
+            HStack(spacing: 12) {
                 VStack(alignment: .leading, spacing: 3) {
-                    Text(status == .notDetermined ? "Allow system audio to record the whole call" : "Only your side of a call is recorded")
-                        .font(.callout.weight(.medium))
+                    Text(status == .notDetermined ? "Record the others in a call" : "Only your side of a call is recorded")
                     Text(detail(for: status))
-                        .font(.caption)
+                        .font(.subheadline)
                         .foregroundStyle(.secondary)
                         .fixedSize(horizontal: false, vertical: true)
                 }
                 Spacer(minLength: 12)
                 PermissionActionButton(permission: .systemAudio)
-                    .controlSize(.small)
                     .fixedSize()
             }
         }
@@ -117,7 +110,7 @@ struct SystemAudioNote: View {
         if model.stuck.contains(.systemAudio) { return AppPermission.systemAudio.stuckNotice }
         return switch status {
         case .notDetermined:
-            "The others in a call come through your Mac's sound, not your microphone. Without this they are missing from the recording and the transcript."
+            "They are heard through your Mac's sound, not your microphone."
         case .restricted:
             "System audio recording is restricted on this Mac, by a profile or by Screen Time, so the others in a call are not recorded."
         default:

@@ -10,12 +10,14 @@ import SwiftUI
 ///
 /// - FlashWhisper › Settings… (⌘,)
 /// - File › Transcribe Files… (⌘O), in place of New Window: there is one window
-/// - File › Start or Stop Recording, whose shortcut is set in Settings
+/// - File › Record Microphone, whose shortcut is set in Settings
+/// - File › Record or End Meeting (⌘R)
 /// - View › Toggle Sidebar (⌃⌘S) and each main destination (⌘1 to ⌘3)
 /// - Help › Help and What's New
 struct AppCommands: Commands {
     let navigation: AppNavigation
     let voiceRecording: VoiceRecordingController
+    let meetings: MeetingController
     /// `false` during onboarding, when the main window is not showing yet.
     let isEnabled: Bool
 
@@ -38,10 +40,13 @@ struct AppCommands: Commands {
             }
             .keyboardShortcut("o", modifiers: .command)
             .disabled(!isEnabled)
-            Button(voiceRecording.isRecording ? "Stop Recording" : "Start Recording") {
+            Button(voiceRecording.isRecording ? "Stop Recording" : "Record Microphone") {
                 Task { await voiceRecording.toggle() }
             }
             .disabled(!isEnabled || voiceRecording.isBusy)
+            Button(meetings.isRecording ? "End Meeting" : "Record Meeting", action: toggleMeeting)
+                .keyboardShortcut("r", modifiers: .command)
+                .disabled(!isEnabled || meetings.phase != .idle && !meetings.isRecording)
         }
 
         CommandGroup(before: .toolbar) {
@@ -65,6 +70,17 @@ struct AppCommands: Commands {
                 .disabled(!isEnabled)
             Button("What's New") { go(to: .whatsNew) }
                 .disabled(!isEnabled)
+        }
+    }
+
+    private func toggleMeeting() {
+        if meetings.isRecording {
+            Task {
+                if let id = await meetings.stop() { navigation.meetings.openID = id }
+            }
+        } else {
+            go(to: .meetings)
+            Task { await meetings.start() }
         }
     }
 
