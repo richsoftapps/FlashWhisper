@@ -137,7 +137,7 @@ struct HomeHistory: View {
             } description: {
                 Text("Dictate in any app, record here, or drop an audio or video file on the window.")
             } actions: {
-                Button("Start Recording") { Task { await recording.start() } }
+                Button("Record Microphone") { Task { await recording.start() } }
                     .disabled(recording.phase != .idle)
             }
         }

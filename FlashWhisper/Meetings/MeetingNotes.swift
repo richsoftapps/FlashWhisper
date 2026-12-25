@@ -48,6 +48,8 @@ nonisolated struct MeetingNotes: Sendable {
         let confirmed: Bool
     }
 
+    /// What the user wrote, as opposed to what was found in the transcript.
+    let own: [Item]
     let summary: [Item]
     let decisions: [Item]
     let actions: [Item]
@@ -127,6 +129,9 @@ nonisolated struct MeetingNotes: Sendable {
 
     init(segments: [Transcript.Segment], names: [Int: String], marks: [TranscriptBookmark],
          reviews: [MeetingReview] = [], transcript: String? = nil) {
+        own = marks.filter { $0.kind == .bookmark && !$0.note.isEmpty }.sorted { $0.time < $1.time }.enumerated().map {
+            Item(index: $1.index(in: segments) ?? -1, time: $1.time, speaker: nil, text: $1.note, sentence: $0)
+        }
         let reviewMap = Dictionary(reviews.map { ($0.key, $0) }, uniquingKeysWith: { _, last in last })
         var occurrences: [MeetingReview.Key: Int] = [:]
         var items: [Item] = [], decisions: [Item] = [], actions: [Item] = [], excluded: [Item] = []
@@ -218,7 +223,8 @@ nonisolated struct MeetingNotes: Sendable {
                 "- " + (checkboxes ? "[ ] " : "") + "\($0.text)  (\($0.source))"
             }.joined(separator: "\n") + "\n\n"
         }
-        return group(String(localized: "Key lines"), summary)
+        return group(String(localized: "Your notes"), own)
+            + group(String(localized: "Key lines"), summary)
             + group(String(localized: "Decisions"), decisions)
             + group(String(localized: "Action items"), actions, checkboxes: true)
     }

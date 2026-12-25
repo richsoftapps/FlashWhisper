@@ -203,29 +203,11 @@ private struct NoteLabel: View {
     let confirmed: Bool
 
     var body: some View {
-        let tint: Color = kind == .action ? .orange : .blue
-        HStack(spacing: 1) {
-            Label {
-                Text(verbatim: kind.title)
-            } icon: {
-                Image(systemName: kind.symbol).foregroundStyle(tint)
-            }
-            .padding(.horizontal, 8).padding(.vertical, 4)
-            .background(tint.opacity(0.14))
-            if confirmed {
-                Label {
-                    Text("Confirmed")
-                } icon: {
-                    Image(systemName: "checkmark.circle.fill").foregroundStyle(.green)
-                }
-                .padding(.horizontal, 8).padding(.vertical, 4)
-                .background(.green.opacity(0.15))
-            }
+        HStack(spacing: 6) {
+            Text(verbatim: kind.title).fontWeight(.semibold)
+            if confirmed { Text("Confirmed").foregroundStyle(.secondary) }
         }
-        .clipShape(RoundedRectangle(cornerRadius: 6))
-        .labelStyle(.titleAndIcon)
-        .font(.callout.weight(.semibold))
-        .foregroundStyle(.primary)
+        .font(.callout)
         .accessibilityElement(children: .combine)
     }
 }
@@ -250,6 +232,7 @@ struct TranscriptNotesPanel: View {
     @State private var editing: MeetingReview.Key?
     @State private var draft = ""
     @State private var filter: Filter = .all
+    @State private var hovered: MeetingNotes.Item.ID?
 
     private enum Filter { case all, actions, decisions, confirmed }
 
@@ -289,6 +272,11 @@ struct TranscriptNotesPanel: View {
                         LazyVStack(alignment: .leading, spacing: 12) {
                             switch filter {
                             case .all:
+                                if !notes.own.isEmpty {
+                                    Text("Your notes").font(.headline)
+                                    group(notes.own)
+                                    Text("Actions and decisions").font(.headline)
+                                }
                                 if notes.actions.isEmpty && notes.decisions.isEmpty {
                                     Text("No action items or decisions to review.").foregroundStyle(.secondary)
                                 } else {
@@ -296,7 +284,7 @@ struct TranscriptNotesPanel: View {
                                 }
                                 if !notes.summary.isEmpty {
                                     Text("Key lines").font(.headline)
-                                    group(notes.summary)
+                                    group(notes.summary, picked: true)
                                 }
                                 if !notes.excluded.isEmpty {
                                     Text("Excluded").font(.headline)
@@ -352,7 +340,7 @@ struct TranscriptNotesPanel: View {
     }
 
     @ViewBuilder
-    private func group(_ items: [MeetingNotes.Item], excluded: Bool = false) -> some View {
+    private func group(_ items: [MeetingNotes.Item], excluded: Bool = false, picked: Bool = false) -> some View {
         if items.isEmpty { Text("None detected").foregroundStyle(.secondary) }
         ForEach(items) { item in
             VStack(alignment: .leading, spacing: 8) {
@@ -362,7 +350,11 @@ struct TranscriptNotesPanel: View {
                             HStack { itemHeading(item) }
                             VStack(alignment: .leading, spacing: 6) { itemHeading(item) }
                         }
-                        Text(verbatim: item.text).multilineTextAlignment(.leading).fixedSize(horizontal: false, vertical: true)
+                        .padding(.trailing, item.reviewKey == nil || excluded ? 0 : 72)
+                        // What the user wrote or confirmed stands out from what was picked out for them.
+                        Text(verbatim: item.text)
+                            .foregroundStyle(isPicked(item) || picked ? .secondary : .primary)
+                            .multilineTextAlignment(.leading).fixedSize(horizontal: false, vertical: true)
                         if !item.quote.isEmpty, item.quote != item.text {
                             Text(verbatim: item.quote).font(.callout).foregroundStyle(.secondary)
                                 .multilineTextAlignment(.leading).fixedSize(horizontal: false, vertical: true)
@@ -371,10 +363,22 @@ struct TranscriptNotesPanel: View {
                 }
                 .buttonStyle(.plain)
                 .help("Show in transcript")
-                if let key = item.reviewKey {
+                if let key = item.reviewKey, excluded || editing == key {
                     reviewControls(item, key: key, excluded: excluded)
-                        .disabled(refreshing || (editing != nil && editing != key))
+                        .disabled(refreshing)
                 }
+            }
+            .overlay(alignment: .topTrailing) {
+                if let key = item.reviewKey, !excluded, editing != key {
+                    // There for the item pointed at. VoiceOver finds them at any time.
+                    reviewButtons(item, key: key)
+                        .opacity(hovered == item.id ? 1 : 0.001)
+                        .disabled(refreshing || editing != nil)
+                }
+            }
+            .contentShape(Rectangle())
+            .onHover { inside in
+                if inside { hovered = item.id } else if hovered == item.id { hovered = nil }
             }
             Divider()
         }
@@ -387,14 +391,14 @@ struct TranscriptNotesPanel: View {
         }
         Text(verbatim: item.source)
             .font(.callout.weight(.medium)).monospacedDigit()
-            .foregroundStyle(Color.accentColor).lineLimit(1)
+            .foregroundStyle(.secondary).lineLimit(1)
     }
 
     @ViewBuilder
     private func reviewControls(_ item: MeetingNotes.Item, key: MeetingReview.Key, excluded: Bool) -> some View {
         if excluded {
             Button("Restore") { recording.noteReviews.removeAll { $0.key == key } }.buttonStyle(.link)
-        } else if editing == key {
+        } else {
             TextField("Edit suggestion", text: $draft, axis: .vertical)
             HStack {
                 Button("Cancel") { editing = nil }
@@ -403,17 +407,36 @@ struct TranscriptNotesPanel: View {
                     editing = nil
                 }.disabled(draft.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty)
             }
-        } else {
-            HStack(spacing: 10) {
-                if !item.confirmed {
-                    Button("Confirm") { recording.review(key, text: item.text) }
-                }
-                Button("Edit") { draft = item.text; editing = key }
-                Button("Exclude") { recording.review(key, text: nil) }
-            }
-            .buttonStyle(.bordered)
-            .controlSize(.small)
         }
+    }
+
+    /// Whether it was found in the transcript, and not written or confirmed by the user.
+    private func isPicked(_ item: MeetingNotes.Item) -> Bool {
+        guard let key = item.reviewKey else { return false }
+        return key.bookmarkID == nil && !item.confirmed
+    }
+
+    private func reviewButtons(_ item: MeetingNotes.Item, key: MeetingReview.Key) -> some View {
+        HStack(spacing: 0) {
+            if !item.confirmed {
+                reviewButton("Confirm", symbolName: "checkmark") { recording.review(key, text: item.text) }
+            }
+            reviewButton("Edit", symbolName: "pencil") { draft = item.text; editing = key }
+            reviewButton("Exclude", symbolName: "xmark") { recording.review(key, text: nil) }
+        }
+    }
+
+    private func reviewButton(_ title: LocalizedStringKey, symbolName: String, action: @escaping () -> Void) -> some View {
+        Button(action: action) {
+            Image(systemName: symbolName)
+                .font(.callout)
+                .foregroundStyle(.secondary)
+                .frame(width: 22, height: 20)
+                .contentShape(Rectangle())
+        }
+        .buttonStyle(.plain)
+        .help(title)
+        .accessibilityLabel(title)
     }
 
     private func bookmark(_ mark: TranscriptBookmark) -> some View {

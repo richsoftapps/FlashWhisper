@@ -29,7 +29,7 @@ struct HelpView: View {
                     }
                     Divider()
                     HelpTopic("Recordings") {
-                        Text("Press the record button on Home to record your microphone. When you stop, the recording is transcribed and listed there.")
+                        Text("Press the record button on Home to record your microphone. When you stop, the recording is transcribed and listed there. The others in a call are only on recordings made in Meetings.")
                         shortcutRow(.toggleRecording)
                     } actions: {
                         Button("Open Home") { navigation.selection = .home }
@@ -42,7 +42,8 @@ struct HelpView: View {
                     }
                     Divider()
                     HelpTopic("Meetings") {
-                        Text("Press Record on the Meetings page to record your microphone and the sound of the call. The transcript shows who said what when the meeting ends.")
+                        Text("Press Record Meeting on the Meetings page to record your microphone and the sound of the call. The transcript shows who said what when the meeting ends.")
+                        Text("A recording ends by itself after 10 minutes without speech.")
                         Text("FlashWhisper can also offer to record when a call starts, and show the meetings in your calendar. Let the others know that you are recording.")
                     } actions: {
                         Button("Open Meetings") { navigation.selection = .meetings }

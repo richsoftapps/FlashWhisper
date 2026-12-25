@@ -62,6 +62,7 @@ nonisolated enum MeetingNoteClassifier {
         "합의했", "진행하죠", "승인했", "승인됐", "승인되었", "채택했", "정했습니다", "정했어요",
         "확정되었", "최종안은", "최종안으로", "결정입니다", "결론은", "확정입니다", "결정되었습니다",
         "로가죠", "로갑시다", "로합시다", "로하죠", "로정하죠", "로통일합시다", "로진행하겠습니다",
+        "걸로하죠", "걸로하시죠", "걸로합시다", "걸로하겠습니다", "걸로정", "걸로결정",
         "로확정", "로결정", "로정하겠습니다", "로채택", "최종승인"
     ]
     private static let actions = [
@@ -75,12 +76,18 @@ nonisolated enum MeetingNoteClassifier {
         "수정", "배포", "담당", "보고", "회신", "예약", "구매", "업로드", "발송", "수집", "마무리"
     ]
 
+    nonisolated(unsafe) private static let offer = try! Regex(
+        #"(?:^(?:(?:ok|okay|yes|yeah|sure|and|so)[,.]?\s+)?(?:i\s+can|let\s+me|i['’]m\s+going\s+to|i\s+am\s+going\s+to)|\bwill)\s+"#
+            + #"(?:do\s+(?:that|this|it)|take\s+(?:that|this|it|care)|handle|send|write|draft|review|test|fix|prepare|schedule|"#
+            + #"book|finish|share|update|follow\s+up|look\s+into|check\s+with|set\s+up|reach\s+out)\b"#
+    )
+
     static func classify(_ source: String) -> Kind? {
         let text = source.trimmingCharacters(in: .whitespacesAndNewlines).lowercased()
         let compact = text.filter { !$0.isWhitespace }
         guard !negative.contains(where: compact.contains), !temporary.contains(where: compact.contains),
               !["not decided", "haven't decided", "didn't agree", "not going to", "don't need to", "not to ",
-                "will not ", "won't ", "please wait", "one moment", "not approved", "no decision", "no action item",
+                "will not ", "won't ", "share my screen", "please wait", "one moment", "not approved", "no decision", "no action item",
                 "not yet", "haven't agreed", "do not need", "we didn't decide"].contains(where: text.contains)
         else { return nil }
 
@@ -93,10 +100,10 @@ nonisolated enum MeetingNoteClassifier {
         else { return nil }
 
         // An explicit spoken heading has priority over verbs in the statement.
-        if text.contains(/^(?:decision|결정\s*사항|결정)\s*[:：-]\s*\S/) { return .decision }
-        if text.contains(/^(?:action\s*item|todo|to-do|할\s*일|액션\s*아이템)\s*[:：-]\s*\S/) { return .action }
+        if text.contains(/^(?:decision|decided|agreed|resolved|conclusion|결론|결정\s*사항|결정)\s*[:：-]\s*\S/) { return .decision }
+        if text.contains(/^(?:action\s*item|action|next\s*step|todo|to-do|할\s*일|액션\s*아이템)\s*[:：-]\s*\S/) { return .action }
 
-        let commitment = ["기로했", "기로하였", "기로정했", "기로한다", "기로하자", "기로합시다"]
+        let commitment = ["기로했", "기로하였", "기로정했", "기로한다", "기로하자", "기로합시다", "기로해요", "기로하죠", "기로합니다", "기로하겠"]
             .contains(where: compact.contains)
         let deadline = compact.contains("까지")
         if deadline && !commitment && compact.contains(/(?:했습니다|했어요|보냈습니다|마쳤습니다|완료됐습니다)[.!]?$/) {
@@ -113,7 +120,9 @@ nonisolated enum MeetingNoteClassifier {
         }
         if decisions.contains(where: compact.contains)
             || ["we decided", "we agreed", "we approved", "the decision is", "decided to", "let's go with",
-                "settled on", "approved the", "agreed to", "we've decided", "we have agreed"].contains(where: text.contains) {
+                "settled on", "approved the", "we have decided", "we've agreed", "we’ve agreed", "we’ve decided", "it's decided",
+                "it’s decided", "final decision is", "we're going with", "we’re going with", "we are going with",
+                "we'll go with", "we’ll go with", "we will go with", "let’s go with", "agreed to", "we've decided", "we have agreed"].contains(where: text.contains) {
             return .decision
         }
         if actions.contains(where: compact.contains)
@@ -122,6 +131,8 @@ nonisolated enum MeetingNoteClassifier {
                 "will prepare", "will follow up", "will deliver", "will update"].contains(where: text.contains) {
             return .action
         }
+        // "I can do that tomorrow", "Let me check with them", "Ann will write the notes".
+        if text.contains(Self.offer) { return .action }
         return nil
     }
 }

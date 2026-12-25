@@ -32,7 +32,7 @@ struct HomeActions<Options: View>: View {
                     }
                     .disabled(recording.isBusy)
                     .barTip(
-                        "Start Recording", detail: "Records the microphone, and transcribes it when you stop.",
+                        "Record Microphone", detail: "Transcribed when you stop. Record a call on the Meetings page.",
                         keys: shortcuts.shortcut(for: .toggleRecording)?.label
                     )
                 }

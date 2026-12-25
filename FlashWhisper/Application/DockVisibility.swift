@@ -78,7 +78,7 @@ struct MenuBarContent: View {
         .disabled(!isEnabled)
         if isEnabled {
             Divider()
-            Button(voiceRecording.isRecording ? "Stop Recording" : "Start Recording") {
+            Button(voiceRecording.isRecording ? "Stop Recording" : "Record Microphone") {
                 Task { await voiceRecording.toggle() }
             }
             .disabled(voiceRecording.isBusy)

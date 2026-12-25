@@ -22,7 +22,7 @@ enum ShortcutAction: String, CaseIterable, Identifiable {
     var title: LocalizedStringKey {
         switch self {
         case .pushToTalk: "Push to talk"
-        case .toggleRecording: "Record"
+        case .toggleRecording: "Record microphone"
         case .cancelRecording: "Cancel dictation"
         case .send: "Send"
         case .pasteLast: "Paste last dictation"

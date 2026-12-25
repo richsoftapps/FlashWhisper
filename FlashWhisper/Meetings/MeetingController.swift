@@ -30,14 +30,45 @@ final class MeetingController {
     private(set) var bookmarks: [TranscriptBookmark] = []
 
     func bookmark(_ kind: TranscriptBookmark.Kind = .bookmark) {
-        guard isRecording, !isPaused, let recorder else { return }
-        let marks = bookmarks + [TranscriptBookmark(time: elapsed(), kind: kind)]
+        guard isRecording, !isPaused else { return }
+        save(bookmarks + [TranscriptBookmark(time: elapsed(), kind: kind)])
+    }
+
+    /// The note being written. It belongs to the moment its first letter was typed.
+    var noteDraft = "" {
+        didSet { if oldValue.isEmpty, !noteDraft.isEmpty { noteTime = elapsed() } }
+    }
+    @ObservationIgnored private var noteTime: TimeInterval = 0
+
+    /// Keeps the note being written, if there is one.
+    func addNote() {
+        let note = noteDraft.trimmingCharacters(in: .whitespacesAndNewlines)
+        guard isRecording, !note.isEmpty else { return }
+        save(bookmarks + [TranscriptBookmark(time: noteTime, note: note)])
+        noteDraft = ""
+    }
+
+    func setNote(_ note: String, of id: TranscriptBookmark.ID) {
+        var marks = bookmarks
+        guard let index = marks.firstIndex(where: { $0.id == id }), marks[index].note != note else { return }
+        marks[index].note = note
+        save(marks)
+    }
+
+    func removeBookmark(_ id: TranscriptBookmark.ID) {
+        save(bookmarks.filter { $0.id != id })
+    }
+
+    /// Writes them next to the recording at once, for if the app quits.
+    private func save(_ marks: [TranscriptBookmark]) {
+        let marks = marks.sorted { $0.time < $1.time }
         do {
-            try recorder.updateBookmarks(marks)
-            bookmarks = marks
+            try recorder?.updateBookmarks(marks)
         } catch {
-            errorMessage = error.localizedDescription
+            ErrorLog.record(error, in: "Meeting")
         }
+        // They are still saved with the meeting when it ends as usual.
+        bookmarks = marks
     }
     /// The last few seconds of the meeting, oldest first, for a waveform.
     private(set) var history: [Moment] = []
@@ -51,6 +82,13 @@ final class MeetingController {
     private(set) var activeCall: MeetingCallDetector.Call?
     /// Why the last recording could not be started or saved.
     private(set) var errorMessage: String?
+    /// Whether that was on starting, which can be tried again.
+    private(set) var failedToStart = false
+
+    func dismissError() {
+        errorMessage = nil
+        failedToStart = false
+    }
 
     /// How loud the two sides were over a tenth of a second, from 0 to 1.
     struct Moment: Equatable {
@@ -96,6 +134,9 @@ final class MeetingController {
     @ObservationIgnored private var recordedCall: MeetingCallDetector.Call?
     @ObservationIgnored private(set) var startedAutomatically = false
     @ObservationIgnored private var promptTask: Task<Void, Never>?
+    @ObservationIgnored private var silence = MeetingSilence()
+    /// The user has been told that the recording is about to end by itself.
+    @ObservationIgnored private var endsForSilence = false
 
     init(
         importer: FileImportController, speechModels: SpeechModelManager, calendar: MeetingCalendar,
@@ -141,7 +182,7 @@ final class MeetingController {
         phase = .starting
         // One that was offered is answered by this, wherever it was started.
         hidePrompt()
-        errorMessage = nil
+        dismissError()
 
         if AVCaptureDevice.authorizationStatus(for: .audio) == .notDetermined {
             _ = await AVCaptureDevice.requestAccess(for: .audio)
@@ -196,6 +237,7 @@ final class MeetingController {
             title = (event ?? calendar.event(for: activeCall))?.title ?? ""
             history = []
             liveLines = []
+            silence = MeetingSilence()
             recordedCall = activeCall
             phase = .recording
             if isLiveTranscriptOn {
@@ -231,12 +273,15 @@ final class MeetingController {
     @discardableResult
     func stop() async -> FileImportController.Job.ID? {
         guard phase == .recording, let recorder else { return nil }
+        addNote()
+        let marks = bookmarks
         phase = .saving
         self.recorder = nil
         recorder.stop()
         defer { reset() }
         do {
-            let finished = try await MeetingRecorder.finish(recorder.folder)
+            var finished = try await MeetingRecorder.finish(recorder.folder)
+            finished.info.bookmarks = marks
             let title = recordingTitle(startedAt: finished.info.startedAt)
             // The app can be quit before it is transcribed.
             MeetingRecorder.setTitle(title, in: recorder.folder)
@@ -283,6 +328,7 @@ final class MeetingController {
     /// Ends the recording as the app quits. The next launch finishes it.
     func endForQuitting() {
         guard let recorder else { return }
+        addNote()
         self.recorder = nil
         recorder.stop()
         MeetingRecorder.setTitle(recordingTitle(startedAt: startedAt), in: recorder.folder)
@@ -308,6 +354,7 @@ final class MeetingController {
 
     private func fail(_ message: String) {
         errorMessage = message
+        failedToStart = true
         reset()
     }
 
@@ -321,6 +368,8 @@ final class MeetingController {
         liveDraft = nil
         isLiveTranscriptOn = false
         bookmarks = []
+        noteDraft = ""
+        endsForSilence = false
         recordedCall = nil
         startedAutomatically = false
         hidePrompt()
@@ -464,6 +513,30 @@ final class MeetingController {
         )
     }
 
+    /// Says that a recording made during a call has only the user's side of it.
+    /// - Parameter stop: Ends that recording, which is kept.
+    func offerInsteadOfMicrophone(stop: @escaping () async -> Void) {
+        guard phase == .idle, let call = activeCall else { return }
+        let event = calendar.event(for: call)
+        showPrompt(
+            MeetingPromptPanel.Prompt(
+                title: String(localized: "Only your microphone is recorded"),
+                detail: String(localized: "The others in the \(call.appName) call are missing."),
+                primaryTitle: String(localized: "Record Meeting"),
+                secondaryTitle: String(localized: "Microphone Only"),
+                onPrimary: { [weak self] in
+                    self?.hidePrompt()
+                    Task {
+                        await stop()
+                        await self?.startFromPanel(for: event)
+                    }
+                },
+                onSecondary: { [weak self] in self?.hidePrompt() }
+            ),
+            for: .seconds(30)
+        )
+    }
+
     /// A recording nobody asked for has to be seen, and easy to refuse.
     private func announceAutomaticRecording(of call: MeetingCallDetector.Call) {
         showPrompt(
@@ -573,9 +646,53 @@ final class MeetingController {
         // Taken while paused too, so nothing old shows up on resuming.
         let (microphone, system) = peaks.take()
         guard !isPaused else { return }
-        history.append(Moment(microphone: Self.meterValue(of: microphone), system: Self.meterValue(of: system)))
+        let moment = Moment(microphone: Self.meterValue(of: microphone), system: Self.meterValue(of: system))
+        history.append(moment)
+        watchForSilence(max(moment.microphone, moment.system))
         if history.count > Self.historyLength {
             history.removeFirst(history.count - Self.historyLength)
+        }
+    }
+
+    /// Ends a recording that was forgotten, unless somebody says otherwise or
+    /// anything at all.
+    private func watchForSilence(_ level: Float) {
+        let time = elapsed()
+        if silence.note(level, at: time) {
+            if endsForSilence {
+                endsForSilence = false
+                hidePrompt()
+            }
+        } else if !endsForSilence, silence.isOver(at: time) {
+            endsForSilence = true
+            showPrompt(
+                MeetingPromptPanel.Prompt(
+                    title: String(localized: "Nobody has spoken for 10 minutes"),
+                    detail: String(localized: "The recording ends in a minute."),
+                    primaryTitle: String(localized: "End Meeting"),
+                    secondaryTitle: String(localized: "Keep Recording"),
+                    isPrimaryRecording: false,
+                    onPrimary: { [weak self] in
+                        self?.hidePrompt()
+                        Task { await self?.stop() }
+                    },
+                    onSecondary: { [weak self] in
+                        guard let self else { return }
+                        endsForSilence = false
+                        silence.restart(at: elapsed())
+                        hidePrompt()
+                    }
+                ),
+                for: .seconds(60)
+            ) { [weak self] in
+                guard self?.endsForSilence == true else { return }
+                // Paused meanwhile: the user is there after all.
+                guard self?.isPaused == false else {
+                    self?.endsForSilence = false
+                    return
+                }
+                Task { await self?.stop() }
+            }
         }
     }
 
@@ -584,6 +701,22 @@ final class MeetingController {
         min(max((20 * log10(max(level, 1e-6)) + 50) / 50, 0), 1)
     }
 }
+
+#if DEBUG
+extension MeetingController {
+    /// Puts it in a state to look at, without recording anything.
+    func preview(lines: [LiveLine], bookmarks: [TranscriptBookmark], error: String? = nil) {
+        phase = error == nil ? .recording : .idle
+        recordsSystemAudio = true
+        isLiveTranscriptOn = true
+        startedAt = .now.addingTimeInterval(-95)
+        liveLines = lines
+        self.bookmarks = bookmarks
+        errorMessage = error
+        failedToStart = error != nil
+    }
+}
+#endif
 
 /// The loudest each side has been since it was last asked. Written from the
 /// audio threads, read from the main one.
