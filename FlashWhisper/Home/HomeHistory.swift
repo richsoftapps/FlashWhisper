@@ -98,7 +98,7 @@ struct HomeHistory: View {
             .font(.callout)
             .padding(.horizontal, 10)
             .padding(.vertical, 5)
-            .background(Color.accentColor.opacity(0.14), in: Capsule())
+            .background(.primary.opacity(0.07), in: Capsule())
             .contentShape(Capsule())
         }
         .buttonStyle(.plain)

@@ -49,7 +49,7 @@ struct PermissionBar: View {
                     HStack(alignment: .firstTextBaseline, spacing: 8) {
                         Image(systemName: "exclamationmark.triangle.fill")
                             .font(.caption)
-                            .foregroundStyle(.yellow)
+                            .foregroundStyle(.orange)
                             .frame(width: 16)
                             .accessibilityHidden(true)
                         PermissionNotice(permission: permission)

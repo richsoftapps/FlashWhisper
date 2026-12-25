@@ -16,7 +16,7 @@ struct FavoriteButton: View {
             isFavorite.toggle()
         } label: {
             Image(systemName: isFavorite ? "star.fill" : "star")
-                .foregroundStyle(isFavorite ? AnyShapeStyle(.yellow) : AnyShapeStyle(.secondary))
+                .foregroundStyle(isFavorite ? AnyShapeStyle(.primary) : AnyShapeStyle(.secondary))
                 .frame(width: 20, height: 20)
                 .contentShape(Rectangle())
         }

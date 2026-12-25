@@ -148,7 +148,7 @@ struct ModelsSettingsView: View {
                     onDelete: { pendingDelete = model }
                 )
                 .background(
-                    Color.accentColor.opacity(isInUse(model) ? 0.08 : 0),
+                    Color.primary.opacity(isInUse(model) ? 0.05 : 0),
                     in: rowShape(of: model, in: models)
                 )
             }
@@ -293,11 +293,8 @@ private struct ModelRow: View {
                         .font(.callout.weight(.medium))
                     if isRecommended {
                         Text("Recommended")
-                            .font(.caption2.weight(.medium))
-                            .foregroundStyle(Color.accentColor)
-                            .padding(.horizontal, 6)
-                            .padding(.vertical, 2)
-                            .background(Color.accentColor.opacity(0.14), in: Capsule())
+                            .font(.caption)
+                            .foregroundStyle(.secondary)
                     }
                 }
                 detail
@@ -391,9 +388,9 @@ private struct ModelRow: View {
                 case .failed:
                     Button("Try Again", action: onReload)
                 case .loaded, .unloaded:
-                    Label("In use", systemImage: "checkmark.circle.fill")
-                        .font(.callout.weight(.medium))
-                        .foregroundStyle(Color.accentColor)
+                    Label("In use", systemImage: "checkmark")
+                        .font(.callout)
+                        .foregroundStyle(.secondary)
                 }
             } else {
                 Button("Use", action: onSelect)

@@ -90,7 +90,7 @@ struct SpeakerStatusCard: View {
                     Image(systemName: "exclamationmark.triangle.fill").foregroundStyle(.orange)
                 } else {
                     Image(systemName: "person.wave.2")
-                        .foregroundStyle(Color.accentColor)
+                        .foregroundStyle(.secondary)
                 }
                 VStack(alignment: .leading, spacing: 1) {
                     title.font(.callout.weight(.medium))
