@@ -32,7 +32,7 @@ enum ShortcutAction: String, CaseIterable, Identifiable {
 
     var detail: LocalizedStringKey {
         switch self {
-        case .pushToTalk: "Hold to dictate into any app, release when done"
+        case .pushToTalk: "Hold to dictate into any app, release to insert the text"
         case .toggleRecording: "Tap to start a recording that is saved on Home, tap again to stop"
         case .cancelRecording: "Ends the dictation without inserting text"
         case .send: "Press during a dictation to insert the text and press Return"

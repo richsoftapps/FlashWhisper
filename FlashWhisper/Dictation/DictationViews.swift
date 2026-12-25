@@ -49,7 +49,7 @@ struct DictationBanner: View {
                                 ? Text("Hold \(primary.shortcut.label) to dictate")
                                 : Text("Press \(primary.shortcut.label) to dictate"))
                             Text(primary.isHeld
-                                ? "Works in any app. Release to insert the text."
+                                ? (shortcuts.tapsToDictate ? "Works in any app. Or tap to start and stop." : "Works in any app. Release to insert the text.")
                                 : "Works in any app. Press again to insert the text.")
                                 .font(.subheadline)
                                 .foregroundStyle(.secondary)
@@ -76,10 +76,11 @@ struct DictationBanner: View {
                     Text("No microphone signal").font(.headline)
                 } else {
                     Text("Dictating…").font(.headline)
-                    Waveform(levels: dictation.levels, color: .accentColor)
+                    Waveform(levels: dictation.levels, color: .secondary)
                         .frame(width: 72, height: 18)
                 }
                 Spacer()
+                Button("Cancel") { dictation.cancel() }
                 Button("Finish") { dictation.finish() }
             }
         case .transcribing:
@@ -87,6 +88,7 @@ struct DictationBanner: View {
                 Text("Transcribing…").font(.headline)
                 Spacer()
                 ProgressView().controlSize(.small)
+                Button("Cancel") { dictation.cancel() }
             }
         }
     }
@@ -95,18 +97,14 @@ struct DictationBanner: View {
         HStack(spacing: 10) {
             Image(systemName: symbol)
                 .font(.system(size: 14, weight: .medium))
-                .foregroundStyle(Color.accentColor)
+                .foregroundStyle(.secondary)
                 .frame(width: 20)
                 .accessibilityHidden(true)
             content()
         }
         .padding(.horizontal, 14)
         .frame(maxWidth: .infinity, minHeight: 44)
-        // Tinted only while something is going on.
-        .background(
-            dictation.phase == .idle ? Color.primary.opacity(isHovered ? 0.08 : 0.05) : Color.accentColor.opacity(0.1),
-            in: RoundedRectangle(cornerRadius: 12)
-        )
+        .background(.primary.opacity(isHovered ? 0.08 : 0.05), in: RoundedRectangle(cornerRadius: 12))
         .contentShape(Rectangle())
     }
 }
@@ -177,7 +175,7 @@ struct DictationNotices: View {
         if dictation.lastTextIsOnClipboard {
             Notice(
                 text: "The text was copied instead of inserted, because FlashWhisper does not have Accessibility access. Press ⌘V to paste it.",
-                symbolName: "doc.on.clipboard", tint: .orange, onDismiss: dictation.dismissClipboardNotice
+                symbolName: "doc.on.clipboard", tint: .secondary, onDismiss: dictation.dismissClipboardNotice
             )
         }
     }

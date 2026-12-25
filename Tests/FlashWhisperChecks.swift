@@ -174,13 +174,18 @@ struct FlashWhisperChecks {
                                               downloadSize: 1, languages: [])]
         nonisolated var model: SpeechModel { models[0] }
         private var fails = true
+        private var delay = Duration.zero
         func recover() { fails = false }
+        /// Does not notice being cancelled, like some engines.
+        func wait(_ delay: Duration) { self.delay = delay }
         func isInstalled(_ model: SpeechModel) async -> Bool { true }
         func download(_ model: SpeechModel, onProgress: @escaping @Sendable (Double) -> Void) async throws {}
         func delete(_ model: SpeechModel) async throws {}
         func loadTranscriber(for model: SpeechModel) async throws -> any Transcriber { self }
         func transcribe(_ audio: AudioSource, options: TranscriptionOptions,
                         onProgress: @escaping @Sendable (TranscriptionUpdate) -> Void) async throws -> Transcript {
+            let end = ContinuousClock.now + delay
+            while ContinuousClock.now < end { try? await Task.sleep(for: .milliseconds(5)); await Task.yield() }
             if fails { throw CocoaError(.featureUnsupported) }
             return Transcript(text: "Hello there.", segments: [.init(text: "Hello there.", start: 0, end: 1)])
         }
@@ -200,11 +205,12 @@ struct FlashWhisperChecks {
         let front = NSRunningApplication.current
         var inserted: [String] = []
         var copied: [String] = []
+        var takesText: Bool?
         let controller = DictationController(
             speechModels: models, speakers: SpeakerAnalysisController(), modelContainer: container,
             onToggleRecording: {},
             output: DictationOutput(
-                frontApp: { front }, insert: { inserted.append($0); return true }, copy: { copied.append($0) }
+                frontApp: { front }, takesText: { takesText }, insert: { inserted.append($0); return true }, copy: { copied.append($0) }
             ),
             overlay: nil
         )
@@ -285,6 +291,38 @@ struct FlashWhisperChecks {
         controller.dismissMessage()
         controller.undoCancel()
         check(controller.cancelled == nil && controller.phase == .idle, "nothing to undo once dismissed")
+
+        // Cancelled while it is transcribed: the last one first.
+        await engine.wait(.milliseconds(300))
+        let entries = try saved().count, typed = inserted.count
+        dictate(.audioAndText, into: front)
+        dictate(.audioAndText, into: front)
+        try await Task.sleep(for: .milliseconds(50))
+        controller.cancel()
+        check(controller.phase == .transcribing && controller.cancelled != nil, "the one before it goes on")
+        try await finish()
+        try await Task.sleep(for: .milliseconds(400))
+        check(inserted.count == typed + 1 && controller.failure == nil, "and only that one is inserted")
+        check(try saved().count == entries + 1, "or listed")
+        dictate(.audioAndText, into: front)
+        controller.cancel()
+        check(controller.phase == .idle && controller.cancelled != nil, "cancelled at once")
+        controller.undoCancel()
+        try await finish()
+        check(inserted.count == typed + 2, "undo transcribes it again")
+        await engine.wait(.zero)
+
+        takesText = false
+        dictate(.off, into: front)
+        try await finish()
+        check(controller.waitingText == .noTextField("Hello there.", isKept: false), "says that nothing took the text")
+        let copies = copied.count
+        controller.copyWaitingText()
+        check(copied.count == copies + 1 && controller.waitingText == nil, "and copies it")
+        takesText = nil
+        dictate(.textOnly, into: front)
+        try await finish()
+        check(controller.waitingText == nil, "not when it is uncertain")
     }
 
     /// The real monitor, given events by hand: no event tap is made.
@@ -324,6 +362,46 @@ struct FlashWhisperChecks {
         time += 20
         check(send(.keyDown, escape, .maskSecondaryFn) || send(.keyDown, escape), "esc is taken")
         check(cancelled == 2 && !recording, "esc cancels however long it took")
+
+        // Tapped, not held.
+        var handsFree = 0, taps = true, transcribing = false
+        monitor.onHandsFree = { handsFree += 1 }
+        monitor.tapsToDictate = { taps }
+        monitor.isTranscribing = { transcribing }
+        monitor.onStart = { _ in recording = true }
+        _ = send(.flagsChanged, fn)
+        finished = 0; cancelled = 0
+        func tap() { _ = send(.flagsChanged, fn, .maskSecondaryFn); time += 0.1; _ = send(.flagsChanged, fn); time += 1 }
+        tap()
+        check(recording && handsFree == 1 && finished == 0, "a tap goes on without the key")
+        check(!send(.keyDown, arrow) && recording, "typing does not end it")
+        _ = send(.flagsChanged, fn, .maskSecondaryFn)
+        _ = send(.keyDown, arrow, .maskSecondaryFn)
+        _ = send(.flagsChanged, fn)
+        check(recording && finished == 0 && cancelled == 0, "nor does fn-arrow")
+        tap()
+        check(!recording && finished == 1, "the next tap does")
+        tap()
+        check(send(.keyDown, escape) && cancelled == 1 && !recording, "esc cancels it")
+        tap()
+        recording = false
+        tap()
+        check(recording && handsFree == 4, "one ended elsewhere is not in the way of the next")
+        tap()
+        taps = false
+        tap()
+        check(!recording && finished == 3, "switched off, a tap just ends")
+        check(!send(.keyDown, escape), "esc is left alone when idle")
+        transcribing = true
+        check(send(.keyDown, escape) && cancelled == 2, "and cancels a transcription")
+        taps = true
+        transcribing = false
+        monitor.onStart = { _ in }
+        tap()
+        check(handsFree == 4 && !recording, "nothing goes on if it could not start")
+        check(FocusedElement.takesText(role: "AXTextArea", isEditable: true) == true
+              && FocusedElement.takesText(role: "AXWebArea", isEditable: false) == false
+              && FocusedElement.takesText(role: "AXCell", isEditable: false) == nil, "what takes text")
     }
 
     static func recordingKinds() throws {

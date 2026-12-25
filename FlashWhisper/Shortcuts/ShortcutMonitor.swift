@@ -16,10 +16,17 @@ import AppKit
 final class ShortcutMonitor {
     /// Whether a dictation is running, which decides what a shortcut does.
     var isRecording: () -> Bool = { false }
+    /// Whether what was said is being turned into text, which can be cancelled too.
+    var isTranscribing: () -> Bool = { false }
+    /// Whether a short press of push-to-talk leaves the dictation running
+    /// until the next one, as with the mouse.
+    var tapsToDictate: () -> Bool = { true }
     var onStart: (_ action: ShortcutAction) -> Void = { _ in }
     /// `send` is true when the text should be followed by Return.
     var onFinish: (_ send: Bool) -> Void = { _ in }
     var onCancel: () -> Void = {}
+    /// Push-to-talk was only tapped, so the dictation goes on without it.
+    var onHandsFree: () -> Void = {}
     /// Starts or stops a recording, which has nothing to do with dictation.
     var onToggleRecording: () -> Void = {}
     /// Types the last dictation again.
@@ -34,7 +41,8 @@ final class ShortcutMonitor {
         var isRepeat: Bool
     }
 
-    /// Holding the mouse button at least this long makes it push-to-talk.
+    /// Holding the shortcut at least this long makes it push-to-talk. Anything
+    /// shorter is a tap.
     private static let holdThreshold: TimeInterval = 0.4
 
     /// Seconds on a clock that only goes forward.
@@ -45,18 +53,21 @@ final class ShortcutMonitor {
     private var runLoopSource: CFRunLoopSource?
     private var ownerExit: DispatchSourceProcess?
 
-    /// The key of a push-to-talk key shortcut that is being held.
-    private var heldKey: Int?
+    /// The key of a push-to-talk key shortcut that is being held, and when it
+    /// started a recording, if it did.
+    private var heldKey: (key: Int, started: TimeInterval?)?
+    /// The recording was started with a tap of push-to-talk. The next press ends it.
+    private var isHandsFree = false
     /// Another key pressed this soon after a modifier means a key combination
     /// (fn-arrow, ⌥E…). Later than that the user is talking, and brushing
     /// against a key must not cost them what they said.
     static let combinationTime: TimeInterval = 1
 
     /// A modifier key that went down on its own, and when.
-    private var pendingModifier: (key: Int, action: ShortcutAction, time: TimeInterval)?
+    private var pendingModifier: (key: Int, action: ShortcutAction, time: TimeInterval, startedRecording: Bool)?
     /// Whether the held modifier can only be meant for dictating.
     private var isSurelyTalking: Bool {
-        guard let pendingModifier, pendingModifier.action == .pushToTalk, isRecording() else { return false }
+        guard let pendingModifier, pendingModifier.startedRecording, isRecording() else { return false }
         return now() - pendingModifier.time >= Self.combinationTime
     }
     /// When the mouse shortcut went down, and whether that started a recording.
@@ -160,6 +171,7 @@ final class ShortcutMonitor {
         heldKey = nil
         pendingModifier = nil
         mousePress = nil
+        isHandsFree = false
     }
 
     // MARK: Events
@@ -202,7 +214,9 @@ final class ShortcutMonitor {
         }
 
         switch action {
-        case .cancelRecording where isRecording():
+        case .cancelRecording where isRecording() || isTranscribing():
+            // Held down, it must not go on to what was said before.
+            guard !input.isRepeat else { return true }
             reset()
             onCancel()
             return true
@@ -227,8 +241,17 @@ final class ShortcutMonitor {
         case .pushToTalk:
             if !input.isRepeat {
                 interruptPendingModifier()
-                heldKey = input.keyCode
-                onStart(.pushToTalk)
+                if isRecording() {
+                    heldKey = (input.keyCode, nil)
+                    if isHandsFree {
+                        isHandsFree = false
+                        onFinish(false)
+                    }
+                } else {
+                    isHandsFree = false
+                    onStart(.pushToTalk)
+                    heldKey = (input.keyCode, isRecording() ? now() : nil)
+                }
             }
             return true
         default:
@@ -240,10 +263,22 @@ final class ShortcutMonitor {
     }
 
     private func keyUp(_ input: Input) -> Bool {
-        guard input.keyCode == heldKey else { return false }
+        guard let held = heldKey, input.keyCode == held.key else { return false }
         heldKey = nil
-        onFinish(false)
+        // Letting go only ends what pressing it began.
+        if let started = held.started { released(startedAt: started) }
         return true
+    }
+
+    /// Push-to-talk came back up: that ends the dictation, unless it was a tap.
+    private func released(startedAt time: TimeInterval) {
+        guard isRecording() else { return }
+        if tapsToDictate(), now() - time < Self.holdThreshold {
+            isHandsFree = true
+            onHandsFree()
+        } else {
+            onFinish(false)
+        }
     }
 
     private func flagsChanged(_ input: Input) {
@@ -258,20 +293,32 @@ final class ShortcutMonitor {
                 return
             }
             guard pendingModifier?.key != key else { return }
+            var starts = false
             if action == .pushToTalk {
-                // Releasing this modifier may finish only the recording it started.
-                guard !isRecording() else { return }
-                onStart(.pushToTalk)
-                guard isRecording() else { return }
+                if isRecording() {
+                    // It may end a recording only if a tap of it started that.
+                    guard isHandsFree else { return }
+                } else {
+                    isHandsFree = false
+                    onStart(.pushToTalk)
+                    guard isRecording() else { return }
+                    starts = true
+                }
             }
-            pendingModifier = (key, action, now())
+            pendingModifier = (key, action, now(), starts)
         } else if let pending = pendingModifier, pending.key == key {
             // Came back up, and was not part of a key combination.
             pendingModifier = nil
             switch pending.action {
-            case .pushToTalk: if isRecording() { onFinish(false) }
+            case .pushToTalk:
+                if pending.startedRecording {
+                    released(startedAt: pending.time)
+                } else if isRecording(), isHandsFree {
+                    isHandsFree = false
+                    onFinish(false)
+                }
             case .toggleRecording: onToggleRecording()
-            case .cancelRecording: if isRecording() { onCancel() }
+            case .cancelRecording: if isRecording() || isTranscribing() { onCancel() }
             case .send: if isRecording() { onFinish(true) }
             case .pasteLast: onPasteLast()
             case .mouse: break
@@ -280,7 +327,8 @@ final class ShortcutMonitor {
     }
 
     private func interruptPendingModifier() {
-        let started = pendingModifier?.action == .pushToTalk
+        // One that was to end a hands-free dictation leaves it running.
+        let started = pendingModifier?.startedRecording == true
         pendingModifier = nil
         if started, isRecording() { onCancel() }
     }
@@ -288,7 +336,10 @@ final class ShortcutMonitor {
     private func mouseDown(_ input: Input) -> Bool {
         guard store.action(for: .mouse(button: input.button)) == .mouse else { return false }
         let wasRecording = isRecording()
-        if !wasRecording { onStart(.mouse) }
+        if !wasRecording {
+            isHandsFree = false
+            onStart(.mouse)
+        }
         mousePress = (ProcessInfo.processInfo.systemUptime, !wasRecording)
         return true
     }

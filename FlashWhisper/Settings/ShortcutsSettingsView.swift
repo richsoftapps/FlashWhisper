@@ -13,6 +13,7 @@ struct ShortcutsSettingsView: View {
     /// An action that just lost its shortcut to another one.
     @State private var takeover: (from: ShortcutAction, by: ShortcutAction)?
     @State private var fnKeyUse = FnKeyUse.current
+    @AppStorage(SettingsKey.tapsToDictate) private var tapsToDictate = SettingsDefault.tapsToDictate
 
     var body: some View {
         VStack(alignment: .leading, spacing: 10) {
@@ -31,6 +32,16 @@ struct ShortcutsSettingsView: View {
                         set(action.defaultShortcut, for: action)
                     }
                 }
+            }
+
+            SettingsSection {
+                SettingsToggle(
+                    title: "Tap push to talk for hands-free",
+                    detail: fnKeyUse.isKnownConflict && store.shortcut(for: .pushToTalk) == .modifier(keyCode: Shortcut.fnKeyCode)
+                        ? "Not available with fn while macOS uses that key too."
+                        : "A short tap starts a dictation. Tap again to insert the text.",
+                    isOn: $tapsToDictate
+                )
             }
 
             if store.usesFnKey, fnKeyUse != .nothing {

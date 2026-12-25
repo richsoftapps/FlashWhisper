@@ -14,6 +14,8 @@ struct ShortcutTestView: View {
     @State private var listening = false
     @State private var testTask: Task<Void, Never>?
     @State private var sample = ""
+    /// The shortcut was held while there was no model to transcribe with.
+    @State private var isShortcutTested = false
     @State private var problem: String?
     @State private var store = ShortcutStore.shared
     @State private var capture = ShortcutCapture()
@@ -29,7 +31,7 @@ struct ShortcutTestView: View {
         OnboardingTestPage(
             title: Text("Try dictation"), instruction: instruction,
             waiting: waiting, skipTitle: "Skip shortcut test",
-            isDone: !sample.isEmpty && !isCapturing && !listening && testTask == nil, onContinue: onContinue
+            isDone: (!sample.isEmpty || isWithoutModel && isShortcutTested) && !isCapturing && !listening && testTask == nil, onContinue: onContinue
         ) {
             progress
                 .padding(.bottom, 16)
@@ -69,7 +71,10 @@ struct ShortcutTestView: View {
             press.stop()
             stopCapturing()
         }
-        .onChange(of: shortcut) { press.reset() }
+        .onChange(of: shortcut) {
+            press.reset()
+            isShortcutTested = false
+        }
         .onChange(of: store.capturingAction) { _, action in
             guard action == .pushToTalk else {
                 capture.end()
@@ -97,6 +102,9 @@ struct ShortcutTestView: View {
 
     private var instruction: Text {
         guard let shortcut else { return Text("Choose a shortcut to hold while you dictate.") }
+        if isWithoutModel {
+            return Text("Hold \(shortcut.label) and release it to test the shortcut.\nYou can dictate once the model is ready.")
+        }
         return Text("Hold \(shortcut.label), say a sentence and release.\nThis test is not saved.")
     }
 
@@ -107,9 +115,12 @@ struct ShortcutTestView: View {
         return Text("Choose a shortcut")
     }
 
+    /// It can still be on its way here.
+    private var isWithoutModel: Bool { models.selectedModel == nil }
+
     private var progress: some View {
-        Text(verbatim: problem ?? sample)
-            .foregroundStyle(problem == nil ? Color.green : .orange)
+        Text(verbatim: problem ?? (isWithoutModel && isShortcutTested ? String(localized: "The shortcut works.") : sample))
+            .foregroundStyle(problem == nil ? Color.white : .orange)
             .lineLimit(2).frame(height: 36)
     }
 
@@ -139,6 +150,10 @@ struct ShortcutTestView: View {
         let recording = recorder.stop()
         guard !press.wasTooShort, !recording.samples.isEmpty, recording.sampleRate > 0 else {
             problem = String(localized: "Hold the shortcut a little longer.")
+            return
+        }
+        guard !isWithoutModel else {
+            isShortcutTested = true
             return
         }
         testTask = Task {

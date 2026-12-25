@@ -25,6 +25,14 @@ final class DictationController {
     private(set) var noMicrophoneSignal = false
     /// The shortcut that started the current recording, which decides how it ends.
     private(set) var startedBy = ShortcutAction.pushToTalk
+    /// The recording goes on with no key held, until it is stopped.
+    private(set) var isHandsFree = false
+    /// The recording is about to reach `longestRecording`.
+    private(set) var endsSoon = false
+    /// How the text of the current recording is written, for the app it is for.
+    private(set) var profile = DictationProfile(id: "", name: "")
+    /// When the current recording started.
+    private(set) var startDate = Date.now
     /// Why the last dictation produced no text, until the next one starts.
     private(set) var lastError: String?
     /// The last dictation, kept to try again, if it could not be transcribed.
@@ -43,6 +51,9 @@ final class DictationController {
     private(set) var silentMicrophone: String?
 
     static let levelCount = 72
+    /// One that was forgotten must not go on for ever.
+    static let longestRecording = Duration.seconds(20 * 60)
+    static let endWarning = Duration.seconds(60)
 
     @ObservationIgnored private let speechModels: SpeechModelManager
     @ObservationIgnored private let speakers: SpeakerAnalysisController
@@ -50,13 +61,24 @@ final class DictationController {
     @ObservationIgnored private let keyMonitor = ShortcutMonitor()
     @ObservationIgnored private let recorder = MicrophoneRecorder()
     @ObservationIgnored private var meterTask: Task<Void, Never>?
+    @ObservationIgnored private var limitTask: Task<Void, Never>?
     @ObservationIgnored private var unheardTask: Task<Void, Never>?
     @ObservationIgnored private var messageTask: Task<Void, Never>?
     /// What `failure` is about, while it can be tried again.
     @ObservationIgnored private var failedAttempt: DictationAttempt?
-    /// Only transcription and insertion wait in line. The next press can
-    /// record as soon as the previous one has released the microphone.
-    @ObservationIgnored private var transcription: (id: UUID, task: Task<Void, Never>)?
+    /// Only transcription and insertion wait in line, oldest first. The next
+    /// press can record as soon as the previous one has released the microphone.
+    @ObservationIgnored private var transcriptions: [Transcription] = []
+
+    @ObservationIgnored private var lastTranscription: Task<Void, Never>?
+
+    private struct Transcription {
+        let id: UUID
+        let attempt: DictationAttempt
+        let task: Task<Void, Never>
+        /// Its text is there, and on its way to the app.
+        var isDone = false
+    }
     @ObservationIgnored private let overlay: RecordingOverlay?
     @ObservationIgnored private let output: DictationOutput
     @ObservationIgnored private let onChooseModel: () -> Void
@@ -85,9 +107,12 @@ final class DictationController {
         self.speakers = speakers
         self.modelContainer = modelContainer
         keyMonitor.isRecording = { [weak self] in self?.phase == .recording }
+        keyMonitor.isTranscribing = { [weak self] in self?.phase == .transcribing }
+        keyMonitor.tapsToDictate = { ShortcutStore.shared.tapsToDictate }
+        keyMonitor.onHandsFree = { [weak self] in self?.goOnHandsFree() }
         keyMonitor.onStart = { [weak self] in self?.startRecording(by: $0) }
         keyMonitor.onFinish = { [weak self] send in self?.finishRecording(send: send) }
-        keyMonitor.onCancel = { [weak self] in self?.cancelRecording() }
+        keyMonitor.onCancel = { [weak self] in self?.cancel() }
         keyMonitor.onToggleRecording = onToggleRecording
         // Not from within the event tap, which has to answer at once.
         keyMonitor.onPasteLast = { [weak self] in Task { self?.pasteLast() } }
@@ -111,9 +136,22 @@ final class DictationController {
         finishRecording()
     }
 
+    /// Drops the dictation that is recording, or else the last one that is
+    /// being transcribed. Either can be undone.
+    func cancel() {
+        if phase == .recording { cancelRecording() } else { cancelTranscription() }
+    }
+
+    private func goOnHandsFree() {
+        guard phase == .recording else { return }
+        isHandsFree = true
+        overlay?.update(for: self)
+    }
+
     private func startRecording(by action: ShortcutAction) {
         guard phase != .recording else { return }
         startedBy = action
+        isHandsFree = action != .pushToTalk
         lastTextIsOnClipboard = false
         silentMicrophone = nil
         hideUnheard()
@@ -156,10 +194,20 @@ final class DictationController {
         storage = .current
         microphoneName = microphone.flatMap(AudioDevices.name(of:)) ?? String(localized: "the microphone")
         startTime = .now
+        startDate = .now
+        profile = .current(for: targetApp?.bundleIdentifier)
         levels = Array(repeating: 0, count: Self.levelCount)
         SoundEffects.shared.play(.start)
         setPhase(.recording)
         startMeter()
+        limitTask = Task { [weak self] in
+            try? await Task.sleep(for: Self.longestRecording - Self.endWarning)
+            guard !Task.isCancelled else { return }
+            self?.endsSoon = true
+            try? await Task.sleep(for: Self.endWarning)
+            guard !Task.isCancelled else { return }
+            self?.finish()
+        }
         // It may have left memory while unused: load it while the user talks.
         speechModels.preloadSelectedModel()
     }
@@ -168,11 +216,20 @@ final class DictationController {
         guard phase == .recording else { return }
         let recording = recorder.stop()
         endSound()
-        setPhase(transcription == nil ? .idle : .transcribing)
+        setPhase(transcriptions.isEmpty ? .idle : .transcribing)
         keepCancelled(DictationAttempt(
             recording: recording, heldTime: ContinuousClock.now - startTime, microphone: microphoneName,
             storage: storage, targetApp: targetApp
         ))
+    }
+
+    private func cancelTranscription() {
+        // Text that is there already is not called back.
+        guard phase == .transcribing, let index = transcriptions.lastIndex(where: { !$0.isDone }) else { return }
+        let cancelled = transcriptions.remove(at: index)
+        cancelled.task.cancel()
+        if transcriptions.isEmpty { setPhase(.idle) }
+        keepCancelled(cancelled.attempt)
     }
 
     /// Offers to undo cancelling, if there is anything to bring back.
@@ -205,8 +262,8 @@ final class DictationController {
         endSound()
         let heldTime = ContinuousClock.now - startTime
         guard !recording.samples.isEmpty, recording.sampleRate > 0 else {
-            setPhase(transcription == nil ? .idle : .transcribing)
-            if transcription == nil {
+            setPhase(transcriptions.isEmpty ? .idle : .transcribing)
+            if transcriptions.isEmpty {
                 showUnheard(UnheardDictation(samples: [], heldTime: heldTime, microphone: microphoneName))
                 showMessages()
             }
@@ -231,7 +288,8 @@ final class DictationController {
     /// Turns a recording into text, once those before it are done, and inserts it.
     func transcribe(_ attempt: DictationAttempt) {
         setPhase(.transcribing)
-        let previous = transcription?.task
+        // Not only the last one: that can be cancelled while one before it runs.
+        let previous = lastTranscription
         let id = UUID()
         let recording = attempt.recording
         let targetApp = attempt.targetApp
@@ -244,6 +302,7 @@ final class DictationController {
             // What was said, and whether it went where it was meant to.
             var text = ""
             var inTarget = false
+            var isDone = false
             do {
                 let replacer = modelContainer.mainContext.vocabularyReplacer()
                 var modelName: String?
@@ -251,6 +310,10 @@ final class DictationController {
                     .samples(recording.samples, sampleRate: recording.sampleRate), options: options,
                     onModel: { modelName = $0.name }
                 )
+                // An engine can finish without having noticed.
+                try Task.checkCancellation()
+                isDone = true
+                if let index = transcriptions.firstIndex(where: { $0.id == id }) { transcriptions[index].isDone = true }
                 // A subsequent press may already belong to a different app.
                 // Keep this result in history without typing into that app.
                 inTarget = targetApp == output.frontApp()
@@ -263,9 +326,13 @@ final class DictationController {
                         samples: recording.samples, heldTime: attempt.heldTime, microphone: attempt.microphone
                     )
                 } else if inTarget {
+                    let takesText = output.takesText()
                     let isInserted = output.insert(text)
-                    if transcription?.id == id, phase != .recording {
+                    if transcriptions.last?.id == id, phase != .recording {
                         lastTextIsOnClipboard = !isInserted
+                    }
+                    if isInserted, takesText == false {
+                        waitingText = .noTextField(text, isKept: storage.keepsText)
                     }
                     if attempt.send, isInserted {
                         // Once the app in front has taken the pasted text.
@@ -301,6 +368,9 @@ final class DictationController {
                     }
                     if !inTarget, !text.isEmpty { waitingText = .inHistory }
                 }
+            } catch where Task.isCancelled && !isDone {
+                // By the user, who has been offered to undo it.
+                return
             } catch {
                 // Said even if another dictation has begun since: once that one is done.
                 ErrorLog.record(error, in: "Dictation")
@@ -322,15 +392,16 @@ final class DictationController {
                 }
                 lastError = error.localizedDescription
             }
-            guard transcription?.id == id else { return }
-            transcription = nil
+            transcriptions.removeAll { $0.id == id }
+            guard transcriptions.isEmpty else { return }
             if phase == .transcribing {
                 setPhase(.idle)
                 showUnheard(unheard)
                 showMessages()
             }
         }
-        transcription = (id, task)
+        lastTranscription = task
+        transcriptions.append(Transcription(id: id, attempt: attempt, task: task))
     }
 
     // MARK: Messages
@@ -340,7 +411,7 @@ final class DictationController {
     private func showMessages() {
         messageTask?.cancel()
         overlay?.update(for: self)
-        guard phase == .idle, let time = failure?.visibleTime ?? cancelled?.visibleTime ?? waitingText.map({ _ in .seconds(6) }) else { return }
+        guard phase == .idle, let time = failure?.visibleTime ?? cancelled?.visibleTime ?? waitingText?.visibleTime else { return }
         messageTask = Task { [weak self] in
             try? await Task.sleep(for: time)
             guard !Task.isCancelled else { return }
@@ -368,19 +439,36 @@ final class DictationController {
         onChooseModel()
     }
 
+    /// Puts the text that went nowhere on the clipboard.
+    func copyWaitingText() {
+        guard case .noTextField(let text, _) = waitingText else { return }
+        output.copy(text)
+        dismissMessage()
+    }
+
     // MARK: Last dictation
 
     /// Types the last dictation again, where the cursor is now.
     func pasteLast() {
         // One that is under way is about to be the last.
-        guard DictationStorage.current != .off, phase == .idle, let last = lastText() else {
+        guard phase == .idle else {
             NSSound.beep()
             return
         }
+        // The last one has no text yet, but its recording is still there.
+        guard failedAttempt == nil else { return retry() }
+        guard DictationStorage.current.keepsText, let last = lastText() else {
+            failure = .nothingToPaste
+            showMessages()
+            return
+        }
         waitingText = nil
-        showMessages()
         let preceding = Self.autocapitalizes ? Autocapitalization.textBeforeCursor() : nil
-        lastTextIsOnClipboard = !output.insert(Autocapitalization.apply(to: last, after: preceding))
+        let text = Autocapitalization.apply(to: last, after: preceding)
+        let takesText = output.takesText()
+        lastTextIsOnClipboard = !output.insert(text)
+        if !lastTextIsOnClipboard, takesText == false { waitingText = .noTextField(text, isKept: true) }
+        showMessages()
     }
 
     /// From the history, so it has any corrections made there.
@@ -488,7 +576,11 @@ final class DictationController {
         if newPhase != .recording {
             meterTask?.cancel()
             meterTask = nil
+            limitTask?.cancel()
+            limitTask = nil
             noMicrophoneSignal = false
+            isHandsFree = false
+            endsSoon = false
         }
         phase = newPhase
         overlay?.update(for: self)
@@ -565,3 +657,16 @@ final class DictationController {
         return dictation
     }
 }
+
+#if DEBUG
+extension DictationController {
+    /// Puts it in a state to look at, without a microphone.
+    func preview(_ phase: Phase, handsFree: Bool, endsSoon: Bool = false, profile: DictationProfile = .init(id: "", name: "")) {
+        self.phase = phase
+        isHandsFree = handsFree
+        self.endsSoon = endsSoon
+        self.profile = profile
+        levels = (0..<Self.levelCount).map { abs(sin(Float($0) / 4)) * 0.8 }
+    }
+}
+#endif

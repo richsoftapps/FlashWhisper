@@ -42,4 +42,16 @@ enum FnKeyUse: Int {
 extension ShortcutStore {
     /// Whether fn on its own is the shortcut of anything.
     var usesFnKey: Bool { action(for: .modifier(keyCode: Shortcut.fnKeyCode)) != nil }
+
+    /// Whether macOS does something of its own when push-to-talk is tapped,
+    /// like changing the input source. A tap is then meant for that.
+    var tapBelongsToSystem: Bool {
+        shortcut(for: .pushToTalk) == .modifier(keyCode: Shortcut.fnKeyCode) && FnKeyUse.current.isKnownConflict
+    }
+
+    /// Whether a tap of push-to-talk starts a dictation that goes on by itself.
+    var tapsToDictate: Bool {
+        (UserDefaults.standard.object(forKey: SettingsKey.tapsToDictate) as? Bool ?? SettingsDefault.tapsToDictate)
+            && !tapBelongsToSystem
+    }
 }

@@ -43,18 +43,38 @@ struct DictationFailure: Equatable {
         )
     }
 
+    static var nothingToPaste: Self {
+        Self(
+            title: String(localized: "Nothing to paste"),
+            detail: DictationStorage.current.keepsText
+                ? String(localized: "There is no dictation in the history yet.")
+                : String(localized: "Dictations are not kept in the history. You can change that in Storage settings.")
+        )
+    }
+
     static func notSaved(_ error: any Error) -> Self {
         Self(title: String(localized: "Not saved in the history"), detail: error.localizedDescription)
     }
 }
 
-/// Text that was not inserted, because another app had come to the front by
-/// the time it was ready.
-enum WaitingText {
+/// Text that was not inserted, mostly because another app had come to the
+/// front by the time it was ready.
+enum WaitingText: Equatable {
     /// It can be pasted from the history.
     case inHistory
     /// There is no history to find it in, so it was copied.
     case onClipboard
+    /// Nothing that takes text had the keyboard, so it probably went nowhere.
+    /// - Parameter isKept: Whether the history has it.
+    case noTextField(String, isKept: Bool)
+
+    /// How long it stays on screen. Longest when what was said goes with it.
+    var visibleTime: Duration {
+        switch self {
+        case .inHistory, .onClipboard: .seconds(6)
+        case .noTextField(_, let isKept): isKept ? .seconds(10) : .seconds(30)
+        }
+    }
 }
 
 /// What was said in one dictation, and what to do with it.
@@ -94,12 +114,15 @@ struct CancelledDictation {
 /// away from the clipboard and the app in front.
 struct DictationOutput {
     var frontApp: () -> NSRunningApplication?
+    /// Whether what has the keyboard takes text. `nil` if that is not certain.
+    var takesText: () -> Bool? = { nil }
     var insert: (String) -> Bool
     var copy: (String) -> Void
 
     static var live: Self {
         Self(
             frontApp: { NSWorkspace.shared.frontmostApplication },
+            takesText: { FocusedElement.takesText },
             insert: { TextInserter.insert($0) },
             copy: { text in
                 NSPasteboard.general.clearContents()
