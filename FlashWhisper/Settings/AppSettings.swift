@@ -72,6 +72,8 @@ enum SettingsKey {
     static let hidesCalendarOffer = "hidesCalendarOffer"
     /// JSON of the shortcut for each `ShortcutAction`. See `ShortcutStore`.
     static let shortcuts = "shortcuts"
+    /// Whether tapping push-to-talk starts a dictation that goes on by itself.
+    static let tapsToDictate = "tapsToDictate"
     /// A `RecordingRetention`: how long the audio of recordings is kept.
     static let recordingRetention = "recordingRetention"
     /// Whether errors are written to `ErrorLog.fileURL`.
@@ -103,6 +105,7 @@ nonisolated extension SpeechModel {
 enum SettingsDefault {
     static let soundEffectVolume = 0.7
     static let autocapitalizeInsert = true
+    static let tapsToDictate = true
     static let meetingLiveTranscript = true
     static let meetingReminders = true
     static let showInDock = true

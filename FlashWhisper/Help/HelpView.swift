@@ -81,6 +81,9 @@ struct HelpView: View {
             } else {
                 Text("Set a shortcut to dictate into any app.")
             }
+            if shortcuts.primary?.isHeld == true, shortcuts.tapsToDictate {
+                Text("For longer texts, tap the shortcut to start and tap it again to stop, for up to 20 minutes.")
+            }
             VStack(alignment: .leading, spacing: 6) {
                 if shortcuts.primary != nil { shortcutRow(shortcuts.primary?.isHeld == true ? .pushToTalk : .mouse) }
                 shortcutRow(.cancelRecording)

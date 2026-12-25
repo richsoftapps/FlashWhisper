@@ -31,6 +31,12 @@ nonisolated struct DictationProfile: Codable, Identifiable, Equatable {
     var style: Style = .standard
     var language = "default"
 
+    /// The language chosen for the app, or `nil` if it is the usual one.
+    var languageName: String? {
+        guard language != "default" else { return nil }
+        return language.isEmpty ? String(localized: "Auto-detect") : SpokenLanguage(code: language).name
+    }
+
     static func read(_ data: Data?) -> [Self] {
         guard let data else { return [] }
         return (try? JSONDecoder().decode([Self].self, from: data)) ?? []
@@ -86,8 +92,11 @@ struct DictationProfilesView: View {
 
     var body: some View {
         SettingsSection(
-            title: "App preferences",
-            footer: "Message drops the final period. Email finishes a sentence with a period. Code keeps the original case. With Cohere, Message and Email also reduce fillers, and Code keeps the original words."
+            title: "Style and language by app",
+            // Only this engine can leave words out.
+            footer: models.selectedModel?.engineID == CohereEngine.engineID
+                ? "Message leaves out the final period. Email always ends with one. Both leave out fillers like “um”. Code keeps words and case as they were heard."
+                : "Message leaves out the final period. Email always ends with one. Code keeps the case as it was heard."
         ) {
             ForEach(rules) { rule in
                 HStack {
@@ -116,7 +125,10 @@ struct DictationProfilesView: View {
                 }
                 .settingsRowPadding()
             }
-            SettingsRow(title: "Switch automatically", detail: "Uses the app in front when you start speaking.", error: error) {
+            SettingsRow(
+                title: "Choose an app", detail: "Used when it is in front as you start to speak.",
+                error: error
+            ) {
                 Button("Add App…") { chooseApp() }
             }
         }

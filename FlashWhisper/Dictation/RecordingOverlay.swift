@@ -27,11 +27,14 @@ final class RecordingOverlay {
         self.panel = panel
         let view = NSHostingView(rootView: RecordingOverlayView(controller: controller, style: style))
         panel.contentView = view
-        // Only a message with a button takes clicks; the rest lets them through.
-        panel.ignoresMouseEvents = controller.phase != .idle || !(
-            controller.failure != nil || controller.cancelled != nil || controller.waitingText == .inHistory
-                || (controller.waitingText == nil && controller.unheard?.reason == .noSound)
-        )
+        // Only what has a button takes clicks; the rest lets them through.
+        panel.ignoresMouseEvents = switch controller.phase {
+        case .recording: !controller.isHandsFree
+        case .transcribing: false
+        case .idle:
+            controller.failure == nil && controller.cancelled == nil
+                && (controller.waitingText.map { $0 == .onClipboard } ?? (controller.unheard?.reason != .noSound))
+        }
         panel.setContentSize(view.fittingSize)
         position(panel)
         panel.orderFrontRegardless()
@@ -59,7 +62,7 @@ final class RecordingOverlay {
     }
 }
 
-private struct RecordingOverlayView: View {
+struct RecordingOverlayView: View {
     let controller: DictationController
     let style: RecordingWindowStyle
 
@@ -103,13 +106,21 @@ private struct RecordingOverlayView: View {
             .frame(height: 76)
 
             HStack(spacing: 8) {
-                Image(systemName: "bubble.left.fill")
-                    .font(.system(size: 11))
-                Text(controller.phase == .recording ? "Dictate" : "Transcribing…")
+                status
+                    .lineLimit(1)
                 Spacer(minLength: 12)
-                if controller.phase == .recording {
+                if controller.phase == .transcribing {
+                    cancelButton
+                } else if controller.isHandsFree {
+                    Button(action: controller.finish) {
+                        shortcut("Insert", key: ShortcutStore.shared.shortcut(for: controller.startedBy)?.label)
+                    }
+                    .buttonStyle(.plain)
+                    cancelButton
+                        .padding(.leading, 6)
+                } else {
                     if let started = ShortcutStore.shared.shortcut(for: controller.startedBy) {
-                        shortcut(controller.startedBy == .pushToTalk ? "Release to insert" : "Stop", key: started.label)
+                        shortcut("Release to insert", key: started.label)
                     }
                     if let cancel = ShortcutStore.shared.shortcut(for: .cancelRecording) {
                         shortcut("Cancel", key: cancel.label)
@@ -132,19 +143,82 @@ private struct RecordingOverlayView: View {
         .shadow(color: .black.opacity(0.45), radius: 12, y: 6)
     }
 
-    private func shortcut(_ title: LocalizedStringKey, key: String) -> some View {
-        HStack(spacing: 6) {
-            Text(title)
-            Text(verbatim: key)
-                .font(.system(size: 10, weight: .semibold, design: .rounded))
-                .foregroundStyle(.white.opacity(0.8))
-                .padding(.horizontal, 6)
-                .frame(minWidth: 20, minHeight: 18)
-                .background(.white.opacity(0.14), in: RoundedRectangle(cornerRadius: 4))
+    /// What is going on. How it is written is only said where that was chosen
+    /// for the app.
+    @ViewBuilder
+    private var status: some View {
+        if controller.phase == .transcribing {
+            Text("Transcribing…")
+        } else if controller.endsSoon {
+            Text("Ends within a minute").foregroundStyle(.orange)
+        } else {
+            HStack(spacing: 6) {
+                if controller.profile.style == .standard { Text("Dictate") } else { Text(controller.profile.style.title) }
+                if let language = controller.profile.languageName {
+                    Text(verbatim: language).foregroundStyle(.white.opacity(0.4))
+                }
+                if controller.isHandsFree {
+                    Text(controller.startDate, style: .timer).monospacedDigit()
+                }
+            }
         }
     }
 
+    private var cancelButton: some View {
+        Button(action: controller.cancel) {
+            shortcut("Cancel", key: ShortcutStore.shared.shortcut(for: .cancelRecording)?.label)
+        }
+        .buttonStyle(.plain)
+    }
+
+    private func shortcut(_ title: LocalizedStringKey, key: String?) -> some View {
+        HStack(spacing: 6) {
+            Text(title)
+            if let key {
+                Text(verbatim: key)
+                    .font(.system(size: 10, weight: .semibold, design: .rounded))
+                    .foregroundStyle(.white.opacity(0.8))
+                    .padding(.horizontal, 6)
+                    .frame(minWidth: 20, minHeight: 18)
+                    .background(.white.opacity(0.14), in: RoundedRectangle(cornerRadius: 4))
+            }
+        }
+        .fixedSize()
+        .contentShape(Rectangle())
+    }
+
+    /// The buttons are there when no key is held that would do the same.
     private var mini: some View {
+        HStack(spacing: 2) {
+            if controller.phase == .transcribing || controller.isHandsFree {
+                miniButton("Cancel", symbolName: "xmark", action: controller.cancel)
+            }
+            miniStatus
+                .frame(width: 64)
+            if controller.isHandsFree {
+                miniButton("Insert", symbolName: "checkmark", action: controller.finish)
+            }
+        }
+        .frame(height: 26)
+        .background(.black.opacity(0.88), in: Capsule())
+        .overlay {
+            Capsule().strokeBorder(controller.endsSoon ? .orange : .white.opacity(0.14))
+        }
+    }
+
+    private func miniButton(_ title: LocalizedStringKey, symbolName: String, action: @escaping () -> Void) -> some View {
+        Button(action: action) {
+            Image(systemName: symbolName)
+                .font(.system(size: 10, weight: .bold))
+                .foregroundStyle(.white.opacity(0.8))
+                .frame(width: 26, height: 26)
+                .contentShape(Rectangle())
+        }
+        .buttonStyle(.plain)
+        .accessibilityLabel(Text(title))
+    }
+
+    private var miniStatus: some View {
         Group {
             if controller.noMicrophoneSignal {
                 Image(systemName: "mic.slash")
@@ -159,11 +233,6 @@ private struct RecordingOverlayView: View {
                     .controlSize(.small)
                     .colorScheme(.dark)
             }
-        }
-        .frame(width: 64, height: 26)
-        .background(.black.opacity(0.88), in: Capsule())
-        .overlay {
-            Capsule().strokeBorder(.white.opacity(0.14))
         }
     }
 }
@@ -283,7 +352,7 @@ struct CancelledMessage: View {
 }
 
 /// Shown when the text was not inserted, because the user had gone to another
-/// app before it was ready.
+/// app before it was ready, or nothing there takes text.
 struct WaitingTextMessage: View {
     let controller: DictationController
     let text: WaitingText
@@ -308,7 +377,23 @@ struct WaitingTextMessage: View {
                 title: isCompact ? String(localized: "Text copied. Press ⌘V to paste.") : String(localized: "Text copied, not inserted"),
                 detail: String(localized: "You switched apps. Press ⌘V to paste it."), isCompact: isCompact
             ) { EmptyView() }
+        case .noTextField(_, let isKept):
+            // It was pasted all the same: only the app itself knows for sure.
+            OverlayMessage(
+                symbolName: "text.badge.xmark", title: String(localized: "No text field selected"),
+                detail: detail(isKept: isKept), isCompact: isCompact
+            ) {
+                OverlayButton(title: "Copy", isCompact: isCompact, action: controller.copyWaitingText)
+                OverlayDismissButton(isCompact: isCompact, action: controller.dismissMessage)
+            }
         }
+    }
+
+    private func detail(isKept: Bool) -> String {
+        guard isKept, let key = ShortcutStore.shared.shortcut(for: .pasteLast)?.label else {
+            return String(localized: "Copy the text to paste it yourself.")
+        }
+        return String(localized: "Click where the text should go, then press \(key).")
     }
 }
 
