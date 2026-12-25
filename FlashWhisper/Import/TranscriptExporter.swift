@@ -15,6 +15,8 @@ enum TranscriptExport: CaseIterable, Identifiable {
     case textWithSpeakers
     /// The title, date and transcript, for a notes app such as Obsidian.
     case markdown
+    case pdf
+    case word
     /// SubRip subtitles, one cue per segment.
     case subtitles
     case webVTT
@@ -28,6 +30,8 @@ enum TranscriptExport: CaseIterable, Identifiable {
         case .text: "Text (.txt)"
         case .textWithSpeakers: "Text with Speakers (.txt)"
         case .markdown: "Markdown (.md)"
+        case .pdf: "PDF (.pdf)"
+        case .word: "Word (.docx)"
         case .subtitles: "Subtitles (.srt)"
         case .webVTT: "WebVTT (.vtt)"
         case .audio: "Audio"
@@ -39,6 +43,7 @@ enum TranscriptExport: CaseIterable, Identifiable {
         case .text: "doc.text"
         case .textWithSpeakers: "person.2"
         case .markdown: "text.document"
+        case .pdf, .word: "doc.richtext"
         case .subtitles, .webVTT: "captions.bubble"
         case .audio: "waveform"
         }
@@ -47,7 +52,7 @@ enum TranscriptExport: CaseIterable, Identifiable {
     /// Whether the file has what this format is made from.
     func isAvailable(for file: any SavedTranscript) -> Bool {
         switch self {
-        case .text, .markdown: !file.transcript.isEmpty
+        case .text, .markdown, .pdf, .word: !file.transcript.isEmpty
         case .textWithSpeakers: file.segments.contains { $0.speaker != nil }
         case .subtitles, .webVTT: file.segments.contains(where: Self.isValidCue)
         case .audio: file.existingAudioURL != nil
@@ -66,6 +71,8 @@ enum TranscriptExport: CaseIterable, Identifiable {
         let fileExtension = switch self {
         case .text, .textWithSpeakers: "txt"
         case .markdown: "md"
+        case .pdf: "pdf"
+        case .word: "docx"
         case .subtitles: "srt"
         case .webVTT: "vtt"
         case .audio: audioURL?.pathExtension ?? ""
@@ -92,6 +99,10 @@ enum TranscriptExport: CaseIterable, Identifiable {
                     .write(to: destination, atomically: true, encoding: .utf8)
             case .markdown:
                 try TranscriptExport.markdown(of: file).write(to: destination, atomically: true, encoding: .utf8)
+            case .pdf:
+                try TranscriptPages.pdf(of: file).write(to: destination, options: .atomic)
+            case .word:
+                try TranscriptPages.word(of: file).write(to: destination, options: .atomic)
             case .subtitles, .webVTT:
                 try TranscriptExport.subtitles(from: file.segments, webVTT: self == .webVTT)
                     .write(to: destination, atomically: true, encoding: .utf8)
@@ -141,19 +152,53 @@ enum TranscriptExport: CaseIterable, Identifiable {
             ? file.document.render(timed: { markdownTurns(from: $0, names: file.speakerNames) },
                                    untimed: { markdownText($0.components(separatedBy: .newlines)) })
             : markdownText(plainText(of: file).components(separatedBy: .newlines))
-        let title = file.title.split(whereSeparator: \.isNewline).joined(separator: " ")
+        let title = heading(of: file)
+        let details = details(of: file)
+        let marks = bookmarkLines(of: file).map { "- " + $0 }
+        let bookmarks = marks.isEmpty ? "" : "## \(String(localized: "Bookmarks"))\n\n" + marks.joined(separator: "\n") + "\n\n"
+        return "# \(title)\n\n\(details.joined(separator: " · "))\n\n\(bookmarks)\(body)\n"
+    }
+
+    static func heading(of file: any SavedTranscript) -> String {
+        file.title.split(whereSeparator: \.isNewline).joined(separator: " ")
+    }
+
+    /// When it was, and how long it took.
+    static func details(of file: any SavedTranscript) -> [String] {
         var details = [file.recordedAt.formatted(date: .long, time: .shortened)]
         if file.duration >= 1 {
             details.append(time(file.duration, showsHours: file.duration >= 3600))
         }
-        let marks = file.bookmarks.map { mark in
-            let index = mark.index(in: segments)
-            let excerpt = index.map { segments[$0].text } ?? ""
+        return details
+    }
+
+    static func bookmarkLines(of file: any SavedTranscript) -> [String] {
+        let segments = file.segments
+        return file.bookmarks.map { mark in
+            let excerpt = mark.index(in: segments).map { segments[$0].text } ?? ""
             let label = mark.note.isEmpty ? excerpt : mark.note
-            return "- \(time(mark.time, showsHours: file.duration >= 3600)) · \(mark.kind.title) · \(label)"
+            return "\(time(mark.time, showsHours: file.duration >= 3600)) · \(mark.kind.title) · \(label)"
         }
-        let bookmarks = marks.isEmpty ? "" : "## \(String(localized: "Bookmarks"))\n\n" + marks.joined(separator: "\n") + "\n\n"
-        return "# \(title)\n\n\(details.joined(separator: " · "))\n\n\(bookmarks)\(body)\n"
+    }
+
+    /// The text line by line, with the name and time over each speaker's turn.
+    static func lines(of file: any SavedTranscript) -> [(text: String, isSpeaker: Bool)] {
+        // Marks the lines that were not said. It cannot be in a transcript.
+        let mark = "\u{1}"
+        let segments = file.segments
+        let text = segments.contains { $0.speaker != nil }
+            ? file.document.render(separator: "\n", timed: { run in
+                let showsHours = showsHours(for: run)
+                return turns(in: run).map { turn in
+                    mark + SpeakerStyle.name(for: turn.speaker, in: file.speakerNames)
+                        + "  \(time(turn.start, showsHours: showsHours))\n" + turn.lines.joined(separator: "\n")
+                }
+                .joined(separator: "\n")
+            })
+            : plainText(of: file)
+        return text.split(whereSeparator: \.isNewline).map { line in
+            line.hasPrefix(mark) ? (String(line.dropFirst()), true) : (String(line), false)
+        }
     }
 
     /// Turns under a "**Name** 0:05" line each, with a blank line between.

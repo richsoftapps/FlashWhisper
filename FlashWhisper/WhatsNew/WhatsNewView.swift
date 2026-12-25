@@ -23,6 +23,12 @@ nonisolated struct Release: Identifiable {
 }
 
 extension Release {
+    /// Whether an update has notes that were not opened yet. The first version
+    /// has nothing before it to be new against.
+    static func hasNews(seen: String, in releases: [Release] = all) -> Bool {
+        releases.count > 1 && releases[0].version != seen
+    }
+
     /// Every version, newest first. A new one goes at the top.
     static let all: [Release] = [
         Release(

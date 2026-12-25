@@ -2,6 +2,7 @@ import AppKit
 import AVFAudio
 import Foundation
 import AVFoundation
+import PDFKit
 import SwiftData
 @testable import FlashWhisper
 
@@ -911,6 +912,21 @@ struct FlashWhisperChecks {
         let vtt = TranscriptExport.subtitles(from: lines, webVTT: true)
         check(vtt.hasPrefix("WEBVTT\n\n") && vtt.contains("00:00:02.250") && vtt.contains("&lt;today&gt; &amp;"), "WebVTT")
         check(TranscriptExport.subtitles(from: lines).contains("00:00:02,250"), "SubRip")
+        let words = file.transcript
+        let long = ImportedFile(title: "Long", duration: 7200, transcript: Array(repeating: words, count: 400).joined(separator: "\n"))
+        let pdf = PDFDocument(data: try TranscriptPages.pdf(of: long))!
+        let printed = pdf.string!.filter { !$0.isWhitespace }
+        check(pdf.pageCount > 5 && printed.components(separatedBy: "Alex").count == 1, "a long PDF has pages")
+        check(printed.components(separatedBy: "<today>").count == 401, "and loses nothing between them")
+        let short = PDFDocument(data: ExportDocument(file, format: .pdf)!.data)!.string!
+        check(short.contains("Alex") && short.contains("민지") && short.contains("0:07"), "names and bookmarks in PDF")
+        let word = try NSAttributedString(data: ExportDocument(file, format: .word)!.data, options: [
+            .documentType: NSAttributedString.DocumentType.officeOpenXML], documentAttributes: nil).string
+        check(word.contains("Demo") && word.contains("Alex  0:02") && word.contains("배포를 확정"), "Word")
+        check(ExportDocument(Dictation(text: "Untimed"), format: .pdf) != nil, "a PDF needs no timing")
+        let one = Release(version: "1", date: nil, changes: []), two = Release(version: "2", date: nil, changes: [])
+        check(!Release.hasNews(seen: "", in: [one]) && Release.hasNews(seen: "1", in: [two, one])
+              && !Release.hasNews(seen: "2", in: [two, one]), "release notes show up after an update only")
         let original = folder.appendingPathComponent("Demo.md")
         try "keep".write(to: original, atomically: true, encoding: .utf8)
         let document = ExportDocument(file, format: .markdown)!

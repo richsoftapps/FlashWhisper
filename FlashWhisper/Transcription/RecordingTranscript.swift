@@ -192,7 +192,7 @@ struct RecordingTranscript<Header: View>: View {
                 }
                 if player.isLoaded {
                     Divider()
-                    TranscriptPlayerBar(player: player, showsHours: showsHours, segments: segments, waveform: waveform)
+                    TranscriptPlayerBar(player: player, showsHours: showsHours, waveform: waveform)
                 }
             }
         }
@@ -260,8 +260,8 @@ private struct EmptyTranscript: View {
     }
 }
 
-/// The transcript as one row per timed segment. Clicking anywhere on a row
-/// plays from its start, and the row being played is highlighted.
+/// The transcript as one row per timed segment. Its time plays from there, and
+/// the row being played is highlighted.
 private struct TranscriptSegmentList: View {
     let segments: [Transcript.Segment]
     let search: TranscriptSearch
@@ -443,7 +443,7 @@ private struct TranscriptSegmentRow: View {
                 let isShown = isHovered || isEditing
                 Button(action: toggleBookmark) {
                     rowIcon(bookmarked ? "bookmark.fill" : "bookmark")
-                        .foregroundStyle(bookmarked ? AnyShapeStyle(Color.accentColor) : AnyShapeStyle(.secondary))
+                        .foregroundStyle(bookmarked ? AnyShapeStyle(.primary) : AnyShapeStyle(.secondary))
                 }
                 .help(bookmarked ? "Remove Bookmark" : "Bookmark")
                 .opacity(isShown || bookmarked ? 1 : 0)
@@ -615,8 +615,7 @@ private struct TranscriptSegmentRow: View {
     }
 
     private var background: Color {
-        if isActive { return Color.accentColor.opacity(0.14) }
-        return isHovered && onPlay != nil ? Color.primary.opacity(0.06) : .clear
+        isActive ? Color.accentColor.opacity(0.14) : .clear
     }
 }
 
@@ -625,8 +624,6 @@ private struct TranscriptSegmentRow: View {
 private struct TranscriptPlayerBar: View {
     let player: ImportedAudioPlayer
     let showsHours: Bool
-    /// Drawn on the timeline in each speaker's color.
-    var segments: [Transcript.Segment] = []
     /// The audio's loudness, one byte per bar; empty draws a flat line.
     var waveform: [UInt8] = []
 
@@ -638,7 +635,7 @@ private struct TranscriptPlayerBar: View {
             HStack(spacing: 10) {
                 Text(verbatim: Self.time(player.currentTime, showsHours: showsHours))
                     .frame(width: timeWidth, alignment: .trailing)
-                PlayerTimeline(player: player, segments: segments, waveform: waveform, showsHours: showsHours)
+                PlayerTimeline(player: player, waveform: waveform, showsHours: showsHours)
                 Button {
                     showsRemaining.toggle()
                 } label: {
@@ -766,7 +763,6 @@ private struct TranscriptPlayerBar: View {
 /// under the pointer.
 private struct PlayerTimeline: View {
     let player: ImportedAudioPlayer
-    let segments: [Transcript.Segment]
     /// One byte per bar; empty draws a flat line.
     let waveform: [UInt8]
     let showsHours: Bool
@@ -788,10 +784,6 @@ private struct PlayerTimeline: View {
             ZStack(alignment: .leading) {
                 Canvas { context, size in
                     let count = max(1, Int(size.width / Self.barStep))
-                    let spoken = segments.filter { $0.speaker != nil }.sorted { $0.start < $1.start }
-                    // Bars and segments both run forward in time, so the
-                    // segment under a bar is found by walking on from the last.
-                    var next = 0
                     for bar in 0..<count {
                         // As many bars as fit, each as tall as the loudest of
                         // the stored ones it stands for.
@@ -807,20 +799,8 @@ private struct PlayerTimeline: View {
                             width: Self.barWidth, height: barHeight
                         )
                         let fraction = (Double(bar) + 0.5) / Double(count)
-                        let time = fraction * duration
-                        while next < spoken.count, spoken[next].end <= time {
-                            next += 1
-                        }
                         // Faint ahead of the playhead, full behind it.
-                        let isPlayed = fraction <= progress
-                        let color: Color
-                        if spoken.isEmpty {
-                            color = isPlayed ? .accentColor : .primary.opacity(0.25)
-                        } else if next < spoken.count, spoken[next].start <= time {
-                            color = SpeakerStyle.color(for: spoken[next].speaker ?? 0).opacity(isPlayed ? 1 : 0.35)
-                        } else {
-                            color = .primary.opacity(isPlayed ? 0.45 : 0.18)
-                        }
+                        let color = Color.primary.opacity(fraction <= progress ? 0.7 : 0.22)
                         context.fill(Path(roundedRect: rect, cornerRadius: Self.barWidth / 2), with: .color(color))
                     }
                 }

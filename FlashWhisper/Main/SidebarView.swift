@@ -11,6 +11,7 @@ struct SidebarView: View {
     static let width: CGFloat = 200
 
     @Environment(AppNavigation.self) private var navigation
+    @AppStorage(SettingsKey.seenRelease) private var seenRelease = ""
 
     var body: some View {
         VStack(alignment: .leading, spacing: 2) {
@@ -27,7 +28,10 @@ struct SidebarView: View {
             SidebarMenus()
                 .padding(.bottom, 10)
 
-            row(for: .whatsNew)
+            // After an update, until it has been read. It is always in the Help menu.
+            if navigation.selection == .whatsNew || Release.hasNews(seen: seenRelease) {
+                row(for: .whatsNew)
+            }
             row(for: .help)
             // Last, where it is in most apps. It opens a sheet, so it is
             // never the selected destination.
@@ -51,6 +55,9 @@ struct SidebarView: View {
         // Slide the whole sidebar away without squeezing the labels or recreating the menus.
         .frame(width: navigation.isSidebarVisible ? Self.width : 0, alignment: .trailing)
         .clipped()
+        .onChange(of: navigation.selection, initial: true) { _, selection in
+            if selection == .whatsNew, let latest = Release.all.first { seenRelease = latest.version }
+        }
         .disabled(!navigation.isSidebarVisible)
         .accessibilityHidden(!navigation.isSidebarVisible)
     }

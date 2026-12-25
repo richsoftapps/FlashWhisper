@@ -120,6 +120,15 @@ struct TranscriptDetailView: View {
                     .disabled(!hasText)
                     .barTip("Find in transcript", detail: "Replace with ⌥⌘F.", keys: "⌘F")
                 }
+                if hasText, !recording.segments.isEmpty {
+                    BarGroup {
+                        Button { layout = layout == .fullText ? .segments : .fullText } label: {
+                            Image(systemName: "text.alignleft")
+                        }
+                        .buttonStyle(BarButtonStyle(isOn: layout == .fullText))
+                        .barTip("Full text", detail: "Select across lines.")
+                    }
+                }
                 BarGroup { recordingActions(recording) }
                 BarGroup {
                     Button { showsPanel.wrappedValue.toggle() } label: {
@@ -215,14 +224,6 @@ struct TranscriptDetailView: View {
         BarDivider()
         // The rarely used actions stay out of the way.
         Menu {
-            if !recording.segments.isEmpty {
-                Picker("Transcript Layout", selection: $layout) {
-                    ForEach(TranscriptLayout.allCases) { Text($0.title).tag($0) }
-                }
-                .pickerStyle(.inline)
-                .labelsHidden()
-                Divider()
-            }
             if let audioURL {
                 Button {
                     NSWorkspace.shared.activateFileViewerSelecting([audioURL])
@@ -373,7 +374,7 @@ private struct ResumeMarker: View {
             Label("Resumed from \(TranscriptMeta.position(position, in: position))", systemImage: "play.circle.fill")
                 .font(.caption.weight(.medium))
                 .monospacedDigit()
-                .foregroundStyle(Color.accentColor)
+                .foregroundStyle(.secondary)
                 .fixedSize()
             line
         }
@@ -382,7 +383,7 @@ private struct ResumeMarker: View {
 
     private var line: some View {
         Rectangle()
-            .fill(Color.accentColor.opacity(0.35))
+            .fill(.primary.opacity(0.12))
             .frame(height: 1)
     }
 }

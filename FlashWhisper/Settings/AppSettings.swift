@@ -29,6 +29,8 @@ enum SettingsKey {
     /// `Favorites` of model ids and of BCP-47 language codes.
     static let favoriteModels = "favoriteModels"
     static let favoriteLanguages = "favoriteLanguages"
+    /// The version whose release notes were last opened.
+    static let seenRelease = "seenRelease"
     static let lastDestination = "lastDestination"
     static let isSidebarVisible = "isSidebarVisible"
     /// Whether Home also lists recordings in which no speech was found.
