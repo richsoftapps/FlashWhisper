@@ -44,7 +44,7 @@ struct FirstModelView: View {
                         }
                     }
                     if model.id == first.id {
-                        Label("Recommended", systemImage: "checkmark.circle.fill").foregroundStyle(.green)
+                        Text("Recommended").foregroundStyle(.secondary)
                     }
                     Text(verbatim: "\(model.summary) · \(model.downloadSize.formatted(.byteCount(style: .file)))")
                         .font(.callout).foregroundStyle(.secondary)

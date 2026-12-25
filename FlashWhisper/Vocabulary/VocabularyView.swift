@@ -60,7 +60,7 @@ struct VocabularyView: View {
                     .padding(.horizontal, 20)
                     .padding(.vertical, 5)
             } else if let importResult {
-                Notice(text: "\(importResult)", symbolName: "checkmark.circle.fill", tint: .green) { self.importResult = nil }
+                Notice(text: "\(importResult)", symbolName: "checkmark", tint: .secondary) { self.importResult = nil }
                     .padding(.horizontal, 20)
                     .padding(.vertical, 5)
             }

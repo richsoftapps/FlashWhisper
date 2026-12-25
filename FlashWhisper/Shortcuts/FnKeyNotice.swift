@@ -19,7 +19,7 @@ struct FnKeyNotice: View {
             if use.isKnownConflict, use.rawValue != dismissedUse, store.usesFnKey {
                 Notice(
                     text: "\(Text(use.warning)). Set “Press 🌐 key to” to “Do Nothing”.",
-                    symbolName: "globe", tint: .orange
+                    symbolName: "globe", tint: .secondary
                 ) {
                     HStack(spacing: 8) {
                         Button("Open Keyboard Settings…") { NSWorkspace.shared.open(FnKeyUse.settingsURL) }

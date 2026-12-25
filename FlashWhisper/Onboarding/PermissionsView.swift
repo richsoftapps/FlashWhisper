@@ -118,8 +118,8 @@ private struct PermissionRow: View {
         switch model.status(of: permission) {
         case .granted:
             HStack(spacing: 5) {
-                Image(systemName: "checkmark.circle.fill")
-                    .foregroundStyle(.green)
+                Image(systemName: "checkmark")
+                    .foregroundStyle(.white.opacity(0.78))
                     .accessibilityHidden(true)
                 Text("Allowed")
                     .foregroundStyle(.white.opacity(0.78))
