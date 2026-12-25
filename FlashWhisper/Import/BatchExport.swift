@@ -4,7 +4,8 @@ import SwiftUI
 nonisolated struct ExportDocument: Sendable {
     let name: String
     let suffix: String
-    let contents: String
+    let data: Data
+    var contents: String { String(decoding: data, as: UTF8.self) }
     let omittedSentences: Int
 
     @MainActor init?(_ recording: any SavedTranscript, format: TranscriptExport) {
@@ -14,13 +15,18 @@ nonisolated struct ExportDocument: Sendable {
         switch format {
         case .markdown:
             suffix = "md"
-            contents = TranscriptExport.markdown(of: recording)
+            data = Data(TranscriptExport.markdown(of: recording).utf8)
         case .webVTT, .subtitles:
             suffix = format == .webVTT ? "vtt" : "srt"
-            contents = TranscriptExport.subtitles(from: recording.segments, webVTT: format == .webVTT)
+            data = Data(TranscriptExport.subtitles(from: recording.segments, webVTT: format == .webVTT).utf8)
         case .text:
             suffix = "txt"
-            contents = TranscriptExport.plainText(of: recording)
+            data = Data(TranscriptExport.plainText(of: recording).utf8)
+        case .pdf, .word:
+            guard let pages = try? format == .pdf ? TranscriptPages.pdf(of: recording) : TranscriptPages.word(of: recording)
+            else { return nil }
+            suffix = format == .pdf ? "pdf" : "docx"
+            data = pages
         case .audio, .textWithSpeakers:
             return nil
         }
@@ -33,13 +39,12 @@ nonisolated struct ExportDocument: Sendable {
         var stem = name.trimmingCharacters(in: CharacterSet(charactersIn: ".").union(.whitespacesAndNewlines))
         if stem.isEmpty { stem = "Transcript" }
         while stem.utf8.count > 210 { stem.removeLast() }
-        let bytes = Data(contents.utf8)
         for index in 1...10000 {
             try Task.checkCancellation()
             let label = index == 1 ? stem : "\(stem) (\(index))"
             let target = folder.appendingPathComponent(label).appendingPathExtension(suffix)
             do {
-                try bytes.write(to: target, options: .withoutOverwriting)
+                try data.write(to: target, options: .withoutOverwriting)
                 return target
             } catch let error as CocoaError where error.code == .fileWriteFileExists {
                 continue
@@ -56,7 +61,7 @@ struct BatchExportMenu: View {
 
     var body: some View {
         Menu {
-            ForEach([TranscriptExport.markdown, .webVTT, .subtitles, .text]) { format in
+            ForEach([TranscriptExport.markdown, .pdf, .word, .webVTT, .subtitles, .text]) { format in
                 Button {
                     let files = selection.selected.reversed().map(\.recording)
                     Task { await export(files, format: format) }
