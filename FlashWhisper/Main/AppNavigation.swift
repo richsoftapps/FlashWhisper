@@ -71,6 +71,37 @@ final class AppNavigation {
         selection = .home
     }
 
+    /// Shows what was transcribed while the user was elsewhere: the one there
+    /// is, or the list with all of them.
+    func open(_ finished: [FinishedTranscript]) {
+        guard finished.count == 1, let only = finished.first else { return showImports() }
+        if let dictation = only.dictation { return open(dictation) }
+        settingsPane = nil
+        if only.isMeeting {
+            meetings.search = ""
+            meetings.openID = only.id
+            selection = .meetings
+        } else {
+            home.search = ""
+            home.opened = .file(only.id)
+            selection = .home
+        }
+    }
+
+    /// Goes back to the meeting being recorded, whatever is open.
+    func showLiveMeeting() {
+        settingsPane = nil
+        meetings.openID = nil
+        meetings.leftLiveMeeting = false
+        selection = .meetings
+    }
+
+    /// Goes on from the page of a meeting being recorded to what was recorded,
+    /// wherever it was ended from. Not if the user is reading something else.
+    func meetingEnded(_ id: UUID) {
+        if meetings.openID == nil, !meetings.leftLiveMeeting { meetings.openID = id }
+    }
+
     /// Goes to a page as it was left. Choosing the one that is showing goes
     /// back from a detail screen to its list.
     func show(_ item: SidebarItem) {
@@ -86,6 +117,7 @@ final class AppNavigation {
 
     /// Shows the running imports, which are at the top of Home.
     func showImports() {
+        settingsPane = nil
         home.opened = nil
         home.scroll.reset()
         home.topRequests += 1

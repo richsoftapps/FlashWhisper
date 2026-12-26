@@ -509,6 +509,7 @@ struct FlashWhisperChecks {
               "not found a second time while it is moved to the list")
         try await until { try files().count == 1 && !fm.fileExists(atPath: first.path) }
         let kept = try files()[0]
+        let id0 = id
         check(kept.isNotTranscribedYet && kept.isMeeting && kept.title == "Weekly" && kept.stableID == id, "cancelling keeps a meeting")
         check(kept.existingAudioURL != nil && kept.bookmarks == [mark] && abs(kept.duration - 2) < 0.01, "with its audio and bookmarks")
         check(RecordingEntry.file(kept).hasSpeech && !fm.fileExists(atPath: first.path), "listed once")
@@ -521,8 +522,12 @@ struct FlashWhisperChecks {
         check(try files().contains { $0.title == "Failed" && $0.isNotTranscribedYet }, "dismissing a failure keeps it too")
 
         await engine.recover()
+        var announced: [[FinishedTranscript]] = []
+        importer.onFinished = { announced.append($0) }
         importer.resume(kept)
-        try await until { importer.jobs.isEmpty }
+        try await until { importer.jobs.isEmpty && !announced.isEmpty }
+        check(announced.count == 1 && announced[0].map(\.id) == [id0] && announced[0][0].isMeeting && announced[0][0].outcome == .ready,
+              "says once that it is ready")
         check(kept.transcript == "Hello there." && kept.pausedAt == nil && kept.bookmarks == [mark], "and it can be transcribed later")
         check(try files().count == 2, "in place")
 
@@ -702,6 +707,40 @@ struct FlashWhisperChecks {
         check(navigation.meetings.leftLiveMeeting, "ending it does not bring it back")
         navigation.meetingPhaseChanged(to: .idle, startedAutomatically: false)
         check(!navigation.meetings.leftLiveMeeting, "the next one is shown again")
+
+        let ended = UUID()
+        navigation.meetingEnded(ended)
+        check(navigation.meetings.openID == ended, "an ended meeting is shown, wherever it was ended")
+        navigation.meetingEnded(UUID())
+        check(navigation.meetings.openID == ended, "not in place of another one being read")
+        navigation.showLiveMeeting()
+        check(navigation.meetings.openID == nil && navigation.selection == .meetings, "back to the one being recorded")
+        navigation.meetings.leftLiveMeeting = true
+        navigation.meetingEnded(UUID())
+        check(navigation.meetings.openID == nil, "nor in place of the list")
+        navigation.meetings.leftLiveMeeting = false
+
+        let ready = FinishedTranscript(id: ended, title: "Weekly", isMeeting: true, outcome: .ready)
+        let failed = FinishedTranscript(id: UUID(), title: "Talk.mp3", outcome: .failed("No model"))
+        navigation.home.opened = .file(UUID())
+        navigation.open([ready])
+        check(navigation.selection == .meetings && navigation.meetings.openID == ended, "a finished meeting opens")
+        navigation.open([failed])
+        check(navigation.selection == .home && navigation.home.opened?.id == AnyHashable(failed.id), "and so does a file")
+        navigation.open([ready, failed])
+        check(navigation.home.opened == nil, "several are shown in the list")
+        check(FinishedTranscript.notice(for: []) == nil, "nothing finished, nothing said")
+        check(FinishedTranscript.notice(for: [ready])! == ("Transcript ready", "Weekly"), "one is named")
+        check(FinishedTranscript.notice(for: [ready, failed])! == ("1 transcript ready", "1 could not be transcribed."), "failures are counted")
+
+        let panelSuite = "FlashWhisperChecks.meetingPanel", panelDefaults = UserDefaults(suiteName: panelSuite)!
+        defer { panelDefaults.removePersistentDomain(forName: panelSuite) }
+        func wanted(_ underWay: Bool, _ active: Bool) -> Bool {
+            MeetingRecordingPanel.isWanted(isUnderWay: underWay, isAppActive: active, defaults: panelDefaults)
+        }
+        check(wanted(true, false) && !wanted(true, true) && !wanted(false, false), "meeting controls only over other apps")
+        panelDefaults.set(false, forKey: SettingsKey.meetingControls)
+        check(!wanted(true, false), "and not when switched off")
 
         navigation.open(dictation)
         check(navigation.home.search.isEmpty && navigation.home.opened?.exists == true, "open a dictation")

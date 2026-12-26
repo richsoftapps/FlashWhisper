@@ -12,6 +12,7 @@ struct MeetingsSettingsView: View {
     @AppStorage(SettingsKey.meetingReminders) private var showsReminders = SettingsDefault.meetingReminders
     @AppStorage(SettingsKey.meetingIgnoredApps) private var ignoredApps = ""
     @Environment(PermissionsModel.self) private var permissions
+    @AppStorage(SettingsKey.meetingControls) private var showsControls = SettingsDefault.meetingControls
     @AppStorage(SettingsKey.meetingLiveTranscript) private var showsLiveTranscript = SettingsDefault.meetingLiveTranscript
 
     var body: some View {
@@ -57,6 +58,11 @@ struct MeetingsSettingsView: View {
                     title: "Live transcript",
                     help: "Shows what is being said while the meeting is recorded. The full transcript, with speakers, is written when the meeting ends either way.",
                     isOn: $showsLiveTranscript
+                )
+                SettingsToggle(
+                    title: "Controls over other apps",
+                    help: "Shows a small window with the time, a note, Pause and End while you are in another app. Others can see it if you share your whole screen.",
+                    isOn: $showsControls
                 )
                 // Here as well as under Permissions: only meetings need it,
                 // and without it half a call is missing.
