@@ -66,6 +66,8 @@ enum SettingsKey {
     static let meetingDetection = "meetingDetection"
     /// Whether a meeting is transcribed while it is recorded.
     static let meetingLiveTranscript = "meetingLiveTranscript"
+    /// Whether a meeting being recorded has a small window over other apps.
+    static let meetingControls = "meetingControls"
     /// Whether a meeting in the calendar is announced when it is about to start.
     static let meetingReminders = "meetingReminders"
     /// Names of the apps whose calls are left alone, separated by newlines.
@@ -109,6 +111,7 @@ enum SettingsDefault {
     static let autocapitalizeInsert = true
     static let tapsToDictate = true
     static let meetingLiveTranscript = true
+    static let meetingControls = true
     static let meetingReminders = true
     static let showInDock = true
     static let showInMenuBar = true

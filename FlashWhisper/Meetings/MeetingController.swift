@@ -3,6 +3,7 @@
 //  FlashWhisper
 //
 
+import AppKit
 import AVFoundation
 import CoreAudio
 import Observation
@@ -21,7 +22,9 @@ final class MeetingController {
         case saving
     }
 
-    private(set) var phase: Phase = .idle
+    private(set) var phase: Phase = .idle {
+        didSet { if phase != oldValue { onPhaseChange() } }
+    }
     private(set) var isPaused = false
     /// Whether the Mac's sound is part of the recording under way.
     private(set) var recordsSystemAudio = false
@@ -119,6 +122,11 @@ final class MeetingController {
     /// How many moments `history` keeps.
     static let historyLength = 56
 
+    @ObservationIgnored var onPhaseChange: () -> Void = {}
+    /// Called with the id of its import job when a meeting has been recorded,
+    /// wherever it was ended from.
+    @ObservationIgnored var onEnded: (FileImportController.Job.ID) -> Void = { _ in }
+
     @ObservationIgnored private let importer: FileImportController
     @ObservationIgnored private let peaks = Peaks()
     @ObservationIgnored private var meterTask: Task<Void, Never>?
@@ -145,6 +153,7 @@ final class MeetingController {
     @ObservationIgnored private var recordedCall: MeetingCallDetector.Call?
     @ObservationIgnored private(set) var startedAutomatically = false
     @ObservationIgnored private var promptTask: Task<Void, Never>?
+    @ObservationIgnored private var noticeTask: Task<Void, Never>?
     @ObservationIgnored private var silence = MeetingSilence()
     /// The user has been told that the recording is about to end by itself.
     @ObservationIgnored private var endsForSilence = false
@@ -296,7 +305,9 @@ final class MeetingController {
             let title = recordingTitle(startedAt: finished.info.startedAt)
             // The app can be quit before it is transcribed.
             MeetingRecorder.setTitle(title, in: recorder.folder)
-            return enqueue(finished, title: title)
+            let id = enqueue(finished, title: title)
+            onEnded(id)
+            return id
         } catch {
             // Too short to be a meeting, or silent throughout.
             MeetingRecorder.discard(recorder.folder)
@@ -637,8 +648,37 @@ final class MeetingController {
         promptTask = Task { [weak self] in
             try? await Task.sleep(for: duration)
             guard !Task.isCancelled else { return }
-            self?.prompt.hide()
+            self?.hidePrompt()
             onTimeout()
+        }
+    }
+
+    /// Says over the other apps that something was transcribed, once no
+    /// prompt is in its place. Not if the user is back by then.
+    func announce(_ finished: [FinishedTranscript], onOpen: @escaping () -> Void) {
+        guard let notice = FinishedTranscript.notice(for: finished) else { return }
+        noticeTask?.cancel()
+        noticeTask = Task { [weak self] in
+            while self?.promptTask != nil {
+                try? await Task.sleep(for: .seconds(1))
+                guard !Task.isCancelled else { return }
+            }
+            guard !NSApp.isActive else { return }
+            self?.showPrompt(
+                MeetingPromptPanel.Prompt(
+                    title: notice.title,
+                    detail: notice.detail,
+                    primaryTitle: String(localized: "Open"),
+                    secondaryTitle: String(localized: "Dismiss"),
+                    isPrimaryRecording: false,
+                    onPrimary: { [weak self] in
+                        self?.hidePrompt()
+                        onOpen()
+                    },
+                    onSecondary: { [weak self] in self?.hidePrompt() }
+                ),
+                for: .seconds(20)
+            )
         }
     }
 

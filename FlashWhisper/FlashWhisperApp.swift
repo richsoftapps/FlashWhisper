@@ -20,6 +20,7 @@ struct FlashWhisperApp: App {
     @State private var meetings: MeetingController
     @State private var calendar: MeetingCalendar
     @State private var voiceRecording: VoiceRecordingController
+    @State private var meetingPanel: MeetingRecordingPanel
     @State private var recordingCleaner: RecordingCleaner
     @NSApplicationDelegateAdaptor private var appDelegate: AppDelegate
     @AppStorage(SettingsKey.showInDock) private var showsInDock = SettingsDefault.showInDock
@@ -45,6 +46,21 @@ struct FlashWhisperApp: App {
                 importer: importer, speechModels: models, calendar: calendar, modelContainer: container
             )
             _meetings = State(initialValue: meetings)
+            meetings.onEnded = { navigation.meetingEnded($0) }
+            let meetingPanel = MeetingRecordingPanel(meetings: meetings) {
+                navigation.showLiveMeeting()
+                Self.showMainWindow()
+            }
+            _meetingPanel = State(initialValue: meetingPanel)
+            meetings.onPhaseChange = { [weak meetingPanel] in meetingPanel?.update() }
+            importer.onFinished = { [weak meetings] finished in
+                // The app shows it itself.
+                guard !NSApp.isActive else { return }
+                meetings?.announce(finished) {
+                    navigation.open(finished)
+                    Self.showMainWindow()
+                }
+            }
             let voiceRecording = VoiceRecordingController(importer: importer)
             _voiceRecording = State(initialValue: voiceRecording)
             voiceRecording.onStart = { [weak voiceRecording] in

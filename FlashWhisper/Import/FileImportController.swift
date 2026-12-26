@@ -205,6 +205,12 @@ final class FileImportController {
     /// report only works on what is new.
     @ObservationIgnored private var liveText = GrowingReplacement()
 
+    /// What has come to its end since the queue was last empty.
+    @ObservationIgnored private var finished: [FinishedTranscript] = []
+    /// Called once the queue is empty, with all that came to its end by then.
+    /// Not with what came from the watched folder, which works unseen.
+    @ObservationIgnored var onFinished: ([FinishedTranscript]) -> Void = { _ in }
+
     init(speechModels: SpeechModelManager, speakers: SpeakerAnalysisController, modelContainer: ModelContainer) {
         self.speechModels = speechModels
         self.speakers = speakers
@@ -389,7 +395,20 @@ final class FileImportController {
                 await run(job)
             }
             worker = nil
+            guard !finished.isEmpty else { return }
+            let all = finished
+            finished = []
+            onFinished(all)
         }
+    }
+
+    private func noteFinished(_ job: Job, _ outcome: FinishedTranscript.Outcome) {
+        let file = job.replacement as? ImportedFile
+        guard job.watchID == nil, file?.pendingWatchID == nil else { return }
+        finished.append(FinishedTranscript(
+            id: job.id, title: job.title, isMeeting: job.isMeeting || file?.isMeeting == true,
+            dictation: job.replacement as? Dictation, outcome: outcome
+        ))
     }
 
     private func run(_ job: Job) async {
@@ -542,7 +561,9 @@ final class FileImportController {
                     if pausedAt != nil {
                         remove(job.id)
                     } else {
-                        setState(.failed(String(localized: "No voice found. The previous transcript was kept.")), of: job)
+                        let message = String(localized: "No voice found. The previous transcript was kept.")
+                        setState(.failed(message), of: job)
+                        noteFinished(job, .failed(message))
                     }
                     return
                 }
@@ -562,9 +583,13 @@ final class FileImportController {
             if job.needsReview, !file.transcript.isEmpty {
                 result.inheritSpeakers(from: file.segments)
                 setState(.review(result), of: job)
+                noteFinished(job, .toCompare)
                 return
             }
+            // Before saving, which settles whether it came from the watched folder.
+            let isFromWatchedFolder = (file as? ImportedFile)?.pendingWatchID != nil
             try save(result, for: job, to: file)
+            if pausedAt == nil, !isFromWatchedFolder { noteFinished(job, text.isEmpty ? .empty : .ready) }
             if deletingAudio, pausedAt == nil, text.isEmpty {
                 emptyMeetingWarnings.append(job.title)
             }
@@ -575,6 +600,7 @@ final class FileImportController {
             guard queue[job.id] === job else { return }
             ErrorLog.record(error, in: job.isMeeting ? "Meeting transcription" : "Import")
             setState(.failed(error.localizedDescription), of: job)
+            noteFinished(job, .failed(error.localizedDescription))
         }
     }
 
