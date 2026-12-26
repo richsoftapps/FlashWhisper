@@ -95,6 +95,11 @@ struct MenuBarContent: View {
             Divider()
             Button("Paste Last Dictation") { pasteLast() }
                 .disabled(storage == .off || recentDictations.isEmpty || dictation.phase != .idle)
+            // Only there when there is one: it is seldom needed.
+            if dictation.lastCancelled != nil {
+                Button("Insert Canceled Dictation") { insertCancelled() }
+                    .disabled(dictation.phase != .idle)
+            }
             Menu("Copy Recent Dictation") {
                 ForEach(recentDictations) { recent in
                     Button { copy(recent.text) } label: {
@@ -131,6 +136,13 @@ struct MenuBarContent: View {
             // Once the menu is gone and the app in front has the keyboard again.
             try? await Task.sleep(for: .milliseconds(150))
             dictation.pasteLast()
+        }
+    }
+
+    private func insertCancelled() {
+        Task {
+            try? await Task.sleep(for: .milliseconds(150))
+            dictation.undoCancel()
         }
     }
 

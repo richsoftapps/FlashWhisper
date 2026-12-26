@@ -292,6 +292,14 @@ struct FlashWhisperChecks {
         controller.dismissMessage()
         controller.undoCancel()
         check(controller.cancelled == nil && controller.phase == .idle, "nothing to undo once dismissed")
+        cancel(seconds: 5)
+        controller.dismissError()
+        cancel(seconds: 0)
+        check(controller.cancelled == nil && controller.lastCancelled != nil, "a slip does not replace the one before")
+        controller.undoCancel()
+        check(controller.lastCancelled == nil && controller.phase == .transcribing, "undone after its message is gone")
+        try await finish()
+        check(inserted.count == 4, "and inserted")
 
         // Cancelled while it is transcribed: the last one first.
         await engine.wait(.milliseconds(300))

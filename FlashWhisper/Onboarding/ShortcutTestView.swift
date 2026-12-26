@@ -12,6 +12,8 @@ struct ShortcutTestView: View {
     @Environment(SpeechModelManager.self) private var models
     @State private var recorder = MicrophoneRecorder()
     @State private var listening = false
+    /// The shortcut was tapped, so it goes on until the next tap.
+    @State private var isHandsFree = false
     @State private var testTask: Task<Void, Never>?
     @State private var sample = ""
     /// The shortcut was held while there was no model to transcribe with.
@@ -64,7 +66,7 @@ struct ShortcutTestView: View {
             models.preloadSelectedModel()
         }
         .onChange(of: press.isDown) { _, down in
-            if down { startTrial() } else { endTrial() }
+            if down { startTrial() } else { released() }
         }
         .onDisappear {
             cancelTrial()
@@ -72,6 +74,7 @@ struct ShortcutTestView: View {
             stopCapturing()
         }
         .onChange(of: shortcut) {
+            cancelTrial()
             press.reset()
             isShortcutTested = false
         }
@@ -80,6 +83,7 @@ struct ShortcutTestView: View {
                 capture.end()
                 return
             }
+            cancelTrial()
             press.reset()
             capture.begin(for: .pushToTalk) { shortcut in
                 takenFrom = store.set(shortcut, for: .pushToTalk)
@@ -105,13 +109,20 @@ struct ShortcutTestView: View {
         if isWithoutModel {
             return Text("Hold \(shortcut.label) and release it to test the shortcut.\nYou can dictate once the model is ready.")
         }
+        if store.tapsToDictate {
+            return Text("Hold \(shortcut.label), say a sentence and release.\nOr tap to start and stop. This test is not saved.")
+        }
         return Text("Hold \(shortcut.label), say a sentence and release.\nThis test is not saved.")
     }
 
     private var waiting: Text {
         if testTask != nil { return Text("Transcribing…") }
+        if listening, isHandsFree, let shortcut { return Text("Listening… Tap \(shortcut.label) when done.") }
         if listening { return Text("Listening… Release when done.") }
-        if let shortcut { return Text("Press and hold \(shortcut.label)") }
+        if let shortcut {
+            return store.tapsToDictate && !isWithoutModel
+                ? Text("Hold or tap \(shortcut.label)") : Text("Press and hold \(shortcut.label)")
+        }
         return Text("Choose a shortcut")
     }
 
@@ -125,9 +136,11 @@ struct ShortcutTestView: View {
     }
 
     private func startTrial() {
+        // Tapped before: this press ends it, once it is let go of.
         guard testTask == nil, !listening, MicrophoneAccess.isGranted else { return }
         sample = ""
         problem = nil
+        isHandsFree = false
         do {
             let uid = UserDefaults.standard.string(forKey: SettingsKey.microphoneUID) ?? ""
             try recorder.start(device: AudioDevices.device(withUID: uid) ?? AudioDevices.defaultDevice(.input))
@@ -140,20 +153,32 @@ struct ShortcutTestView: View {
     private func cancelTrial() {
         if listening { _ = recorder.stop() }
         listening = false
+        isHandsFree = false
         testTask?.cancel()
         testTask = nil
     }
 
-    private func endTrial() {
+    /// A tap goes on without the key, as it does when dictating.
+    private func released() {
         guard listening else { return }
+        if press.wasTooShort, !isHandsFree, store.tapsToDictate, !isWithoutModel {
+            isHandsFree = true
+        } else {
+            endTrial()
+        }
+    }
+
+    private func endTrial() {
+        let isTap = press.wasTooShort && !isHandsFree && !store.tapsToDictate
         listening = false
+        isHandsFree = false
         let recording = recorder.stop()
-        guard !press.wasTooShort, !recording.samples.isEmpty, recording.sampleRate > 0 else {
-            problem = String(localized: "Hold the shortcut a little longer.")
+        guard !isWithoutModel || isTap else {
+            isShortcutTested = true
             return
         }
-        guard !isWithoutModel else {
-            isShortcutTested = true
+        guard !isTap, !recording.samples.isEmpty, recording.sampleRate > 0 else {
+            problem = String(localized: "Hold the shortcut a little longer.")
             return
         }
         testTask = Task {

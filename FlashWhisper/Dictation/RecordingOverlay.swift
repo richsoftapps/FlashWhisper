@@ -40,6 +40,16 @@ final class RecordingOverlay {
         panel.orderFrontRegardless()
     }
 
+    /// Whether the pointer is on the message, which is then being read or is
+    /// about to be clicked.
+    var isPointedAt: Bool {
+        guard let panel, panel.isVisible else { return false }
+        return panel.frame.insetBy(dx: Self.margin, dy: Self.margin).contains(NSEvent.mouseLocation)
+    }
+
+    /// Room for the shadow, which the borderless panel does not draw itself.
+    fileprivate static let margin: CGFloat = 24
+
     private func makePanel() -> NSPanel {
         // Non-activating, so the app being dictated into keeps keyboard focus.
         let panel = NSPanel(
@@ -82,8 +92,7 @@ struct RecordingOverlayView: View {
                 classic
             }
         }
-        // Room for the shadow, which the borderless panel does not draw itself.
-        .padding(24)
+        .padding(RecordingOverlay.margin)
     }
 
     private var classic: some View {
