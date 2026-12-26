@@ -115,7 +115,7 @@ struct ImportedFileRow: View {
                     .foregroundStyle(.secondary)
             } else {
                 // Under a title of its own the text comes second.
-                Text(RecordingSnippet.make(file.transcript, matching: searchTerm))
+                Text(RecordingSnippet.make(of: file, matching: searchTerm))
                     .foregroundStyle(isNamedByDate ? .primary : .secondary)
                     .lineLimit(2)
                     .multilineTextAlignment(.leading)

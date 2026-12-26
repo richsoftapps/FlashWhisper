@@ -149,7 +149,7 @@ struct RecordingTranscript<Header: View>: View {
                         .frame(maxWidth: .infinity)
                     }
                     .onGeometryChange(for: Bool.self) { $0.size.width < 520 } action: { isCompact = $0 }
-                    .onAppear { find.show(incomingSearch) }
+                    .onAppear(perform: showIncomingSearch)
                     .onChange(of: speakers) {
                         if let speaker = find.speaker, !speakers.contains(speaker) { find.speaker = nil }
                     }
@@ -216,7 +216,7 @@ struct RecordingTranscript<Header: View>: View {
             history = CorrectionHistory()
             find.close()
             find.speaker = nil
-            find.show(incomingSearch)
+            showIncomingSearch()
             revealed = nil
         }
         .onDisappear {
@@ -227,6 +227,13 @@ struct RecordingTranscript<Header: View>: View {
         .onChange(of: segments.map(\.start), initial: true) { _, starts in
             player.markers = starts
         }
+    }
+
+    /// Finds what the list was searched for. Not if it was found in the title
+    /// or a note: the find bar would only say that the text does not have it.
+    private func showIncomingSearch() {
+        let term = incomingSearch.trimmingCharacters(in: .whitespacesAndNewlines)
+        find.show(recording.transcript.localizedCaseInsensitiveContains(term) ? incomingSearch : "")
     }
 }
 

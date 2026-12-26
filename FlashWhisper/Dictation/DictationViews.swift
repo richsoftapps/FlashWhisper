@@ -205,7 +205,7 @@ struct DictationRow: View {
                     .foregroundStyle(.secondary)
             } else {
                 // A long dictation is read on its own screen.
-                Text(RecordingSnippet.make(dictation.text, matching: searchTerm))
+                Text(RecordingSnippet.make(of: dictation, matching: searchTerm))
                     .lineLimit(2)
                     .multilineTextAlignment(.leading)
             }

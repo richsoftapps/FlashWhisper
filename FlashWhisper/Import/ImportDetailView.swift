@@ -35,9 +35,17 @@ struct TranscriptDetailView: View {
     @AppStorage(SettingsKey.showsTranscriptPanel) private var showsTranscriptPanel = false
     @AppStorage(SettingsKey.importTranscriptLayout) private var layout: TranscriptLayout = .segments
 
+    /// Whether the panel is open on this page, once that is known apart from
+    /// what is remembered: what the user wrote is there to be seen.
+    @State private var showsPanelHere: Bool?
+
     /// Remembered for meetings apart from the rest, which seldom have notes.
     private var showsPanel: Binding<Bool> {
-        (recording as? ImportedFile)?.isMeeting == true ? $showsMeetingPanel : $showsTranscriptPanel
+        let remembered = (recording as? ImportedFile)?.isMeeting == true ? $showsMeetingPanel : $showsTranscriptPanel
+        return Binding { showsPanelHere ?? remembered.wrappedValue } set: {
+            showsPanelHere = $0
+            remembered.wrappedValue = $0
+        }
     }
 
     var body: some View {
@@ -260,6 +268,10 @@ struct TranscriptDetailView: View {
                 }
                 .disabled(recording.existingAudioURL == nil)
             }
+        }
+        .onAppear {
+            // Only decided once, or clearing a note would close the panel it is in.
+            if showsPanelHere == nil, recording.bookmarks.contains(where: \.hasNote) { showsPanelHere = true }
         }
         .task(id: recording.existingAudioURL) {
             player.unload()
