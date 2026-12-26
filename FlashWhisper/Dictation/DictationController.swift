@@ -45,6 +45,9 @@ final class DictationController {
     private(set) var failure: DictationFailure?
     /// Set for a moment after a dictation was cancelled.
     private(set) var cancelled: CancelledDictation?
+    /// The last one that was cancelled, which can be brought back from the
+    /// menu bar for a while after its message is gone. Only in memory.
+    private(set) var lastCancelled: CancelledDictation?
     /// Set for a moment after a dictation whose text was not inserted.
     private(set) var waitingText: WaitingText?
     /// The microphone that sent no sound in the last dictation, until the next one starts.
@@ -54,6 +57,8 @@ final class DictationController {
     /// One that was forgotten must not go on for ever.
     static let longestRecording = Duration.seconds(20 * 60)
     static let endWarning = Duration.seconds(60)
+    /// How long a cancelled dictation can be brought back.
+    static let cancelledLifetime = Duration.seconds(10 * 60)
 
     @ObservationIgnored private let speechModels: SpeechModelManager
     @ObservationIgnored private let speakers: SpeakerAnalysisController
@@ -64,6 +69,7 @@ final class DictationController {
     @ObservationIgnored private var limitTask: Task<Void, Never>?
     @ObservationIgnored private var unheardTask: Task<Void, Never>?
     @ObservationIgnored private var messageTask: Task<Void, Never>?
+    @ObservationIgnored private var forgetTask: Task<Void, Never>?
     /// What `failure` is about, while it can be tried again.
     @ObservationIgnored private var failedAttempt: DictationAttempt?
     /// Only transcription and insertion wait in line, oldest first. The next
@@ -235,6 +241,16 @@ final class DictationController {
     /// Offers to undo cancelling, if there is anything to bring back.
     func keepCancelled(_ attempt: DictationAttempt) {
         cancelled = CancelledDictation(attempt)
+        // A slip of the finger does not take the place of one with something in it.
+        if let cancelled {
+            lastCancelled = cancelled
+            forgetTask?.cancel()
+            forgetTask = Task { [weak self] in
+                try? await Task.sleep(for: Self.cancelledLifetime)
+                guard !Task.isCancelled else { return }
+                self?.lastCancelled = nil
+            }
+        }
         // Also those of a dictation before this one.
         showMessages()
     }
@@ -242,10 +258,17 @@ final class DictationController {
     /// Goes on with the cancelled dictation as if it had been finished, for
     /// the app that is in front now.
     func undoCancel() {
-        guard phase == .idle, var attempt = cancelled?.attempt else { return }
-        cancelled = nil
+        guard phase == .idle, var attempt = lastCancelled?.attempt else { return }
+        forgetCancelled()
         attempt.targetApp = output.frontApp()
         transcribe(attempt)
+    }
+
+    private func forgetCancelled() {
+        cancelled = nil
+        lastCancelled = nil
+        forgetTask?.cancel()
+        forgetTask = nil
     }
 
     /// Puts the Mac's sound back as it was, then plays the stop sound, so it
@@ -414,14 +437,33 @@ final class DictationController {
         guard phase == .idle, let time = failure?.visibleTime ?? cancelled?.visibleTime ?? waitingText?.visibleTime else { return }
         messageTask = Task { [weak self] in
             try? await Task.sleep(for: time)
+            await self?.waitForPointer()
             guard !Task.isCancelled else { return }
-            self?.dismissMessage()
+            self?.takeMessageAway()
+        }
+    }
+
+    /// Waits for as long as the pointer is on the message, and a moment more.
+    private func waitForPointer() async {
+        while !Task.isCancelled, overlay?.isPointedAt == true {
+            try? await Task.sleep(for: .seconds(1.5))
+        }
+    }
+
+    /// Closes the message in the recording window, as the user asks for. What
+    /// was cancelled is then not wanted back.
+    func dismissMessage() {
+        if failure == nil, cancelled != nil {
+            forgetCancelled()
+            showMessages()
+        } else {
+            takeMessageAway()
         }
     }
 
     /// Takes the message in the recording window away. The one in the main
     /// window stays, and so does the recording if the history has it.
-    func dismissMessage() {
+    private func takeMessageAway() {
         if failure != nil {
             failure = nil
             failedAttempt = nil
@@ -501,6 +543,7 @@ final class DictationController {
         unheardTask?.cancel()
         unheardTask = Task { [weak self] in
             try? await Task.sleep(for: delay)
+            await self?.waitForPointer()
             guard !Task.isCancelled, let self else { return }
             hideUnheard()
             overlay?.update(for: self)

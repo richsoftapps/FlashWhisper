@@ -92,7 +92,7 @@ struct DictationAttempt {
 }
 
 /// A dictation that was cancelled, for as long as that can be undone. It is
-/// nowhere else: what the user cancels does not go into the history.
+/// kept in memory and nowhere else: what the user cancels does not go into the history.
 struct CancelledDictation {
     /// Anything shorter is a slip of the finger, with nothing said in it.
     static let shortestDuration: TimeInterval = 1
