@@ -103,6 +103,17 @@ final class MeetingController {
         let start: TimeInterval
         let isUser: Bool
         var text: String
+
+        /// Adds what was said next. The same side going on is one paragraph,
+        /// up to a point, and unless the user noted something in between.
+        static func append(_ next: LiveLine, to lines: inout [LiveLine], notedAt times: [TimeInterval]) {
+            if let last = lines.last, last.isUser == next.isUser, last.text.count < 280,
+               !times.contains(where: { last.start <= $0 && $0 < next.start }) {
+                lines[lines.count - 1].text += " " + next.text
+            } else {
+                lines.append(next)
+            }
+        }
     }
 
     /// How many moments `history` keeps.
@@ -416,12 +427,8 @@ final class MeetingController {
             }
             liveDraft = nil
             guard !text.isEmpty else { continue }
-            // The same side going on is one paragraph, up to a point.
-            if let last = liveLines.last, last.isUser == chunk.isUser, last.text.count < 280 {
-                liveLines[liveLines.count - 1].text += " " + text
-            } else {
-                liveLines.append(line)
-            }
+            // Also the note being written, which gets its place once it is added.
+            LiveLine.append(line, to: &liveLines, notedAt: bookmarks.map(\.time) + (noteDraft.isEmpty ? [] : [noteTime]))
         }
     }
 

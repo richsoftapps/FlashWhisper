@@ -262,10 +262,7 @@ private struct MeetingHistory: View {
     /// Those the search finds, with and without speech.
     private var found: [ImportedFile] {
         let term = search.trimmingCharacters(in: .whitespaces)
-        return files.filter {
-            term.isEmpty || $0.title.localizedCaseInsensitiveContains(term)
-                || $0.transcript.localizedCaseInsensitiveContains(term)
-        }
+        return files.filter { term.isEmpty || RecordingEntry.file($0).matches(term) }
     }
 
     private static func days(of files: [ImportedFile]) -> [(day: Date, files: [ImportedFile])] {

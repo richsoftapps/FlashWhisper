@@ -14,6 +14,15 @@ extension EnvironmentValues {
 
 /// The few lines of a recording that its row shows.
 enum RecordingSnippet {
+    /// The text of `recording`, or the note that has the match if the text does not.
+    static func make(of recording: any SavedTranscript, matching term: String) -> AttributedString {
+        let text = recording.transcript
+        guard !term.isEmpty, !text.localizedCaseInsensitiveContains(term), recording.hasNote(containing: term),
+              let mark = recording.bookmarks.first(where: { $0.note.localizedCaseInsensitiveContains(term) })
+        else { return make(text, matching: term) }
+        return AttributedString(String(localized: "Your note: ")) + make(mark.note, matching: term)
+    }
+
     /// The start of `text`. While searching it starts shortly before the
     /// first match, which is marked, so that the row shows why it was found.
     static func make(_ text: String, matching term: String) -> AttributedString {

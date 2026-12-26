@@ -35,16 +35,18 @@ enum RecordingEntry: Identifiable {
         }
     }
 
-    /// Whether the title, the text or the app dictated into contains `term`.
+    /// Whether the title, the text, a note or the app dictated into contains `term`.
     func matches(_ term: String) -> Bool {
         switch self {
         case .dictation(let dictation):
             dictation.text.localizedCaseInsensitiveContains(term)
                 || dictation.appName.localizedCaseInsensitiveContains(term)
                 || dictation.customTitle?.localizedCaseInsensitiveContains(term) == true
+                || dictation.hasNote(containing: term)
         case .file(let file):
             file.title.localizedCaseInsensitiveContains(term)
                 || file.transcript.localizedCaseInsensitiveContains(term)
+                || file.hasNote(containing: term)
         }
     }
 

@@ -886,7 +886,29 @@ struct FlashWhisperChecks {
         let own = MeetingNotes(segments: lines, names: [:], marks: file.bookmarks)
         check(own.own.map(\.text) == ["Budget", "Ask Ann"] && own.own.map(\.index) == [0, 2], "the user's notes")
         check(own.markdown.contains("## Your notes\n\n- Budget  (0:01)"), "are copied first")
+        check(RecordingEntry.file(file).matches("ask ann") && !RecordingEntry.file(file).matches("Ask Bo"), "notes are searched")
+        func row(_ term: String) -> String { String(RecordingSnippet.make(of: file, matching: term).characters) }
+        check(row("ask") == "Your note: Ask Ann" && row("배포").hasPrefix("다음 주"), "a row shows the note it was found by")
+        let noted = Dictation(text: "Hello")
+        check(!RecordingEntry.dictation(noted).matches("Budget"), "no notes, nothing to find")
+        noted.bookmarks = [.init(time: 0, note: "Budget")]
+        check(RecordingEntry.dictation(noted).matches("budget"), "also those of dictations")
+        check(TranscriptBookmark(time: 0, note: " x").hasNote && !TranscriptBookmark(time: 0, note: " ").hasNote, "a mark is not a note")
         file.bookmarks = [.init(time: 7)]
+
+        var live: [MeetingController.LiveLine] = []
+        func say(_ text: String, at time: Double, user: Bool = false, notes: [Double] = []) {
+            MeetingController.LiveLine.append(.init(id: live.count, start: time, isUser: user, text: text), to: &live, notedAt: notes)
+        }
+        say("One.", at: 1)
+        say("Two.", at: 5)
+        check(live.map(\.text) == ["One. Two."], "one side going on is a paragraph")
+        say("Three.", at: 9, notes: [7])
+        check(live.map(\.text) == ["One. Two.", "Three."] && live[1].start == 9, "what follows a note is below it")
+        say("Four.", at: 12, notes: [7])
+        check(live.count == 2 && live[1].text == "Three. Four.", "and goes on from there")
+        say("Five.", at: 14, user: true, notes: [7])
+        check(live.count == 3, "the other side is apart")
 
         // Ten moments a second.
         var silence = MeetingSilence(), time = 0.0

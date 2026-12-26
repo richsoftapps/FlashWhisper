@@ -27,6 +27,9 @@ nonisolated struct TranscriptBookmark: Codable, Identifiable, Equatable, Sendabl
     var kind: Kind = .bookmark
     var note = ""
 
+    /// Whether the user wrote something, and did not only mark the moment.
+    var hasNote: Bool { !note.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty }
+
     func index(in segments: [Transcript.Segment]) -> Int? {
         segments.lastIndex { $0.start <= time } ?? segments.indices.first
     }
@@ -60,6 +63,11 @@ extension SavedTranscript {
     var bookmarks: [TranscriptBookmark] {
         get { annotations.bookmarks }
         set { annotations.bookmarks = newValue.sorted { $0.time < $1.time } }
+    }
+
+    /// Whether something the user wrote about it contains `term`.
+    func hasNote(containing term: String) -> Bool {
+        bookmarksData != nil && bookmarks.contains { $0.note.localizedCaseInsensitiveContains(term) }
     }
 
     var noteReviews: [MeetingReview] {
